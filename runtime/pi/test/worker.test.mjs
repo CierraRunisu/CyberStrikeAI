@@ -591,3 +591,28 @@ test("assessment segment wrapup steers writeback before yielding", { timeout: 30
   assert.equal(sawWrapupEvent, true, "expected segment_wrapup_start event");
   assert.equal(fixture.requests.length, 3);
 });
+
+test('ordinary sessions disclose configured skills through native loadSkills', { timeout: 30000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csai-chat-skills-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'SKILL.md'), '---\nname: chat-fixture-skill\ndescription: Read chat fixture evidence\n---\nCHAT_PRIVATE_SKILL_BODY_ONLY_AFTER_READ\n');
+  const fixture = await startFixture(t, (body, res) => {
+    const system = body.messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => m.content).join('\n');
+    assert.match(system, /chat-fixture-skill/);
+    assert.match(system, /Read chat fixture evidence/);
+    assert.doesNotMatch(system, /CHAT_PRIVATE_SKILL_BODY_ONLY_AFTER_READ/);
+    sse(res, { role: 'assistant', content: 'skill disclosed' }, 'stop');
+  });
+  const req = { ...request(fixture.url), tools: [], skillPaths: [dir] };
+  const { result } = await invoke(t, req);
+  assert.equal(result.status, 'completed', result.error);
+  assert.equal(result.response, 'skill disclosed');
+
+  // Skill metadata is stable and must stay ahead of per-run context for prompt caching.
+  const dynamic = '\n\n[[CSAI_DATA:fixture field=project_blackboard]]\nRun specific notes\n';
+  const split = await invoke(t, { ...req, runId: 'run-2', systemPromptDynamic: dynamic });
+  assert.equal(split.result.status, 'completed', split.result.error);
+  const system = fixture.requests.at(-1).messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => m.content).join('\n');
+  assert.ok(system.includes('Run specific notes'));
+  assert.ok(system.indexOf('chat-fixture-skill') < system.indexOf('Run specific notes'), system);
+});

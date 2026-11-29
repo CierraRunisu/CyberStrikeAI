@@ -266,19 +266,9 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	slices.SortFunc(defs, func(a, b agent.Tool) int {
 		return strings.Compare(a.Function.Name, b.Function.Name)
 	})
-	localDefs, localNames, skillPrompt, err := r.piLocalCatalog(ctx)
+	localDefs, localNames, err := r.piLocalCatalog(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if skillPrompt != "" {
-		if idx := strings.Index(r.systemPrompt, "[Data envelope (code-owned)]:"); idx > 0 {
-			r.systemPrompt = strings.TrimRight(r.systemPrompt[:idx], "\n") + skillPrompt + "\n\n" + r.systemPrompt[idx:]
-		} else {
-			r.systemPrompt += skillPrompt
-		}
-		if r.systemPromptPrefix != "" && !strings.Contains(r.systemPromptPrefix, "CSAI_DATA") {
-			r.systemPromptPrefix = strings.TrimSpace(r.systemPromptPrefix) + skillPrompt
-		}
 	}
 	allowed := map[string]bool{}
 	tools := make([]agentruntime.Tool, 0, len(defs)+len(r.extraTools))
@@ -348,6 +338,9 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 		req.SessionDir = ""
 	}
 	req.NativeWorkflow = options.Native
+	if options.Native == nil && !r.cfg.MultiAgent.Skills.Disable && strings.TrimSpace(r.cfg.SkillsDir) != "" {
+		req.SkillPaths = []string{r.cfg.SkillsDir}
+	}
 	req.ToolSearch = r.cfg.MultiAgent.Runtime.ToolSearchEnable
 	req.ToolSearchMinTools = r.cfg.MultiAgent.Runtime.ToolSearchMinTools
 	req.AlwaysVisibleTools = append([]string(nil), r.cfg.MultiAgent.Runtime.ToolSearchAlwaysVisibleTools...)

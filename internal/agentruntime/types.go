@@ -74,6 +74,7 @@ type Request struct {
 	RetryMax            int             `json:"retryMax,omitempty"`
 	RetryMaxDelayMS     int             `json:"retryMaxDelayMs,omitempty"`
 	Tools               []Tool          `json:"tools"`
+	SkillPaths          []string        `json:"skillPaths,omitempty"`
 	ToolSearch          bool            `json:"toolSearch"`
 	ToolSearchMinTools  int             `json:"toolSearchMinTools,omitempty"`
 	AlwaysVisibleTools  []string        `json:"alwaysVisibleTools,omitempty"`

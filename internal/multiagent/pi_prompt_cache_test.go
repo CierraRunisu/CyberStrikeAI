@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"cyberstrike-ai/internal/project"
-	"cyberstrike-ai/internal/skillpackage"
 )
 
 func TestPiSystemPromptPartsPreserveModelText(t *testing.T) {
@@ -22,20 +21,6 @@ func TestPiSystemPromptPartsPreserveModelText(t *testing.T) {
 	}
 	if unexpected, dynamic := piSystemPromptParts(first, first, true, false); unexpected != "" || dynamic != first {
 		t.Fatal("framed text entered the static prompt")
-	}
-}
-
-func TestCompactSkillIndexBoundsAndSortsNamesOnly(t *testing.T) {
-	if got := compactSkillIndexBlock(nil); got != "" {
-		t.Fatalf("empty skills produced block: %q", got)
-	}
-	skills := []skillpackage.SkillSummary{
-		{ID: "zeta-check", Description: "long description should not be duplicated"},
-		{ID: "alpha-auth", Description: "another description"},
-	}
-	got := compactSkillIndexBlock(skills)
-	if !strings.Contains(got, "alpha-auth, zeta-check") || strings.Contains(got, "long description") {
-		t.Fatalf("unexpected skill index: %q", got)
 	}
 }
 
