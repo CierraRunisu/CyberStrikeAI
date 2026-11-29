@@ -2,26 +2,25 @@ package vision
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
-	"net"
-	"net/http"
 	"strings"
 	"time"
 
+	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/config"
-	"cyberstrike-ai/internal/openai"
+	"cyberstrike-ai/internal/multiagent"
 )
 
 // Client 调用独立 Vision ChatModel（单次 Generate）。
 type Client struct {
-	cfg    config.VisionConfig
-	mainOA config.OpenAIConfig
+	cfg     config.VisionConfig
+	mainOA  config.OpenAIConfig
+	runtime config.AgentRuntimeConfig
 }
 
 // NewClient 构造视觉客户端。
-func NewClient(visionCfg config.VisionConfig, mainOpenAI config.OpenAIConfig) *Client {
-	return &Client{cfg: visionCfg, mainOA: mainOpenAI}
+func NewClient(visionCfg config.VisionConfig, mainOpenAI config.OpenAIConfig, runtime config.AgentRuntimeConfig) *Client {
+	return &Client{cfg: visionCfg, mainOA: mainOpenAI, runtime: runtime}
 }
 
 // Analyze 将图片字节送入 VL 模型并返回文本描述。
@@ -41,38 +40,13 @@ func (c *Client) Analyze(ctx context.Context, img ImagePayload, question string)
 		return "", fmt.Errorf("vision model is empty")
 	}
 
-	timeout := time.Duration(c.cfg.TimeoutSecondsEffective()) * time.Second
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.cfg.TimeoutSecondsEffective())*time.Second)
 	defer cancel()
 
-	httpClient := &http.Client{
-		Timeout: timeout + 15*time.Second,
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   60 * time.Second,
-				KeepAlive: 60 * time.Second,
-			}).DialContext,
-			ResponseHeaderTimeout: timeout + 10*time.Second,
-		},
-	}
-
-	b64 := base64.StdEncoding.EncodeToString(img.Bytes)
-	payload := map[string]any{"model": oa.Model, "max_completion_tokens": oa.MaxCompletionTokensEffective(), "messages": []map[string]any{{"role": "user", "content": []map[string]any{{"type": "text", "text": buildVisionPrompt(question)}, {"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + b64, "detail": c.cfg.DetailEffective()}}}}}}
-	var reply struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	client := openai.NewClient(&oa, httpClient, nil)
-	if err := client.ChatCompletion(ctx, payload, &reply); err != nil {
-		return "", err
-	}
-	if len(reply.Choices) == 0 || strings.TrimSpace(reply.Choices[0].Message.Content) == "" {
-		return "", fmt.Errorf("vision model returned empty content")
-	}
-	return strings.TrimSpace(reply.Choices[0].Message.Content), nil
+	return multiagent.CompleteVisionWithRuntime(ctx, c.runtime, oa, multiagent.SingleShot{
+		Message: buildVisionPrompt(question),
+		Images:  []agentruntime.Image{{MIMEType: mime, Data: img.Bytes}},
+	})
 }
 
 func buildVisionPrompt(question string) string {

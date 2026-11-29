@@ -616,3 +616,33 @@ test('ordinary sessions disclose configured skills through native loadSkills', {
   assert.ok(system.includes('Run specific notes'));
   assert.ok(system.indexOf('chat-fixture-skill') < system.indexOf('Run specific notes'), system);
 });
+
+test('host tool images reach vision models natively and stay out of host events', { timeout: 30000 }, async t => {
+  const image = {
+    mimeType: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg==',
+  };
+  for (const capability of [true, false]) {
+    const fixture = await startFixture(t, (body, res, count) => {
+      if (count === 1) {
+        sse(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'shot', type: 'function', function: { name: 'echo', arguments: '{"text":"capture"}' } }] }, 'tool_calls');
+        return;
+      }
+      const wire = JSON.stringify(body.messages);
+      assert.equal(wire.includes(image.data), capability, wire);
+      if (capability) {
+        assert.ok(body.messages.some(m => m.role === 'user' && Array.isArray(m.content) && m.content.some(b => b.type === 'image_url')), wire);
+      }
+      sse(res, { role: 'assistant', content: 'image inspected' }, 'stop');
+    });
+    const req = request(fixture.url);
+    req.model.imageInput = capability;
+    const { result, records } = await invoke(t, req, (r, send) => {
+      if (r.type === 'tool_call') send({ type: 'tool_result', id: r.call.id, result: { content: 'captured', images: [image] } });
+    });
+    assert.equal(result.status, 'completed', result.error);
+    assert.equal(result.response, 'image inspected');
+    assert.ok(!JSON.stringify(records).includes(image.data), 'host events carried raw image bytes');
+    assert.ok(!JSON.stringify(result.history).includes(image.data), 'exported history carried raw image bytes');
+  }
+});

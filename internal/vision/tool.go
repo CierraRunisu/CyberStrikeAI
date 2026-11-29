@@ -40,7 +40,7 @@ func RegisterAnalyzeImageTool(mcpServer *mcp.Server, cfg *config.Config, logger 
 		MaxPayloadBytes:          cfg.Vision.MaxPayloadBytesEffective(),
 		SkipPreprocessBelowBytes: cfg.Vision.SkipPreprocessBelowBytesEffective(),
 	}
-	client := NewClient(cfg.Vision, cfg.OpenAI)
+	client := NewClient(cfg.Vision, cfg.OpenAI, cfg.AgentRuntime)
 
 	tool := mcp.Tool{
 		Name: builtin.ToolAnalyzeImage,

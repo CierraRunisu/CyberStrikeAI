@@ -97,6 +97,7 @@ type ToolCall struct {
 
 type ToolResult struct {
 	Content           string         `json:"content"`
+	Images            []Image        `json:"images,omitempty"`
 	IsError           bool           `json:"isError,omitempty"`
 	ExecutionID       string         `json:"executionId,omitempty"`
 	Terminate         bool           `json:"terminate,omitempty"`

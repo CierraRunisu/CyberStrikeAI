@@ -39,7 +39,7 @@ interface RunRequest {
   toolSearch?: boolean; alwaysVisibleTools?: string[];
   toolSearchMinTools?: number;
 }
-interface ToolReply { content: string; isError?: boolean; executionId?: string; terminate?: boolean; structuredContent?: Record<string, unknown> }
+interface ToolReply { content: string; images?: Omit<ImageContent, "type">[]; isError?: boolean; executionId?: string; terminate?: boolean; structuredContent?: Record<string, unknown> }
 
 let session: AgentSession | undefined;
 let started = false;
@@ -62,7 +62,7 @@ function resources(prompt: string): ResourceLoader {
   };
 }
 
-function hostTool(def: RunRequest["tools"][number], recorded?: (name: string, reply: ToolReply) => void, entryFor?: (providerId: string) => string | undefined): ToolDefinition {
+function hostTool(def: RunRequest["tools"][number], imageInput: boolean, recorded?: (name: string, reply: ToolReply) => void, entryFor?: (providerId: string) => string | undefined): ToolDefinition {
   return {
     name: def.name, label: def.name, description: def.description, parameters: def.parameters as never,
     outputSchema: def.outputSchema as never, annotations: def.annotations, namespace: def.namespace ? { name: def.namespace } : undefined,
@@ -83,7 +83,11 @@ function hostTool(def: RunRequest["tools"][number], recorded?: (name: string, re
         void send({ type: "tool_call", call: { id, providerId, sessionEntryId: entryFor?.(providerId), name: def.name, arguments: args } }).catch(reject);
       });
       if (!reply.isError) recorded?.(def.name, reply);
-      return { content: [{ type: "text", text: reply.content + (recorded && !reply.isError ? "\n[Execution receipt: " + (reply.executionId || id) + "]" : "") }], details: { executionId: reply.executionId, ...(reply.structuredContent ? { structuredContent: reply.structuredContent } : {}) }, structuredContent: reply.structuredContent as never, isError: !!reply.isError, terminate: reply.terminate };
+      const content: any[] = [{ type: "text", text: reply.content + (recorded && !reply.isError ? "\n[Execution receipt: " + (reply.executionId || id) + "]" : "") }];
+      if (imageInput && reply.images?.length) {
+        for (const image of reply.images) content.push({ type: "image", data: image.data, mimeType: image.mimeType });
+      }
+      return { content, details: { executionId: reply.executionId, ...(reply.structuredContent ? { structuredContent: reply.structuredContent } : {}) }, structuredContent: reply.structuredContent as never, isError: !!reply.isError, terminate: reply.terminate };
     },
   };
 }
@@ -123,6 +127,10 @@ function assistantPlainText(message: AssistantMessage | undefined): string {
 
 function assistantReasoning(message: AssistantMessage | undefined): string {
   return message?.content.filter(block => block.type === "thinking").map(block => block.thinking).join("") ?? "";
+}
+
+function withoutImageBlocks(blocks: any[]): any[] {
+  return blocks.filter(block => block.type !== "image");
 }
 
 function historyHasAssistantFragment(history: readonly Record<string, unknown>[], fragment: string): boolean {
@@ -327,8 +335,8 @@ async function run(req: RunRequest): Promise<void> {
       model = runtime.getModel("cyberstrike-router", "auto")!;
     }
     if (!model) throw new Error("Model registration failed");
-    const images: ImageContent[] = physical.some(model => model.input.includes("image"))
-      ? (req.images ?? []).map(image => ({ ...image, type: "image" })) : [];
+    const imageInput = physical.some(model => model.input.includes("image"));
+    const images: ImageContent[] = imageInput ? (req.images ?? []).map(image => ({ ...image, type: "image" })) : [];
     const skillPaths = req.skillPaths?.length ? req.skillPaths : req.nativeWorkflow?.skillPaths;
     const skills = skillPaths?.length
       ? loadSkills({ cwd: workingDir, agentDir: scratch, skillPaths, includeDefaults: false }) : undefined;
@@ -393,7 +401,7 @@ async function run(req: RunRequest): Promise<void> {
     ({ session } = await createAgentSession({ cwd: workingDir, agentDir: scratch, modelRuntime: runtime, model,
       thinkingLevel: (req.model.thinking || "off") as any, sessionManager: manager,
       settingsManager: SettingsManager.inMemory({ retry: { enabled: true, maxRetries: req.retryMax ?? Math.max(2, configs.length - 1), ...(req.retryMaxDelayMs ? { maxAgentDelayMs: req.retryMaxDelayMs } : {}) }, compaction: { enabled: true, reserveTokens: model.contextWindow - inputBudget, keepRecentTokens: Math.min(20000, Math.floor(inputBudget / 2)) } }),
-      noTools: "builtin", tools: searchEnabled ? ["+tool_search"] : names, customTools: req.tools.map(def => ({ ...hostTool(def, workflow ? (name, reply) => {
+      noTools: "builtin", tools: searchEnabled ? ["+tool_search"] : names, customTools: req.tools.map(def => ({ ...hostTool(def, imageInput, workflow ? (name, reply) => {
         if (name === workflow?.completionTool) submitted = true;
         if (workflow && (name === workflow.checkpointTool || name === workflow.completionTool)) manager!.appendCustomEntry("assessment-checkpoint", { tool: name, content: reply.content.slice(0,16000), data: reply.structuredContent });
       } : undefined, workflow ? providerId => {
@@ -463,8 +471,15 @@ async function run(req: RunRequest): Promise<void> {
         data = { assistantMessageEvent: delta };
       }
       if (e.type === "agent_end") data = {};
-      if (e.message?.role === "user" && Array.isArray(e.message.content)) {
-        data = { ...e, message: { ...e.message, content: e.message.content.filter((block: { type: string }) => block.type !== "image") } };
+      // Base64 images belong to the model request, never to the host event stream.
+      if (e.message && Array.isArray(e.message.content) && (e.message.role === "user" || e.message.role === "toolResult")) {
+        data = { ...(data as object), message: { ...e.message, content: withoutImageBlocks(e.message.content) } };
+      }
+      if (Array.isArray(e.toolResults)) {
+        data = { ...(data as object), toolResults: e.toolResults.map((message: any) => Array.isArray(message.content) ? { ...message, content: withoutImageBlocks(message.content) } : message) };
+      }
+      if (e.result && Array.isArray(e.result.content)) {
+        data = { ...(data as object), result: { ...e.result, content: withoutImageBlocks(e.result.content) } };
       }
       void send({ type: "event", event: { type: e.type, data } }).catch(() => session?.abort());
     });
