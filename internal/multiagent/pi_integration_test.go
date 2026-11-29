@@ -318,7 +318,7 @@ func TestPiDeepSeekEconomyDiscoversToolsAndReadsFullEvidence(t *testing.T) {
 					t.Logf("tool result bytes: full=%d preview=%d", len(full)+1, len(preview))
 					piReply(w, "read_file", "read", map[string]any{"path": originalPath, "offset": 151, "limit": 1}, "")
 				case 4:
-					if got := body.Messages[len(body.Messages)-1].Content; got != "MIDDLE_EVIDENCE" {
+					if got, _ := body.Messages[len(body.Messages)-1].Content.(string); !strings.Contains(got, "MIDDLE_EVIDENCE") {
 						t.Errorf("evidence readback=%q", got)
 					}
 					piReply(w, "", "", nil, "verified middle evidence")
