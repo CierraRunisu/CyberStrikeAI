@@ -56,6 +56,9 @@ func TestPiReadFileReturnsImageForVisionModels(t *testing.T) {
 	if !strings.Contains(res.Content, "[Image ") || !strings.Contains(res.Content, "image/png") {
 		t.Fatalf("content summary missing: %q", res.Content)
 	}
+	if strings.TrimSpace(res.ExecutionID) == "" {
+		t.Fatalf("image read_file skipped local execution receipt: %+v", res)
+	}
 
 	fake := filepath.Join(dir, "fake.png")
 	if err := os.WriteFile(fake, []byte("just text, not an image"), 0o600); err != nil {
@@ -64,6 +67,19 @@ func TestPiReadFileReturnsImageForVisionModels(t *testing.T) {
 	textRes := callLocal(t, r, "read_file", map[string]any{"path": fake})
 	if len(textRes.Images) != 0 || textRes.Content != "just text, not an image" {
 		t.Fatalf("disguised text must read as text: %+v", textRes)
+	}
+
+	// GIF89a polyglot payloads sniff as image/gif via magic bytes and must fall back to text.
+	polyglotBody := "GIF89a; <?php echo 'polyglot-check'; ?>"
+	for _, ext := range []string{".php", ".gif"} {
+		poly := filepath.Join(dir, "sample"+ext)
+		if err := os.WriteFile(poly, []byte(polyglotBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		polyRes := callLocal(t, r, "read_file", map[string]any{"path": poly})
+		if len(polyRes.Images) != 0 || polyRes.Content != polyglotBody {
+			t.Fatalf("GIF89a polyglot (%s) did not fall back to text: %+v", ext, polyRes)
+		}
 	}
 }
 
@@ -97,6 +113,16 @@ func TestPiReadFileStreamsLargeLogWithOffsetAndTruncatesLongLine(t *testing.T) {
 	}
 	if strings.Contains(res.Content, strings.Repeat("x", 5000)) {
 		t.Fatal("full long line leaked into output")
+	}
+
+	// Over-buffer (>64 KiB) final line without a trailing newline must not be dropped at EOF.
+	noNL := filepath.Join(dir, "no-trailing-newline.txt")
+	if err := os.WriteFile(noNL, []byte(strings.Repeat("Q", 64*1024)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eofRes := callLocal(t, r, "read_file", map[string]any{"path": noNL})
+	if !strings.HasPrefix(eofRes.Content, strings.Repeat("Q", 4096)+" [line truncated]") {
+		t.Fatalf("64 KiB line without newline lost at EOF: len=%d", len(eofRes.Content))
 	}
 }
 

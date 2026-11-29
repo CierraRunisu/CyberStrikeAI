@@ -102,3 +102,39 @@ func TestPoolConcurrentRunsRaceFreeAndCloseReapsIdle(t *testing.T) {
 		t.Fatalf("CloseIdleWorkers left %d idle workers", n)
 	}
 }
+
+func TestPoolDiscardsWorkerWhenResultArrivesWithInFlightSiblingTool(t *testing.T) {
+	p := fixtureWorker(t, `let runCount=0;input.on('line',line=>{const r=JSON.parse(line);
+if(r.type==='run'){
+  if(++runCount===1){
+    send({type:'tool_call',call:{id:'fast',name:'fast',arguments:{}}});
+    send({type:'tool_call',call:{id:'slow',name:'slow',arguments:{}}});
+  } else {
+    send({type:'result',result:{status:'completed',response:String(process.pid),history:[]}});
+  }
+}
+if(r.type==='tool_result'&&r.id==='fast'){
+  send({type:'result',result:{status:'completed',response:String(process.pid),history:[]}});
+}});`)
+
+	slowStarted := make(chan struct{})
+	first, err := p.Run(context.Background(), Request{RunID: "early-settle"}, func(c context.Context, call ToolCall) (ToolResult, error) {
+		if call.Name == "fast" {
+			<-slowStarted
+			return ToolResult{Content: "done"}, nil
+		}
+		close(slowStarted)
+		<-c.Done()
+		return ToolResult{}, c.Err()
+	}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.Run(context.Background(), Request{RunID: "clean-followup"}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Response == "" || second.Response == "" || first.Response == second.Response {
+		t.Fatalf("expected tainted worker to be replaced, first=%q second=%q", first.Response, second.Response)
+	}
+}

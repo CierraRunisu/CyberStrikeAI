@@ -114,7 +114,7 @@ func (p Pi) Run(ctx context.Context, req Request, execute ToolExecutor, emit fun
 	}
 	res, runErr := w.run(ctx, req, execute, emit, bind)
 	w.runs++
-	if runErr == nil && ctx.Err() == nil && !w.writeFailed.Load() && w.runs < poolMaxRunsPerWorker {
+	if runErr == nil && ctx.Err() == nil && !w.writeFailed.Load() && len(w.incoming) == 0 && w.runs < poolMaxRunsPerWorker {
 		pool.release(node, workerPath, w)
 	} else {
 		w.destroy()

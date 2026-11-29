@@ -896,6 +896,7 @@ func (a *App) shutdown() {
 	if a.externalMCPMgr != nil {
 		a.externalMCPMgr.StopAll()
 	}
+	agentruntime.CloseIdleWorkers()
 
 	// 关闭知识库数据库连接（如果使用独立数据库）
 	if a.knowledgeDB != nil {

@@ -224,7 +224,12 @@ func CloseIdleWorkers() {
 // worker returns to the pool; any cancel, timeout or protocol error destroys it.
 func (w *piWorker) run(ctx context.Context, req Request, execute ToolExecutor, emit func(Event), bind func(Control) func()) (*Result, error) {
 	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	var toolWG sync.WaitGroup
+	var inFlightTools atomic.Int32
+	defer func() {
+		cancel()
+		toolWG.Wait()
+	}()
 	run := runRequest{Request: req, LegacyProfile: json.RawMessage(`{"enabled":false}`)}
 	if err := w.write(record{Type: "run", Version: ProtocolVersion, KeepAlive: true, Request: &run}); err != nil {
 		return nil, err
@@ -272,7 +277,11 @@ func (w *piWorker) run(ctx context.Context, req Request, execute ToolExecutor, e
 				default:
 					return nil, errors.New("Pi tool concurrency limit exceeded")
 				}
+				toolWG.Add(1)
+				inFlightTools.Add(1)
 				go func() {
+					defer toolWG.Done()
+					defer inFlightTools.Add(-1)
 					defer func() { <-toolSlots }()
 					body, _ := json.Marshal(call)
 					toolMu.Lock()
@@ -300,6 +309,9 @@ func (w *piWorker) run(ctx context.Context, req Request, execute ToolExecutor, e
 					case <-runCtx.Done():
 						return
 					}
+					if runCtx.Err() != nil {
+						return
+					}
 					res := cached.result
 					if cached.call != string(body) {
 						res = ToolResult{IsError: true, Content: "Tool call ID reused with different arguments"}
@@ -318,6 +330,11 @@ func (w *piWorker) run(ctx context.Context, req Request, execute ToolExecutor, e
 				}
 				if r.Result.Status == "canceled" {
 					return r.Result, context.Canceled
+				}
+				if inFlightTools.Load() > 0 {
+					// A run that settled while sibling tool calls were still in flight cannot
+					// safely share its stdio stream with a subsequent run; mark it non-reusable.
+					w.writeFailed.Store(true)
 				}
 				return r.Result, nil
 			case "fatal":

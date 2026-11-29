@@ -262,7 +262,11 @@ func (r *piRun) executePiLocal(ctx context.Context, call agentruntime.ToolCall) 
 			return result, fmt.Errorf("not a regular file")
 		}
 		if img, ok, err := readPiLocalImage(path, f, st.Size()); ok {
-			return img, err
+			if err != nil {
+				return result, err
+			}
+			result = img
+			break
 		}
 		offset, limit := 1, 1000
 		if n, ok := call.Arguments["offset"].(float64); ok && n >= 1 {
@@ -462,21 +466,28 @@ func lockPiFilePath(path string) func() {
 func readPiCappedLine(r *bufio.Reader, cap int) (string, bool, error) {
 	var parts []byte
 	trunc := false
+	sawData := false
 	for {
 		frag, isPrefix, err := r.ReadLine()
-		if err != nil {
-			return "", false, err
-		}
-		if !trunc {
-			room := cap - len(parts)
-			if len(frag) <= room {
-				parts = append(parts, frag...)
-			} else {
-				if room > 0 {
-					parts = append(parts, frag[:room]...)
+		if len(frag) > 0 {
+			sawData = true
+			if !trunc {
+				room := cap - len(parts)
+				if len(frag) <= room {
+					parts = append(parts, frag...)
+				} else {
+					if room > 0 {
+						parts = append(parts, frag[:room]...)
+					}
+					trunc = true
 				}
-				trunc = true
 			}
+		}
+		if err != nil {
+			if err == io.EOF && sawData {
+				return string(parts), trunc, nil
+			}
+			return "", false, err
 		}
 		if !isPrefix {
 			return string(parts), trunc, nil
@@ -499,20 +510,26 @@ func readPiLocalImage(path string, f *os.File, size int64) (agentruntime.ToolRes
 	if size > 10*1024*1024 {
 		return agentruntime.ToolResult{}, true, fmt.Errorf("image exceeds 10 MiB")
 	}
-	cfg, _, err := image.DecodeConfig(f)
-	if err != nil {
-		return agentruntime.ToolResult{}, true, fmt.Errorf("decode image: %w", err)
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return agentruntime.ToolResult{}, true, err
-	}
 	raw, err := io.ReadAll(io.LimitReader(f, 10*1024*1024+1))
 	if err != nil {
 		return agentruntime.ToolResult{}, true, err
 	}
+	// Polyglot payloads (e.g. GIF89a followed by PHP/text) sniff as image/*;
+	// verify full image decoding and fall back to text when there are no NUL bytes.
+	decoded, _, decErr := image.Decode(bytes.NewReader(raw))
+	if decErr != nil {
+		if bytes.IndexByte(raw, 0) < 0 {
+			if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+				return agentruntime.ToolResult{}, true, seekErr
+			}
+			return agentruntime.ToolResult{}, false, nil
+		}
+		return agentruntime.ToolResult{}, true, fmt.Errorf("decode image: %w", decErr)
+	}
+	bounds := decoded.Bounds()
 	out, outMIME := raw, mime
-	if len(raw) > 4*1024*1024 || cfg.Width > 4096 || cfg.Height > 4096 {
-		compressed, err := compressPiImage(raw)
+	if len(raw) > 4*1024*1024 || bounds.Dx() > 4096 || bounds.Dy() > 4096 {
+		compressed, err := compressPiDecodedImage(decoded)
 		if err != nil {
 			return agentruntime.ToolResult{}, true, err
 		}
@@ -524,11 +541,7 @@ func readPiLocalImage(path string, f *os.File, size int64) (agentruntime.ToolRes
 	}, true, nil
 }
 
-func compressPiImage(raw []byte) ([]byte, error) {
-	src, err := imaging.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
+func compressPiDecodedImage(src image.Image) ([]byte, error) {
 	dim := 2048
 	dst := imaging.Fit(src, dim, dim, imaging.Lanczos)
 	for attempt := 0; attempt < 6; attempt++ {
