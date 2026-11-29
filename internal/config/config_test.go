@@ -238,6 +238,35 @@ func TestLoadRejectsInvalidChannelContextSettings(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsInvalidCodemodeMode(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"", "on", "only", "off", "batch"} {
+		mode := mode
+		t.Run("mode="+mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.yaml")
+			body := "multi_agent:\n  runtime:\n    codemode_enable: true\n    codemode_mode: " + mode + "\n"
+			if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			cfg, err := Load(path)
+			if mode == "off" || mode == "batch" {
+				if err == nil || !strings.Contains(err.Error(), "codemode_mode") {
+					t.Fatalf("Load error = %v, want codemode_mode rejection", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if !cfg.MultiAgent.Runtime.CodemodeEnable || cfg.MultiAgent.Runtime.CodemodeMode != mode {
+				t.Fatalf("codemode fields not preserved: %+v", cfg.MultiAgent.Runtime)
+			}
+		})
+	}
+}
+
 func TestNormalizeAIProviderProfilesForOfficialDeepSeekEndpoint(t *testing.T) {
 	cfg := &Config{
 		OpenAI: OpenAIConfig{

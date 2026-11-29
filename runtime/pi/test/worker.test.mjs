@@ -656,3 +656,74 @@ test('host tool images reach vision models natively and stay out of host events'
     assert.ok(!JSON.stringify(result.history).includes(image.data), 'exported history carried raw image bytes');
   }
 });
+
+test("codemode batches host tools in one sandboxed turn and keeps large intermediates out of the model", { timeout: 60000 }, async t => {
+  const bulkA = "A".repeat(120000);
+  const bulkB = "B".repeat(90000);
+  const dir = await mkdtemp(join(tmpdir(), "csai-pi-codemode-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = await startFixture(t, (body, res, count) => {
+    if (count === 1) {
+      assert.deepEqual(body.tools.map(tool => tool.function.name), ["echo", "codemode"]);
+      const code = [
+        'const [a, b] = await Promise.all([tools.echo({ text: "alpha" }), tools.echo({ text: "beta" })]);',
+        'store("cursor", { marker: "CURSOR-STATE-42", total: a.length + b.length });',
+        'return "filtered:" + (a.length + b.length);',
+      ].join("\n");
+      sse(res, { role: "assistant", tool_calls: [{ index: 0, id: "cm-1", type: "function", function: { name: "codemode", arguments: JSON.stringify({ code }) } }] }, "tool_calls");
+    } else if (count === 2) {
+      const wire = JSON.stringify(body.messages);
+      assert.ok(!wire.includes(bulkA) && !wire.includes(bulkB), "large intermediate tool output leaked into the model request");
+      assert.ok(wire.includes("filtered:" + (bulkA.length + bulkB.length)), wire);
+      sse(res, { role: "assistant", content: "batch verified" }, "stop");
+    } else if (count === 3) {
+      const code = 'const c = load("cursor"); return "loaded:" + c.marker + ":" + c.total;';
+      sse(res, { role: "assistant", tool_calls: [{ index: 0, id: "cm-2", type: "function", function: { name: "codemode", arguments: JSON.stringify({ code }) } }] }, "tool_calls");
+    } else {
+      const wire = JSON.stringify(body.messages);
+      assert.ok(wire.includes("loaded:CURSOR-STATE-42:" + (bulkA.length + bulkB.length)), wire);
+      assert.ok(!wire.includes(bulkA) && !wire.includes(bulkB), "resumed session leaked large intermediates");
+      sse(res, { role: "assistant", content: "resume verified" }, "stop");
+    }
+  });
+  const hostCalls = [];
+  const host = (r, send) => {
+    if (r.type === "tool_call") {
+      hostCalls.push(r.call.name);
+      assert.equal(r.call.name, "echo");
+      send({ type: "tool_result", id: r.call.id, result: { content: r.call.arguments.text === "alpha" ? bulkA : bulkB } });
+    }
+  };
+  const first = await invoke(t, { ...request(fixture.url, dir), codemode: true }, host);
+  assert.equal(first.result.status, "completed", first.result.error);
+  assert.equal(first.result.response, "batch verified");
+  assert.deepEqual(hostCalls, ["echo", "echo"]);
+  const second = await invoke(t, { ...request(fixture.url, dir), runId: "codemode-resume", message: "Continue from stored state", codemode: true }, host);
+  assert.equal(second.result.status, "completed", second.result.error);
+  assert.equal(second.result.response, "resume verified");
+  assert.equal(fixture.requests.length, 4);
+  assert.deepEqual(hostCalls, ["echo", "echo"]);
+});
+
+test("codemode and tool search coexist without a tool list validation conflict", { timeout: 60000 }, async t => {
+  const fixture = await startFixture(t, (body, res, count) => {
+    const names = body.tools.map(tool => tool.function.name);
+    if (count === 1) {
+      assert.deepEqual(names, ["tool_search", "codemode"]);
+      const code = 'const r = await tools.echo({ text: "deferred" }); return "search+" + r;';
+      sse(res, { role: "assistant", tool_calls: [{ index: 0, id: "cm-search", type: "function", function: { name: "codemode", arguments: JSON.stringify({ code }) } }] }, "tool_calls");
+    } else {
+      assert.ok(JSON.stringify(body.messages).includes("search+deferred"));
+      sse(res, { role: "assistant", content: "coexistence verified" }, "stop");
+    }
+  });
+  const req = request(fixture.url);
+  req.tools.push(...Array.from({ length: 45 }, (_, i) => ({ name: "unrelated_" + i, description: "Unrelated operation", parameters: { type: "object", properties: {} } })));
+  let hostCalls = 0;
+  const { result } = await invoke(t, { ...req, toolSearch: true, codemode: true, codemodeMode: "on", codemodeInlineBudget: 2000 }, (r, send) => {
+    if (r.type === "tool_call") { hostCalls++; assert.equal(r.call.name, "echo"); send({ type: "tool_result", id: r.call.id, result: { content: "deferred" } }); }
+  });
+  assert.equal(result.status, "completed", result.error);
+  assert.equal(result.response, "coexistence verified");
+  assert.equal(hostCalls, 1);
+});

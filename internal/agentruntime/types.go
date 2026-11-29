@@ -80,6 +80,9 @@ type Request struct {
 	ToolSearch          bool            `json:"toolSearch"`
 	ToolSearchMinTools  int             `json:"toolSearchMinTools,omitempty"`
 	AlwaysVisibleTools  []string        `json:"alwaysVisibleTools,omitempty"`
+	Codemode             bool   `json:"codemode,omitempty"`
+	CodemodeMode         string `json:"codemodeMode,omitempty"`
+	CodemodeInlineBudget int    `json:"codemodeInlineBudget,omitempty"`
 	SessionDir          string          `json:"sessionDir,omitempty"`
 	MaxTurns            int             `json:"maxTurns"`
 }

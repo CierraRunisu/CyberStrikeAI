@@ -349,6 +349,14 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	req.ToolSearch = r.cfg.MultiAgent.Runtime.ToolSearchEnable
 	req.ToolSearchMinTools = r.cfg.MultiAgent.Runtime.ToolSearchMinTools
 	req.AlwaysVisibleTools = append([]string(nil), r.cfg.MultiAgent.Runtime.ToolSearchAlwaysVisibleTools...)
+	if r.cfg.MultiAgent.Runtime.CodemodeEnable {
+		req.Codemode = true
+		req.CodemodeMode = r.cfg.MultiAgent.Runtime.CodemodeMode
+		req.CodemodeInlineBudget = r.cfg.MultiAgent.Runtime.CodemodeInlineBudget
+		if req.ToolSearch && !slices.Contains(req.AlwaysVisibleTools, "codemode") {
+			req.AlwaysVisibleTools = append(req.AlwaysVisibleTools, "codemode")
+		}
+	}
 	if options.Native == nil && r.cfg.MultiAgent.Runtime.ToolSearchIncludeBuiltinsEffective() {
 		req.AlwaysVisibleTools = append(req.AlwaysVisibleTools, builtin.GetAllBuiltinTools()...)
 	}

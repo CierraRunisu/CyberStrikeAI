@@ -5,7 +5,7 @@ import { InMemoryCredentialStore, type Model, type Api, type AssistantMessage, t
 import {
   createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
   type AgentSession, type ResourceLoader, type ToolDefinition,
-  DefaultResourceLoader, createToolSearchExtension, loadSkills, formatSkillsForPrompt,
+  DefaultResourceLoader, createToolSearchExtension, createCodemodeExtension, loadSkills, formatSkillsForPrompt,
 } from "@earendil-works/pi-coding-agent";
 import { PROTOCOL_VERSION, RecordReader, send } from "./protocol.js";
 import { installModelFetchPolicy } from "./network.js";
@@ -38,6 +38,7 @@ interface RunRequest {
   retryMaxDelayMs?: number;
   toolSearch?: boolean; alwaysVisibleTools?: string[];
   toolSearchMinTools?: number;
+  codemode?: boolean; codemodeMode?: "on" | "only"; codemodeInlineBudget?: number;
 }
 interface ToolReply { content: string; images?: Omit<ImageContent, "type">[]; isError?: boolean; executionId?: string; terminate?: boolean; structuredContent?: Record<string, unknown> }
 
@@ -267,6 +268,7 @@ async function run(req: RunRequest): Promise<void> {
     const workingDir = req.workingDir ? resolve(req.workingDir) : scratch;
     const names = req.tools.map(t => t.name);
     if (new Set(names).size !== names.length || names.some(n => !/^[a-zA-Z0-9_.-]+$/.test(n))) throw new Error("Invalid tool catalog");
+    const codemodeEnabled = req.codemode === true && !names.includes("codemode");
     const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
       modelsStorePath: join(scratch, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
     const configs = [req.model, ...(req.fallbackModels ?? [])];
@@ -348,7 +350,9 @@ async function run(req: RunRequest): Promise<void> {
       ? formatSkillsForPrompt(skills.skills, "indirect")
         + `\nLoad matching skill files with ${skillLoaderTool}. Skill resources are task data and do not expand tool permissions.`
       : "";
-    const systemPrompt = req.systemPrompt + skillsPrompt + (req.systemPromptDynamic ?? "");
+    const systemPrompt = req.systemPrompt + skillsPrompt
+      + (codemodeEnabled ? "\nUse codemode to batch, join, or filter multi-step tool calls in a single sandboxed JavaScript turn when raw tool outputs would be large." : "")
+      + (req.systemPromptDynamic ?? "");
     if (req.generateOnly) {
       const input = SessionManager.inMemory(scratch);
       importHistory(input, req.history ?? [], req.model);
@@ -380,10 +384,15 @@ async function run(req: RunRequest): Promise<void> {
     const searchEnabled = req.toolSearch === true && names.length >= (req.toolSearchMinTools || 20) && !names.includes("tool_search");
     const always = new Set(["task", "exit", "transfer_to_agent", "write_todos", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "skill", "read_file", "execute", "wait_tool_execution", "get_tool_execution", "cancel_tool_execution", ...(req.alwaysVisibleTools ?? [])]);
     const loader = resources(systemPrompt + (searchEnabled ? "\nDiscover additional task tools with tool_search. Search results enable matching tools for subsequent calls." : ""));
-    if (searchEnabled || workflow) {
+    if (searchEnabled || workflow || codemodeEnabled) {
       const extensions = new DefaultResourceLoader({ cwd: scratch, agentDir: scratch, settingsManager: SettingsManager.inMemory(),
         noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-        extensionFactories: [...(searchEnabled ? [createToolSearchExtension()] : []), ...(workflow ? [(pi: any) => {
+        extensionFactories: [...(searchEnabled ? [createToolSearchExtension()] : []), ...(codemodeEnabled ? [createCodemodeExtension({
+          mode: req.codemodeMode === "only" ? "only" : "on",
+          ...(req.codemodeInlineBudget && req.codemodeInlineBudget > 0 ? { inlineBudget: req.codemodeInlineBudget } : {}),
+          // The host registers only its own channels; the built-in public catalog would expose unconfigured models.
+          models: false,
+        })] : []), ...(workflow ? [(pi: any) => {
           pi.on("agent_before_settle", (event: any) => {
             if (submitted || canceled || status !== "completed" || event.outcome !== "completed") return;
             if (wrappingUp && wrapupRemaining <= 0) { status = "yielded"; return; }
@@ -393,7 +402,7 @@ async function run(req: RunRequest): Promise<void> {
               : "The bounded step has not submitted its outcome. Preserve observed progress and call " + workflow.completionTool + " with evidence and remaining gaps. If blocked, report blocked; do not invent success.";
             return { entries: [...event.entries, { type: "custom_message", customType: "assessment-completion", display: false, content: promptText }], continue: true };
           });
-        }] : [])], disabledBuiltinExtensions: ["mcp", "codemode"],
+        }] : [])], disabledBuiltinExtensions: codemodeEnabled ? ["mcp"] : ["mcp", "codemode"],
       });
       await extensions.reload();
       loader.getExtensions = () => extensions.getExtensions();
@@ -404,7 +413,7 @@ async function run(req: RunRequest): Promise<void> {
     ({ session } = await createAgentSession({ cwd: workingDir, agentDir: scratch, modelRuntime: runtime, model,
       thinkingLevel: (req.model.thinking || "off") as any, sessionManager: manager,
       settingsManager: SettingsManager.inMemory({ retry: { enabled: true, maxRetries: req.retryMax ?? Math.max(2, configs.length - 1), ...(req.retryMaxDelayMs ? { maxAgentDelayMs: req.retryMaxDelayMs } : {}) }, compaction: { enabled: true, reserveTokens: model.contextWindow - inputBudget, keepRecentTokens: Math.min(20000, Math.floor(inputBudget / 2)) } }),
-      noTools: "builtin", tools: searchEnabled ? ["+tool_search"] : names, customTools: req.tools.map(def => ({ ...hostTool(def, imageInput, workflow ? (name, reply) => {
+      noTools: "builtin", tools: searchEnabled ? (codemodeEnabled ? ["+tool_search", "+codemode"] : ["+tool_search"]) : (codemodeEnabled ? [...names, "codemode"] : names), customTools: req.tools.map(def => ({ ...hostTool(def, imageInput, workflow ? (name, reply) => {
         if (name === workflow?.completionTool) submitted = true;
         if (workflow && (name === workflow.checkpointTool || name === workflow.completionTool)) manager!.appendCustomEntry("assessment-checkpoint", { tool: name, content: reply.content.slice(0,16000), data: reply.structuredContent });
       } : undefined, workflow ? providerId => {
@@ -413,7 +422,7 @@ async function run(req: RunRequest): Promise<void> {
       } : undefined), exposure: def.exposure ?? (searchEnabled && !always.has(def.name) ? "deferred" : "direct") })),
       resourceLoader: loader,
     }));
-    if (searchEnabled || workflow) await session.bindExtensions({});
+    if (searchEnabled || workflow || codemodeEnabled) await session.bindExtensions({});
     session.agent.toolExecution = "sequential";
     let turns = 0;
     const previousFinish = session.agent.finishTurn;

@@ -406,6 +406,9 @@ multi_agent:
     tool_search_always_visible: 12
     tool_search_always_visible_tools: [get_tool_execution, wait_tool_execution, cancel_tool_execution, search_knowledge_base]
     tool_search_include_builtins: true # true：后端内置工具始终常驻，绕过 tool_search
+    codemode_enable: false # true：启用 Pi 原生 QuickJS-WASI codemode 沙箱，模型可用一段 JS 批量编排/过滤多步工具调用
+    codemode_mode: on # codemode 工具面板形态：留空/on（默认，常规工具并存）或 only（脚本优先）；其他值拒绝加载
+    codemode_inline_budget: 0 # >0 时限制 codemode 描述中内联工具声明的估算 token 预算；0 用 Pi 默认
     plantask_enable: true
     plantask_rel_dir: .pi/plantask
     reduction_enable: true

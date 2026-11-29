@@ -170,6 +170,12 @@ type AgentTuningConfig struct {
 	ToolSearchAlwaysVisibleTools []string `yaml:"tool_search_always_visible_tools,omitempty" json:"tool_search_always_visible_tools,omitempty"`
 	// ToolSearchIncludeBuiltins keeps backend builtin tools always visible (nil = true).
 	ToolSearchIncludeBuiltins *bool `yaml:"tool_search_include_builtins,omitempty" json:"tool_search_include_builtins,omitempty"`
+	// CodemodeEnable turns on Pi's native QuickJS-WASI codemode extension for sandboxed batched tool orchestration.
+	CodemodeEnable bool `yaml:"codemode_enable" json:"codemode_enable"`
+	// CodemodeMode selects the codemode loadout presentation: "" / "on" (default) / "only".
+	CodemodeMode string `yaml:"codemode_mode,omitempty" json:"codemode_mode,omitempty"`
+	// CodemodeInlineBudget caps estimated tokens of tool declarations in the codemode description; positive values pass through.
+	CodemodeInlineBudget int `yaml:"codemode_inline_budget,omitempty" json:"codemode_inline_budget,omitempty"`
 	// Plantask adds TaskCreate/Get/Update/List (file-backed under skills dir); requires skills and its configured directory.
 	PlantaskEnable bool `yaml:"plantask_enable,omitempty" json:"plantask_enable,omitempty"`
 	// PlantaskRelDir relative to skills_dir for per-conversation task boards (default .pi/plantask).
@@ -235,6 +241,16 @@ type AgentTuningConfig struct {
 	OutputTruncationContinueMaxAttempts int `yaml:"output_truncation_continue_max_attempts,omitempty" json:"output_truncation_continue_max_attempts,omitempty"`
 	// TaskToolDescriptionPrefix when non-empty sets deep.Config TaskToolDescriptionGenerator (sub-agent names appended).
 	TaskToolDescriptionPrefix string `yaml:"task_tool_description_prefix,omitempty" json:"task_tool_description_prefix,omitempty"`
+}
+
+// ValidateCodemode rejects codemode_mode values Pi cannot interpret.
+func (c AgentTuningConfig) ValidateCodemode() error {
+	switch c.CodemodeMode {
+	case "", "on", "only":
+		return nil
+	default:
+		return fmt.Errorf("multi_agent.runtime.codemode_mode 仅支持留空、on 或 only，当前为 %q", c.CodemodeMode)
+	}
 }
 
 func (c AgentTuningConfig) SummarizationTriggerRatioEffective() float64 {
@@ -1579,6 +1595,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.Agent.validateTaskTimeout(); err != nil {
+		return nil, err
+	}
+	if err := cfg.MultiAgent.Runtime.ValidateCodemode(); err != nil {
 		return nil, err
 	}
 	if cfg.ToolGuard != nil {
