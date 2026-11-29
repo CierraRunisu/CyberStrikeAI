@@ -14,7 +14,9 @@ import { compactToolJSON } from "./tool-output.js";
 installModelFetchPolicy();
 
 interface ModelConfig {
-  provider: string; api?: "openai-completions" | "openai-responses" | "anthropic-messages";
+  provider: string;
+  api?: "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai" | "google-vertex"
+    | "bedrock-converse-stream" | "mistral-conversations" | "azure-openai-responses";
   id: string; baseUrl: string; apiKey: string; headers?: Record<string, string>;
   contextWindow: number; maxTokens: number; thinking?: string;
   imageInput?: boolean;
@@ -332,11 +334,13 @@ async function run(req: RunRequest): Promise<void> {
       importHistory(input, req.history ?? [], req.model);
       if (images.length) {
         input.appendMessage({ role: "user", content: [{ type: "text", text: req.message }, ...images], timestamp: Date.now() });
+      } else if (req.message) {
+        input.appendMessage({ role: "user", content: req.message, timestamp: Date.now() });
       }
       const answer = await runtime.completeSimple(physical[0], {
         systemPrompt,
         messages: input.buildSessionContext().messages as Message[],
-        tools: req.tools,
+        ...(req.tools.length ? { tools: req.tools } : {}),
       }, { maxTokens: req.model.maxTokens, reasoning: (req.model.thinking && req.model.thinking !== "off" ? req.model.thinking : undefined) as any, signal: generationAbort.signal });
       if (answer.stopReason === "error" || answer.stopReason === "aborted") throw new Error(answer.errorMessage || answer.stopReason);
       directResult = { response: answer.content.filter(b => b.type === "text").map(b => b.text).join(""), history: exportHistory([answer]), totalTokens: answer.usage.totalTokens };

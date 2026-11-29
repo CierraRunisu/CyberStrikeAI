@@ -16,6 +16,7 @@ import (
 )
 
 func TestAssessmentQuestionReadsCurrentTaskWithoutChangingIt(t *testing.T) {
+	requirePiRuntime(t)
 	h, task := deepAssessmentFixture(t)
 	project, err := h.db.CreateProject(&database.Project{Name: "Inventory"})
 	if err != nil {
@@ -34,8 +35,7 @@ func TestAssessmentQuestionReadsCurrentTaskWithoutChangingIt(t *testing.T) {
 			t.Error(err)
 		}
 		requests <- body
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"任务仍在运行"}}]}`))
+		deepAssessmentReply(w, "", "", nil, "任务仍在运行")
 	}))
 	defer provider.Close()
 	h.config.AI.Channels = map[string]config.AIChannelConfig{

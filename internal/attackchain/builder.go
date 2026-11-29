@@ -5,16 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
-	"time"
 
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
-	"cyberstrike-ai/internal/openai"
+	"cyberstrike-ai/internal/multiagent"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -24,7 +21,6 @@ import (
 type Builder struct {
 	db           *database.DB
 	logger       *zap.Logger
-	openAIClient *openai.Client
 	openAIConfig *config.OpenAIConfig
 	tokenCounter agent.TokenCounter
 	maxTokens    int // 最大tokens限制，默认100000
@@ -45,13 +41,6 @@ type Chain struct {
 
 // NewBuilder 创建新的攻击链构建器
 func NewBuilder(db *database.DB, openAIConfig *config.OpenAIConfig, logger *zap.Logger) *Builder {
-	transport := &http.Transport{
-		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 10,
-		IdleConnTimeout:     90 * time.Second,
-	}
-	httpClient := &http.Client{Timeout: 5 * time.Minute, Transport: transport}
-
 	// 优先使用配置文件中的统一 Token 上限（config.yaml -> openai.max_total_tokens）
 	maxTokens := 0
 	if openAIConfig != nil && openAIConfig.MaxTotalTokens > 0 {
@@ -76,7 +65,6 @@ func NewBuilder(db *database.DB, openAIConfig *config.OpenAIConfig, logger *zap.
 	return &Builder{
 		db:           db,
 		logger:       logger,
-		openAIClient: openai.NewClient(openAIConfig, httpClient, logger),
 		openAIConfig: openAIConfig,
 		tokenCounter: agent.NewTikTokenCounter(),
 		maxTokens:    maxTokens,
@@ -885,51 +873,23 @@ func (b *Builder) LoadChainFromDatabase(conversationID string) (*Chain, error) {
 
 // callAIForChainGeneration 调用AI生成攻击链
 func (b *Builder) callAIForChainGeneration(ctx context.Context, prompt string) (string, error) {
-	requestBody := map[string]interface{}{
-		"model": b.openAIConfig.Model,
-		"messages": []map[string]interface{}{
-			{
-				"role":    "system",
-				"content": "你是一个专业的安全测试分析师，擅长构建攻击链图。请严格按照JSON格式返回攻击链数据。",
-			},
-			{
-				"role":    "user",
-				"content": prompt,
-			},
-		},
-		"temperature":           0.3,
-		"max_completion_tokens": attackChainMaxCompletionTokens(b.maxTokens),
+	if b.openAIConfig == nil {
+		return "", fmt.Errorf("OpenAI配置未初始化")
 	}
-
-	var apiResponse struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-
-	if b.openAIClient == nil {
-		return "", fmt.Errorf("OpenAI客户端未初始化")
-	}
-	if err := b.openAIClient.ChatCompletion(ctx, requestBody, &apiResponse); err != nil {
-		var apiErr *openai.APIError
-		if errors.As(err, &apiErr) {
-			bodyStr := strings.ToLower(apiErr.Body)
-			if strings.Contains(bodyStr, "context") || strings.Contains(bodyStr, "length") || strings.Contains(bodyStr, "too long") {
-				return "", fmt.Errorf("context length exceeded")
-			}
-		} else if strings.Contains(strings.ToLower(err.Error()), "context") || strings.Contains(strings.ToLower(err.Error()), "length") {
+	content, err := multiagent.CompleteTextWithRuntime(ctx, config.AgentRuntimeConfig{}, *b.openAIConfig, multiagent.SingleShot{
+		SystemPrompt: "你是一个专业的安全测试分析师，擅长构建攻击链图。请严格按照JSON格式返回攻击链数据。",
+		Message:      prompt,
+		MaxTokens:    attackChainMaxCompletionTokens(b.maxTokens),
+		ExtraFields:  map[string]any{"temperature": 0.3},
+	})
+	if err != nil {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "context") || strings.Contains(lower, "length") || strings.Contains(lower, "too long") {
 			return "", fmt.Errorf("context length exceeded")
 		}
 		return "", fmt.Errorf("请求失败: %w", err)
 	}
 
-	if len(apiResponse.Choices) == 0 {
-		return "", fmt.Errorf("API未返回有效响应")
-	}
-
-	content := strings.TrimSpace(apiResponse.Choices[0].Message.Content)
 	// 尝试提取JSON（可能包含markdown代码块）
 	content = strings.TrimPrefix(content, "```json")
 	content = strings.TrimPrefix(content, "```")

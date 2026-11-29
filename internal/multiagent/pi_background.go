@@ -62,3 +62,61 @@ func CompleteBackgroundStepWithRuntime(ctx context.Context, runtime config.Agent
 	}
 	return &messages[0], result.TotalTokens, nil
 }
+
+// SingleShot is one bounded generation with no host tool execution.
+type SingleShot struct {
+	SystemPrompt string
+	Message      string
+	History      []agent.ChatMessage
+	Images       []agentruntime.Image
+	MaxTokens    int
+	ExtraFields  map[string]any
+}
+
+// CompleteTextWithRuntime runs a text-only single shot through the Pi runtime.
+func CompleteTextWithRuntime(ctx context.Context, runtime config.AgentRuntimeConfig, oa config.OpenAIConfig, req SingleShot) (string, error) {
+	req.Images = nil
+	return completeSingleShot(ctx, runtime, oa, req)
+}
+
+// CompleteVisionWithRuntime runs a multimodal single shot through the Pi runtime.
+func CompleteVisionWithRuntime(ctx context.Context, runtime config.AgentRuntimeConfig, oa config.OpenAIConfig, req SingleShot) (string, error) {
+	oa.ImageInput = "enabled"
+	return completeSingleShot(ctx, runtime, oa, req)
+}
+
+func completeSingleShot(ctx context.Context, runtime config.AgentRuntimeConfig, oa config.OpenAIConfig, req SingleShot) (string, error) {
+	if err := runtime.Validate(); err != nil {
+		return "", err
+	}
+	if req.MaxTokens > 0 && oa.MaxCompletionTokensEffective() > req.MaxTokens {
+		oa.MaxCompletionTokens = req.MaxTokens
+	}
+	model := piModelConfig(oa, nil, openai.SessionIDFromContext(ctx))
+	if len(req.ExtraFields) > 0 {
+		// The model may alias the channel's own map; never write through it.
+		merged := make(map[string]any, len(model.ExtraFields)+len(req.ExtraFields))
+		for key, value := range model.ExtraFields {
+			merged[key] = value
+		}
+		for key, value := range req.ExtraFields {
+			merged[key] = value
+		}
+		model.ExtraFields = merged
+	}
+	history, err := piHistoryJSON(req.History)
+	if err != nil {
+		return "", err
+	}
+	result, err := (agentruntime.Pi{NodePath: runtime.NodePath, WorkerPath: runtime.WorkerPath}).Run(ctx, agentruntime.Request{
+		RunID: uuid.NewString(), GenerateOnly: true, SystemPrompt: req.SystemPrompt, Message: req.Message,
+		History: history, Images: req.Images, Model: model, Tools: []agentruntime.Tool{}, MaxTurns: 1,
+	}, nil, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(result.Response) == "" {
+		return "", fmt.Errorf("Pi returned an empty completion")
+	}
+	return strings.TrimSpace(result.Response), nil
+}

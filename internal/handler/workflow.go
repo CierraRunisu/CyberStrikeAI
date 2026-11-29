@@ -181,7 +181,7 @@ func (h *WorkflowHandler) GenerateDraft(c *gin.Context) {
 	var llmErr error
 	if h.cfg != nil {
 		if llmCfg, _, ok := h.cfg.ResolveAIChannel(""); ok && strings.TrimSpace(llmCfg.APIKey) != "" && strings.TrimSpace(llmCfg.Model) != "" {
-			result, llmErr = workflowrunner.GenerateDraftFromLLM(c.Request.Context(), draftReq, llmCfg, h.logger)
+			result, llmErr = workflowrunner.GenerateDraftFromLLM(c.Request.Context(), draftReq, llmCfg)
 		} else {
 			llmErr = errors.New("AI 通道未配置 api_key 或 model")
 		}

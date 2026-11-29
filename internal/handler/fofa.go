@@ -16,31 +16,23 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/config"
-	openaiClient "cyberstrike-ai/internal/openai"
+	"cyberstrike-ai/internal/multiagent"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
 
 type FofaHandler struct {
-	cfg          *config.Config
-	logger       *zap.Logger
-	client       *http.Client
-	openAIClient *openaiClient.Client
+	cfg    *config.Config
+	logger *zap.Logger
+	client *http.Client
 }
 
 func NewFofaHandler(cfg *config.Config, logger *zap.Logger) *FofaHandler {
-	// LLM 请求通常比 FOFA 查询更慢一点，单独给一个更宽松的超时。
-	llmHTTPClient := &http.Client{Timeout: 2 * time.Minute}
-	var llmCfg *config.OpenAIConfig
-	if cfg != nil {
-		llmCfg = &cfg.OpenAI
-	}
 	return &FofaHandler{
-		cfg:          cfg,
-		logger:       logger,
-		client:       &http.Client{Timeout: 60 * time.Second},
-		openAIClient: openaiClient.NewClient(llmCfg, llmHTTPClient, logger),
+		cfg:    cfg,
+		logger: logger,
+		client: &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
@@ -252,11 +244,6 @@ func (h *FofaHandler) ParseNaturalLanguage(c *gin.Context) {
 		})
 		return
 	}
-	if h.openAIClient == nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "AI 客户端未初始化"})
-		return
-	}
-
 	engineName := providerDisplayName(provider)
 	syntaxNotes := map[string]string{
 		"fofa": `
@@ -412,44 +399,22 @@ Shodan 官方查询语法参考：
 
 	userPrompt := fmt.Sprintf("自然语言意图：%s", req.Text)
 
-	requestBody := map[string]interface{}{
-		"model": h.cfg.OpenAI.Model,
-		"messages": []map[string]interface{}{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": userPrompt},
-		},
-		"temperature":           0.1,
-		"max_completion_tokens": 12000,
-	}
-
-	// OpenAI 返回结构：只需要 choices[0].message.content
-	var apiResponse struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
 
-	if err := h.openAIClient.ChatCompletion(ctx, requestBody, &apiResponse); err != nil {
-		var apiErr *openaiClient.APIError
-		if errors.As(err, &apiErr) {
-			h.logger.Warn("FOFA自然语言解析：LLM返回错误", zap.Int("status", apiErr.StatusCode))
-			c.JSON(http.StatusBadGateway, gin.H{"error": "AI 解析失败（上游返回非 200），请检查模型配置或稍后重试"})
-			return
-		}
-		c.JSON(http.StatusBadGateway, gin.H{"error": "AI 解析失败: " + err.Error()})
-		return
-	}
-	if len(apiResponse.Choices) == 0 {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "AI 未返回有效结果"})
+	content, err := multiagent.CompleteTextWithRuntime(ctx, h.cfg.AgentRuntime, h.cfg.OpenAI, multiagent.SingleShot{
+		SystemPrompt: systemPrompt,
+		Message:      userPrompt,
+		MaxTokens:    12000,
+		ExtraFields:  map[string]any{"temperature": 0.1},
+	})
+	if err != nil {
+		// Upstream bodies and endpoints can carry credentials; keep them in the log only.
+		h.logger.Warn("FOFA自然语言解析：LLM调用失败", zap.Error(err))
+		c.JSON(http.StatusBadGateway, gin.H{"error": "AI 解析失败，请检查模型配置或稍后重试"})
 		return
 	}
 
-	content := strings.TrimSpace(apiResponse.Choices[0].Message.Content)
 	jsonContent, extractErr := extractInfoCollectJSONObject(content)
 	if extractErr != nil {
 		snippet := trimSnippet(content, 1200)

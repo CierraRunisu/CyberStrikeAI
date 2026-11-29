@@ -46,6 +46,50 @@ func TestPiModelInstructionRoleCompatibility(t *testing.T) {
 	}
 }
 
+func TestPiModelNativeVendorProtocols(t *testing.T) {
+	for _, tc := range []struct {
+		provider, api, baseURL string
+	}{
+		{"gemini", "google-generative-ai", "https://generativelanguage.googleapis.com/v1beta"},
+		{"google", "google-generative-ai", "https://generativelanguage.googleapis.com/v1beta"},
+		{"vertex", "google-vertex", "https://aiplatform.googleapis.com/v1"},
+		{"google-vertex", "google-vertex", "https://aiplatform.googleapis.com/v1"},
+		{"bedrock", "bedrock-converse-stream", "https://bedrock-runtime.us-east-1.amazonaws.com"},
+		{"mistral", "mistral-conversations", "https://api.mistral.ai"},
+		{"azure-responses", "azure-openai-responses", ""},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			oa := config.OpenAIConfig{Provider: tc.provider, Model: "fixture", ContextProfile: "local_auto",
+				Reasoning: config.OpenAIReasoningConfig{Mode: "on", Effort: "low", Profile: "deepseek_compat",
+					ExtraRequestFields: map[string]any{"store": nil}}}
+			model := piModelConfig(oa, nil, "")
+			if model.API != tc.api || model.BaseURL != tc.baseURL {
+				t.Fatalf("unexpected native mapping: %+v", model)
+			}
+			if len(model.Compat) != 0 {
+				t.Fatalf("openai-completions compat leaked into %s: %v", tc.api, model.Compat)
+			}
+			if value, ok := model.ExtraFields["store"]; !ok || value != nil {
+				t.Fatalf("configured extra fields were dropped: %v", model.ExtraFields)
+			}
+			if _, ok := oa.Reasoning.ExtraRequestFields["store"]; !ok {
+				t.Fatal("channel config mutated")
+			}
+		})
+	}
+}
+
+func TestPiModelNativeVendorKeepsConfiguredEndpoint(t *testing.T) {
+	for _, provider := range []string{"gemini", "vertex", "bedrock", "mistral", "azure-responses"} {
+		t.Run(provider, func(t *testing.T) {
+			oa := config.OpenAIConfig{Provider: provider, Model: "fixture", BaseURL: "https://gateway.example/v1/"}
+			if model := piModelConfig(oa, nil, ""); model.BaseURL != "https://gateway.example/v1" {
+				t.Fatalf("configured endpoint was replaced: %+v", model)
+			}
+		})
+	}
+}
+
 func TestPiCompatibleReasoningUsesSystemMessages(t *testing.T) {
 	for _, profile := range []string{"auto", "deepseek_compat"} {
 		for _, background := range []bool{false, true} {

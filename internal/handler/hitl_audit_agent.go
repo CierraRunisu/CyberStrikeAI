@@ -11,7 +11,7 @@ import (
 
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/hitl"
-	"cyberstrike-ai/internal/openai"
+	"cyberstrike-ai/internal/multiagent"
 	"cyberstrike-ai/internal/typesafe"
 
 	"github.com/gin-gonic/gin"
@@ -43,42 +43,23 @@ func (h *AgentHandler) auditAgentReview(ctx context.Context, hitlMode, toolName 
 	defer cancel()
 
 	userContent := buildAuditAgentReviewInput(mode, toolName, payload)
-	requestBody := map[string]interface{}{
-		"model": strings.TrimSpace(llmCfg.Model),
-		"messages": []map[string]interface{}{
-			{"role": "system", "content": prompt},
-			{"role": "user", "content": userContent},
-		},
-		"temperature":           0.1,
-		"max_completion_tokens": 1024,
-	}
+	extraFields := map[string]interface{}{"temperature": 0.1}
 	if auditDisableThinking(llmCfg) {
-		requestBody["thinking"] = map[string]interface{}{"type": "disabled"}
+		extraFields["thinking"] = map[string]interface{}{"type": "disabled"}
 	}
-
-	var apiResponse struct {
-		Choices []struct {
-			Message struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	client := openai.NewClient(&llmCfg, nil, h.logger)
-	if err := client.ChatCompletion(callCtx, requestBody, &apiResponse); err != nil {
+	llmCfg.Reasoning.Mode = "off"
+	raw, err := multiagent.CompleteTextWithRuntime(callCtx, h.config.AgentRuntime, llmCfg, multiagent.SingleShot{
+		SystemPrompt: prompt,
+		Message:      userContent,
+		MaxTokens:    1024,
+		ExtraFields:  extraFields,
+	})
+	if err != nil {
 		h.logger.Warn("审计 Agent LLM 调用失败", zap.Error(err), zap.String("tool", toolName))
 		return hitlDecision{
 			Decision: "reject",
 			Comment:  "audit agent: LLM 调用失败，保守拒绝",
 		}
-	}
-	if len(apiResponse.Choices) == 0 {
-		return hitlDecision{Decision: "reject", Comment: "audit agent: LLM 无有效响应，保守拒绝"}
-	}
-	msg := apiResponse.Choices[0].Message
-	raw := strings.TrimSpace(msg.Content)
-	if raw == "" {
-		raw = strings.TrimSpace(msg.ReasoningContent)
 	}
 	dec, err := parseAuditAgentLLMContent(raw)
 	if err != nil {

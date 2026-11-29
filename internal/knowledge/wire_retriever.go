@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"cyberstrike-ai/internal/config"
-	"cyberstrike-ai/internal/openai"
+	"cyberstrike-ai/internal/multiagent"
 
 	"go.uber.org/zap"
 )
@@ -40,8 +38,7 @@ func WireRetrieverPipeline(ctx context.Context, r *Retriever, oa *config.OpenAIC
 	mq := &nativeMultiQuery{
 		inner:  vector,
 		max:    maxQueries,
-		client: openai.NewClient(oa, &http.Client{Timeout: 120 * time.Second}, logger),
-		model:  oa.Model,
+		oa:     *oa,
 		logger: logger,
 	}
 	r.pipeline = newKnowledgePipelineRetriever(mq, r)
@@ -51,24 +48,18 @@ func WireRetrieverPipeline(ctx context.Context, r *Retriever, oa *config.OpenAIC
 type nativeMultiQuery struct {
 	inner  DocumentRetriever
 	max    int
-	client *openai.Client
-	model  string
+	oa     config.OpenAIConfig
 	logger *zap.Logger
 }
 
 func (q *nativeMultiQuery) Retrieve(ctx context.Context, query string, opts ...RetrievalOption) ([]*Document, error) {
 	queries := []string{query}
-	payload := map[string]any{"model": q.model, "messages": []map[string]string{{"role": "system", "content": fmt.Sprintf("Return only a JSON array containing at most %d alternative search queries for the user's knowledge search. Preserve technical identifiers and the user's language.", q.max-1)}, {"role": "user", "content": query}}}
-	var answer struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := q.client.ChatCompletion(ctx, payload, &answer); err == nil && len(answer.Choices) > 0 {
-		text := strings.TrimSpace(answer.Choices[0].Message.Content)
-		text = strings.TrimPrefix(text, "```json")
+	text, err := multiagent.CompleteTextWithRuntime(ctx, config.AgentRuntimeConfig{}, q.oa, multiagent.SingleShot{
+		SystemPrompt: fmt.Sprintf("Return only a JSON array containing at most %d alternative search queries for the user's knowledge search. Preserve technical identifiers and the user's language.", q.max-1),
+		Message:      query,
+	})
+	if err == nil {
+		text = strings.TrimPrefix(strings.TrimSpace(text), "```json")
 		text = strings.TrimPrefix(text, "```")
 		text = strings.TrimSuffix(text, "```")
 		var generated []string
@@ -85,10 +76,9 @@ func (q *nativeMultiQuery) Retrieve(ctx context.Context, query string, opts ...R
 				}
 			}
 		}
-	} else if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else {
 		q.logger.Warn("查询扩展失败，使用原始查询", zap.Error(err))
 	}
 	scores := map[string]float64{}

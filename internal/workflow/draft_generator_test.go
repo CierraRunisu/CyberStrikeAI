@@ -75,6 +75,7 @@ func TestGenerateDraftAllowHighRiskStillLabelsConditionBranch(t *testing.T) {
 }
 
 func TestGenerateDraftFromLLMUsesOpenAICompatibleEndpoint(t *testing.T) {
+	requirePiRuntime(t)
 	called := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
@@ -103,15 +104,14 @@ func TestGenerateDraftFromLLMUsesOpenAICompatibleEndpoint(t *testing.T) {
 		if len(payload.Messages) == 0 || strings.Contains(payload.Messages[0].Content, "start|tool|agent") {
 			t.Fatalf("system prompt still contains pipe enum: %q", payload.Messages[0].Content)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"meta\":{\"id\":\"llm-port-scan\",\"name\":\"端口扫描\",\"description\":\"端口扫描\",\"enabled\":true},\"graph\":{\"nodes\":[{\"id\":\"start-1\",\"type\":\"start\",\"label\":\"开始\",\"position\":{\"x\":120,\"y\":150},\"config\":{\"input_keys\":\"message, target\"}},{\"id\":\"tool-2\",\"type\":\"tool\",\"label\":\"端口扫描\",\"position\":{\"x\":330,\"y\":150},\"config\":{\"tool_name\":\"nmap\",\"arguments\":\"{\\\"target\\\":\\\"{{inputs.target}}\\\"}\",\"timeout_seconds\":\"120\",\"join_strategy\":\"all_merge\"}},{\"id\":\"output-3\",\"type\":\"output\",\"label\":\"输出报告\",\"position\":{\"x\":540,\"y\":150},\"config\":{\"source_binding\":{\"from\":\"previous\",\"field\":\"output\"},\"join_strategy\":\"all_merge\"}}],\"edges\":[{\"id\":\"edge-1\",\"source\":\"start-1\",\"target\":\"tool-2\"},{\"id\":\"edge-2\",\"source\":\"tool-2\",\"target\":\"output-3\"}],\"config\":{\"schema_version\":1}},\"capabilities\":[{\"label\":\"端口扫描\",\"tool_name\":\"nmap\",\"tool_candidates\":[\"nmap\"]}],\"audit\":{\"assumptions\":[]}}"}}]}`))
+		piTextReply(w, `{"meta":{"id":"llm-port-scan","name":"端口扫描","description":"端口扫描","enabled":true},"graph":{"nodes":[{"id":"start-1","type":"start","label":"开始","position":{"x":120,"y":150},"config":{"input_keys":"message, target"}},{"id":"tool-2","type":"tool","label":"端口扫描","position":{"x":330,"y":150},"config":{"tool_name":"nmap","arguments":"{\"target\":\"{{inputs.target}}\"}","timeout_seconds":"120","join_strategy":"all_merge"}},{"id":"output-3","type":"output","label":"输出报告","position":{"x":540,"y":150},"config":{"source_binding":{"from":"previous","field":"output"},"join_strategy":"all_merge"}}],"edges":[{"id":"edge-1","source":"start-1","target":"tool-2"},{"id":"edge-2","source":"tool-2","target":"output-3"}],"config":{"schema_version":1}},"capabilities":[{"label":"端口扫描","tool_name":"nmap","tool_candidates":["nmap"]}],"audit":{"assumptions":[]}}`)
 	}))
 	defer srv.Close()
 
 	result, err := GenerateDraftFromLLM(context.Background(), DraftRequest{
 		Prompt:         "对目标做端口扫描并输出报告",
 		AvailableTools: []DraftTool{{Key: "nmap", Name: "nmap", Enabled: true}},
-	}, config.OpenAIConfig{APIKey: "test-key", BaseURL: srv.URL, Model: "test-model"}, nil)
+	}, config.OpenAIConfig{APIKey: "test-key", BaseURL: srv.URL, Model: "test-model"})
 	if err != nil {
 		t.Fatalf("GenerateDraftFromLLM: %v", err)
 	}
@@ -129,9 +129,9 @@ func TestGenerateDraftFromLLMUsesOpenAICompatibleEndpoint(t *testing.T) {
 }
 
 func TestGenerateDraftFromLLMReturnsErrorOnMalformedJSON(t *testing.T) {
+	requirePiRuntime(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"meta\":{\"id\":\"bad\"},|\"graph\":{\"nodes\":[]}}"}}]}`))
+		piTextReply(w, `{"meta":{"id":"bad"},|"graph":{"nodes":[]}}`)
 	}))
 	defer srv.Close()
 
@@ -140,7 +140,7 @@ func TestGenerateDraftFromLLMReturnsErrorOnMalformedJSON(t *testing.T) {
 		Options: DraftOptions{
 			IncludeObjective: true,
 		},
-	}, config.OpenAIConfig{APIKey: "test-key", BaseURL: srv.URL, Model: "test-model"}, nil)
+	}, config.OpenAIConfig{APIKey: "test-key", BaseURL: srv.URL, Model: "test-model"})
 	if err == nil {
 		t.Fatal("expected malformed JSON error")
 	}

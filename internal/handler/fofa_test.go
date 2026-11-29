@@ -375,3 +375,58 @@ func TestExtractInfoCollectJSONObject(t *testing.T) {
 		})
 	}
 }
+
+func TestFofaParseNaturalLanguageRunsThroughPi(t *testing.T) {
+	requirePiRuntime(t)
+	gin.SetMode(gin.TestMode)
+	var systemPrompt string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+			Tools       json.RawMessage `json:"tools"`
+			Temperature float64         `json:"temperature"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if len(payload.Tools) != 0 {
+			t.Errorf("query generation exposed tools: %s", payload.Tools)
+		}
+		if payload.Temperature != 0.1 {
+			t.Errorf("temperature = %v, want 0.1", payload.Temperature)
+		}
+		for _, message := range payload.Messages {
+			if message.Role == "system" || message.Role == "developer" {
+				systemPrompt = message.Content
+			}
+		}
+		deepAssessmentReply(w, "", "", nil, "```json\n{\"query\":\"app=\\\"Apache\\\" && country=\\\"CN\\\"\",\"explanation\":\"fixture\"}\n```")
+	}))
+	defer model.Close()
+
+	h := NewFofaHandler(&config.Config{OpenAI: config.OpenAIConfig{BaseURL: model.URL + "/v1", APIKey: "fixture", Model: "fixture-model"}}, zap.NewNop())
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/fofa/parse", strings.NewReader(`{"provider":"fofa","text":"中国的 Apache 站点"}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.ParseNaturalLanguage(ctx)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("ParseNaturalLanguage() status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var parsed fofaParseResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Query != `app="Apache" && country="CN"` {
+		t.Fatalf("query = %q", parsed.Query)
+	}
+	if !strings.Contains(systemPrompt, "FOFA 官方查询语法参考") {
+		t.Fatalf("engine syntax notes missing from system prompt: %q", systemPrompt)
+	}
+}

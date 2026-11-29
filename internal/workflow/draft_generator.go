@@ -11,9 +11,7 @@ import (
 	"unicode/utf8"
 
 	"cyberstrike-ai/internal/config"
-	"cyberstrike-ai/internal/openai"
-
-	"go.uber.org/zap"
+	"cyberstrike-ai/internal/multiagent"
 )
 
 type DraftTool struct {
@@ -255,16 +253,13 @@ func GenerateDraftFromNaturalLanguage(ctx context.Context, req DraftRequest) (*D
 	}, nil
 }
 
-func GenerateDraftFromLLM(ctx context.Context, req DraftRequest, oa config.OpenAIConfig, logger *zap.Logger) (*DraftResult, error) {
+func GenerateDraftFromLLM(ctx context.Context, req DraftRequest, oa config.OpenAIConfig) (*DraftResult, error) {
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
 		return nil, fmt.Errorf("工作流需求不能为空")
 	}
 	if strings.TrimSpace(oa.APIKey) == "" || strings.TrimSpace(oa.Model) == "" {
 		return nil, fmt.Errorf("AI 通道未配置 api_key 或 model")
-	}
-	if logger == nil {
-		logger = zap.NewNop()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -297,35 +292,19 @@ func GenerateDraftFromLLM(ctx context.Context, req DraftRequest, oa config.OpenA
 - 不要生成会真实执行攻击的参数；工具参数使用 {{inputs.target}}、{{inputs.message}} 占位。
 - 所有节点 config 加 generated_by:"llm" 和 needs_review:"true"。`
 	userPrompt := fmt.Sprintf("用户需求：%s\n\n选项：%+v\n\n可用工具 JSON：%s", prompt, req.Options, string(toolJSON))
-	requestBody := map[string]interface{}{
-		"model": strings.TrimSpace(oa.Model),
-		"messages": []map[string]interface{}{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": userPrompt},
+	oa.Reasoning.Mode = "off"
+	raw, err := multiagent.CompleteTextWithRuntime(callCtx, config.AgentRuntimeConfig{}, oa, multiagent.SingleShot{
+		SystemPrompt: systemPrompt,
+		Message:      userPrompt,
+		MaxTokens:    4096,
+		ExtraFields: map[string]any{
+			"temperature":     0,
+			"response_format": map[string]any{"type": "json_object"},
+			"thinking":        map[string]any{"type": "disabled"},
 		},
-		"temperature":           0,
-		"max_completion_tokens": 4096,
-		"response_format":       map[string]interface{}{"type": "json_object"},
-		"thinking":              map[string]interface{}{"type": "disabled"},
-	}
-	var apiResponse struct {
-		Choices []struct {
-			Message struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	client := openai.NewClient(&oa, nil, logger)
-	if err := client.ChatCompletion(callCtx, requestBody, &apiResponse); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("调用大模型失败: %w", err)
-	}
-	if len(apiResponse.Choices) == 0 {
-		return nil, fmt.Errorf("大模型未返回候选结果")
-	}
-	raw := strings.TrimSpace(apiResponse.Choices[0].Message.Content)
-	if raw == "" {
-		raw = strings.TrimSpace(apiResponse.Choices[0].Message.ReasoningContent)
 	}
 	env, err := parseLLMDraftEnvelope(raw)
 	if err != nil {

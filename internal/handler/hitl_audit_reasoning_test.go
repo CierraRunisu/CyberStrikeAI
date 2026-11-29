@@ -28,6 +28,7 @@ func TestAuditAgentRequestCompatibility(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			requirePiRuntime(t)
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
@@ -47,15 +48,20 @@ func TestAuditAgentRequestCompatibility(t *testing.T) {
 						t.Errorf("thinking=%v", thinking)
 					}
 				}
-				if body["max_completion_tokens"] != float64(1024) || body["temperature"] != 0.1 {
+				// Compatible channels name the output budget max_tokens; official ones max_completion_tokens.
+				completion, hasCompletion := body["max_completion_tokens"]
+				legacy, hasLegacy := body["max_tokens"]
+				if hasCompletion == hasLegacy || (hasCompletion && completion != float64(1024)) || (hasLegacy && legacy != float64(1024)) {
+					t.Errorf("unexpected output budget: %v", body)
+				}
+				if body["temperature"] != 0.1 {
 					t.Errorf("unexpected request limits: %v", body)
 				}
 				if tc.fail {
 					w.WriteHeader(400)
 					return
 				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"decision\":\"approve\"}"}}]}`))
+				deepAssessmentReply(w, "", "", nil, `{"decision":"approve"}`)
 			}))
 			defer server.Close()
 			h := &AgentHandler{logger: zap.NewNop(), config: &config.Config{OpenAI: config.OpenAIConfig{APIKey: "test", Model: "main", Reasoning: config.OpenAIReasoningConfig{Profile: tc.mainProfile}}, Hitl: config.HitlConfig{AuditModel: config.OpenAIConfig{BaseURL: server.URL, Model: tc.model, Reasoning: config.OpenAIReasoningConfig{Profile: tc.profile}}}}}

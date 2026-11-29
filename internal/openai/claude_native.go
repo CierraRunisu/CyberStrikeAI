@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -105,7 +104,7 @@ func claudeNativeBlocks(raw json.RawMessage) any {
 	}
 	return out
 }
-func (c *Client) claudeRequest(ctx context.Context, payload any, stream bool) (*http.Response, error) {
+func (c *Client) claudeRequest(ctx context.Context, payload any) (*http.Response, error) {
 	p, err := c.parseClaudeNativePayload(payload)
 	if err != nil {
 		return nil, err
@@ -123,7 +122,7 @@ func (c *Client) claudeRequest(ctx context.Context, payload any, stream bool) (*
 		}
 		messages = append(messages, map[string]any{"role": role, "content": claudeNativeBlocks(m.Content)})
 	}
-	body := map[string]any{"model": p.Model, "messages": messages, "max_tokens": p.maxTokens(c.config.MaxCompletionTokensEffective()), "stream": stream}
+	body := map[string]any{"model": p.Model, "messages": messages, "max_tokens": p.maxTokens(c.config.MaxCompletionTokensEffective()), "stream": false}
 	if len(system) > 0 {
 		body["system"] = strings.Join(system, "\n\n")
 	}
@@ -170,7 +169,7 @@ func (c *Client) claudeRequest(ctx context.Context, payload any, stream bool) (*
 	return res, nil
 }
 func (c *Client) claudeNativeChatCompletion(ctx context.Context, payload, out any) error {
-	res, err := c.claudeRequest(ctx, payload, false)
+	res, err := c.claudeRequest(ctx, payload)
 	if err != nil {
 		return err
 	}
@@ -211,53 +210,4 @@ func (c *Client) claudeNativeChatCompletion(ctx context.Context, payload, out an
 		return err
 	}
 	return json.Unmarshal(raw, out)
-}
-func (c *Client) claudeNativeChatCompletionStream(ctx context.Context, payload any, onDelta func(string) error) (string, error) {
-	res, err := c.claudeRequest(ctx, payload, true)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	var full strings.Builder
-	scanner := bufio.NewScanner(res.Body)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	stopped := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		var event struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"delta"`
-			Error json.RawMessage `json:"error"`
-		}
-		if err = json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &event); err != nil {
-			return full.String(), err
-		}
-		if event.Type == "error" {
-			return full.String(), fmt.Errorf("Claude stream error: %s", event.Error)
-		}
-		if event.Type == "message_stop" {
-			stopped = true
-		}
-		if event.Type == "content_block_delta" && event.Delta.Type == "text_delta" {
-			full.WriteString(event.Delta.Text)
-			if onDelta != nil {
-				if err = onDelta(event.Delta.Text); err != nil {
-					return full.String(), err
-				}
-			}
-		}
-	}
-	if err = scanner.Err(); err != nil {
-		return full.String(), err
-	}
-	if !stopped {
-		return full.String(), io.ErrUnexpectedEOF
-	}
-	return full.String(), nil
 }
