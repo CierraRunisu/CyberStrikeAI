@@ -530,4 +530,4 @@ async function fatal(error: unknown): Promise<void> {
   rmSync(scratch, { recursive: true, force: true });
   process.exit(1);
 }
-await send({ type: "ready", version: PROTOCOL_VERSION, runtime: "pi", sdkVersion: "1.5.2" });
+await send({ type: "ready", version: PROTOCOL_VERSION, runtime: "pi", sdkVersion: "1.7.0" });

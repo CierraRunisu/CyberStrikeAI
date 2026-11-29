@@ -55,7 +55,7 @@ func EnsurePiRuntime(ctx context.Context, node, configuredWorker string) error {
 	scanner.Buffer(make([]byte, 4096), maxRecordBytes)
 	var ready record
 	if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &ready) != nil ||
-		ready.Type != "ready" || ready.Version != ProtocolVersion || ready.SDKVersion != "1.5.2" {
+		ready.Type != "ready" || ready.Version != ProtocolVersion || ready.SDKVersion != "1.7.0" {
 		return fmt.Errorf("Pi runtime readiness check failed; verify Node.js >=22.19 and rebuild with bash scripts/build-pi-runtime.sh")
 	}
 	return nil

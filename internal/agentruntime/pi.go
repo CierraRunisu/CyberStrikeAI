@@ -189,7 +189,7 @@ func (p Pi) Run(ctx context.Context, req Request, execute ToolExecutor, emit fun
 	defer readyTimeout.Stop()
 	select {
 	case r := <-incoming:
-		if r.Type != "ready" || r.Version != ProtocolVersion || r.SDKVersion != "1.5.2" {
+		if r.Type != "ready" || r.Version != ProtocolVersion || r.SDKVersion != "1.7.0" {
 			return nil, errors.New("Pi runtime protocol mismatch")
 		}
 	case err := <-readDone:
