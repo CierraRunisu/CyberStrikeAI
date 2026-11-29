@@ -11,6 +11,7 @@ export function useAgentRun({
     conversationRef,
     bindConversation,
     requestDetailReload,
+    onTaskStarted,
     onSettled,
     onHitlEvent,
     onPlanTool,
@@ -23,6 +24,14 @@ export function useAgentRun({
     const liveRef = useRef(null);
     const runRef = useRef(null);
     const flushTimer = useRef(null);
+    const taskSyncTimer = useRef(null);
+
+    const clearTaskSyncTimer = useCallback(() => {
+        if (taskSyncTimer.current) {
+            clearTimeout(taskSyncTimer.current);
+            taskSyncTimer.current = null;
+        }
+    }, []);
 
     const flushLive = useCallback((immediate = false) => {
         const commit = () => {
@@ -44,6 +53,7 @@ export function useAgentRun({
     const finishRun = useCallback(run => {
         if (!run || run.markedFinished || runRef.current !== run) return;
         run.markedFinished = true;
+        clearTaskSyncTimer();
         if (run.live.status === 'streaming') {
             run.live.status = run.live.error ? 'error' : 'done';
             run.live.endedAt = Date.now();
@@ -67,9 +77,10 @@ export function useAgentRun({
                 setLive(null);
             }
         });
-    }, [conversationRef, flushLive, onSettled, requestDetailReload]);
+    }, [clearTaskSyncTimer, conversationRef, flushLive, onSettled, requestDetailReload]);
 
     const send = useCallback(({ message, attachments, mode, projectId, role, aiChannelId, reasoning, hitl, requireHumanApproval }) => {
+        clearTaskSyncTimer();
         const run = {
             live: createLiveState({ conversationId: conversationRef.current }),
             markedFinished: false,
@@ -81,6 +92,10 @@ export function useAgentRun({
         setLive({ ...run.live });
         setSending(true);
         setLastEvents([]);
+        taskSyncTimer.current = setTimeout(() => {
+            taskSyncTimer.current = null;
+            if (!run.markedFinished && runRef.current === run) onTaskStarted?.();
+        }, 200);
 
         const streaming = mode !== 'single';
         const body = {
@@ -143,30 +158,34 @@ export function useAgentRun({
             }
         });
     }, [
-        bindConversation, conversationRef, finishRun, flushLive,
-        onHitlEvent, onPlanTool, t
+        bindConversation, clearTaskSyncTimer, conversationRef, finishRun, flushLive,
+        onHitlEvent, onPlanTool, onTaskStarted, t
     ]);
 
-    const stop = useCallback(async () => {
+    const stop = useCallback(async (explicitId = '') => {
         const run = runRef.current;
-        const target = conversationRef.current || run?.live?.conversationId || '';
+        const requestedId = typeof explicitId === 'string' ? explicitId.trim() : '';
+        const activeRunId = run && !run.markedFinished ? (run.live?.conversationId || conversationRef.current || '') : '';
+        const target = requestedId || conversationRef.current || activeRunId || '';
+        const isCurrentStream = Boolean(run && !run.markedFinished && (!requestedId || target === activeRunId));
         if (target) {
             try {
                 await api.post('/agent-loop/cancel', { conversationId: target });
-                if (run) run.stopRequested = true;
+                if (isCurrentStream && run) run.stopRequested = true;
                 toastSuccess(t('chat.stopRequested', null, '已请求停止任务'));
             } catch (error) {
                 toastWarning(errorMessage(error, t('chat.stopFailed', null, '停止请求失败')));
             }
         }
-        run?.abort?.();
+        if (isCurrentStream) run?.abort?.();
         // 服务端取消后仍会补写取消说明，稍后再拉一次历史拿到最终落库内容。
         setTimeout(() => {
-            if (target && conversationRef.current === target) requestDetailReload?.(target, { silent: true });
+            if (target && conversationRef.current === target) requestDetailReload?.(target, { silent: true, force: true });
         }, 900);
     }, [conversationRef, requestDetailReload, t]);
 
     const reset = useCallback(() => {
+        clearTaskSyncTimer();
         const run = runRef.current;
         if (run && !run.markedFinished) run.abort?.();
         runRef.current = null;

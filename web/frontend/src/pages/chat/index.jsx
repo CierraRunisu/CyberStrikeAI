@@ -11,6 +11,7 @@ import { consumeAgentHandoff, peekAgentHandoff } from '../../lib/agent-handoff';
 import { useDebounced, useInterval, useLocalStorage, useResource } from '../../components/hooks';
 import { toastError, toastSuccess, toastWarning } from '../../components/ui';
 import ProjectFormModal from '../projects/project-form';
+import ActiveTasksBar, { FINAL_TASK_STATUSES } from './ActiveTasksBar';
 import ChatHeader from './ChatHeader';
 import ChatSettings from './ChatSettings';
 import ConversationList from './ConversationList';
@@ -117,12 +118,27 @@ export default function Page() {
     const detailInFlightRef = useRef({ id: '', active: false });
     const hitlSeq = useRef(0);
     const planSeq = useRef(0);
+    const [stoppingIds, setStoppingIds] = useState(() => new Set());
     const activeTask = useResource(async ({ signal } = {}) => {
         const payload = await api.get('/agent-loop/tasks', null, { signal });
-        return { id: conversationId, running: Array.isArray(payload?.tasks) && payload.tasks.some(task => task.conversationId === conversationId) };
-    }, [conversationId, canReadTasks], { skip: !conversationId || !canReadTasks });
-    const backgroundRunning = canReadTasks && activeTask.data?.id === conversationId && activeTask.data.running;
-    const checkingRun = Boolean(canReadTasks && conversationId && activeTask.data?.id !== conversationId && !activeTask.error);
+        const tasks = Array.isArray(payload?.tasks) ? payload.tasks.filter(Boolean) : [];
+        return { checkedId: conversationId, tasks };
+    }, [conversationId, canReadTasks], { skip: !canReadTasks });
+    const reloadActiveTasks = useRef(activeTask.reload);
+    useEffect(() => { reloadActiveTasks.current = activeTask.reload; }, [activeTask.reload]);
+    const activeTasks = useMemo(
+        () => (canReadTasks && Array.isArray(activeTask.data?.tasks) ? activeTask.data.tasks : []),
+        [activeTask.data, canReadTasks]
+    );
+    const backgroundRunning = Boolean(
+        canReadTasks
+        && conversationId
+        && activeTasks.some(task => (
+            task.conversationId === conversationId
+            && !FINAL_TASK_STATUSES.has(String(task.status || '').toLowerCase())
+        ))
+    );
+    const checkingRun = Boolean(canReadTasks && conversationId && activeTask.data?.checkedId !== conversationId && !activeTask.error);
     const lastActive = useRef(null);
 
     const conversations = useResource(
@@ -285,7 +301,12 @@ export default function Page() {
         reloadConversations.current?.({ silent: true });
     }, [setSearchParams]);
 
+    const syncActiveTasks = useCallback(() => {
+        reloadActiveTasks.current?.({ silent: true, force: true });
+    }, []);
+
     const settleRun = useCallback(() => {
+        reloadActiveTasks.current?.({ silent: true, force: true });
         reloadConversations.current?.({ silent: true });
         refreshHitl();
         refreshPlan();
@@ -295,6 +316,7 @@ export default function Page() {
         conversationRef,
         bindConversation,
         requestDetailReload: loadDetail,
+        onTaskStarted: syncActiveTasks,
         onSettled: settleRun,
         onHitlEvent: refreshHitl,
         onPlanTool: refreshPlan,
@@ -328,13 +350,27 @@ export default function Page() {
     }, [conversationId, isStreaming, resetRun, loadDetail, refreshHitl, refreshPlan]);
 
     useInterval(() => {
-        refreshHitl();
-        refreshPlan();
-        if (backgroundRunning) {
-            activeTask.reload({ silent: true });
-            if (!sending && conversationRef.current) loadDetail(conversationRef.current, { silent: true });
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (sending || backgroundRunning) {
+            refreshHitl();
+            refreshPlan();
         }
-    }, sending || backgroundRunning ? 4000 : 0);
+        if (canReadTasks) {
+            reloadActiveTasks.current?.({ silent: true });
+        }
+        if (backgroundRunning && !sending && conversationRef.current) {
+            loadDetail(conversationRef.current, { silent: true });
+        }
+    }, sending || backgroundRunning || activeTasks.length > 0 ? 4000 : (canReadTasks ? 6000 : 0));
+
+    useEffect(() => {
+        if (!canReadTasks || typeof document === 'undefined') return undefined;
+        const handleVisibility = () => {
+            if (!document.hidden) reloadActiveTasks.current?.({ silent: true });
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        return () => document.removeEventListener('visibilitychange', handleVisibility);
+    }, [canReadTasks]);
 
     useEffect(() => {
         if (lastActive.current === conversationId && !backgroundRunning) {
@@ -344,11 +380,36 @@ export default function Page() {
         lastActive.current = backgroundRunning ? conversationId : null;
     }, [backgroundRunning, conversationId, loadDetail]);
 
-    const stop = async () => {
+    const stopTask = useCallback(async (targetId = '') => {
         if (!canStop) return;
-        await run.stop();
-        activeTask.reload({ silent: true });
-    };
+        const requested = typeof targetId === 'string' ? targetId.trim() : '';
+        const effectiveId = requested || conversationRef.current || live?.conversationId || '';
+        if (effectiveId) {
+            setStoppingIds(previous => {
+                const next = new Set(previous);
+                next.add(effectiveId);
+                return next;
+            });
+        }
+        try {
+            await run.stop(requested);
+            await reloadActiveTasks.current?.({ silent: true, force: true });
+            reloadConversations.current?.({ silent: true });
+            setTimeout(() => {
+                reloadActiveTasks.current?.({ silent: true, force: true });
+                reloadConversations.current?.({ silent: true });
+            }, 950);
+        } finally {
+            if (effectiveId) {
+                setStoppingIds(previous => {
+                    if (!previous.has(effectiveId)) return previous;
+                    const next = new Set(previous);
+                    next.delete(effectiveId);
+                    return next;
+                });
+            }
+        }
+    }, [canStop, live?.conversationId, run]);
 
     const selectConversation = useCallback(id => {
         if (!id) return;
@@ -716,6 +777,7 @@ export default function Page() {
                     narrow={narrow}
                     onToggleSidebar={() => setSidebarOpen(true)}
                     onRefresh={() => {
+                        reloadActiveTasks.current?.({ silent: true, force: true });
                         reloadConversations.current?.();
                         if (conversationId) loadDetail(conversationId);
                         refreshHitl();
@@ -723,6 +785,15 @@ export default function Page() {
                     }}
                 />
                 <div className="chat-panel">
+                    <ActiveTasksBar
+                        tasks={activeTasks}
+                        currentConversationId={conversationId}
+                        currentConversationTitle={conversation?.id === conversationId ? conversation?.title : ''}
+                        canStop={canStop}
+                        stoppingIds={stoppingIds}
+                        onSelect={selectConversation}
+                        onStop={stopTask}
+                    />
                     <MessageList
                         conversationId={conversationId}
                         messages={detail.messages}
@@ -779,7 +850,7 @@ export default function Page() {
                         value={draft}
                         onChange={setDraft}
                         onSend={submit}
-                        onStop={stop}
+                        onStop={() => stopTask()}
                         canStop={canStop}
                         sending={sending || backgroundRunning}
                         checkingRun={checkingRun || projectSaving || model.waitingForChannel}

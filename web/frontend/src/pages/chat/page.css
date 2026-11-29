@@ -161,6 +161,108 @@
 .chat-header-tags .semi-tag { max-width: 100%; }
 .chat-header-actions .semi-button { height: auto; min-height: 32px; white-space: normal; text-align: start; }
 
+/* ---------- 运行中任务栏 ---------- */
+
+.chat-active-tasks {
+    flex: 0 0 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 var(--chat-content-inset) 4px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--semi-color-primary-light-active);
+    background: var(--semi-color-bg-1);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+}
+
+.chat-active-task {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+    min-width: min(280px, 100%);
+    max-width: 520px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--semi-color-primary-light-active);
+    background: var(--semi-color-bg-0);
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.chat-active-task.is-clickable { cursor: pointer; }
+.chat-active-task.is-clickable:hover {
+    border-color: var(--semi-color-primary);
+    box-shadow: 0 2px 8px rgba(0, 102, 255, .1);
+}
+.chat-active-task.is-current {
+    border-color: var(--semi-color-primary);
+}
+
+.chat-active-task-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--semi-color-text-0);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.chat-active-task-main:disabled { cursor: default; }
+.chat-active-task-main:focus-visible {
+    outline: 2px solid var(--semi-color-primary);
+    outline-offset: 2px;
+}
+
+.chat-active-task-status.semi-tag {
+    flex: 0 0 auto;
+    font-weight: 600;
+}
+
+.chat-active-task-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--semi-color-text-0);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-active-task-actions {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.chat-active-task-time {
+    font-size: 12px;
+    color: var(--semi-color-text-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.chat-active-task-stop.semi-button {
+    border: 1px solid var(--semi-color-danger-light-active);
+    border-radius: 6px;
+    font-weight: 500;
+}
+
 /* ---------- 消息与欢迎区 ---------- */
 
 .chat-message-wrap { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; display: flex; }
@@ -601,6 +703,7 @@
     .chat-header-actions { width: 100%; }
     .chat-header-actions .semi-button { padding-inline: 8px; }
     .chat-panel { --chat-content-inset: 12px; }
+    .chat-active-tasks { padding: 8px 10px; gap: 8px; }
     .chat-messages { padding-block: 20px; gap: 24px; }
     .chat-welcome { padding: 12px 0; }
     .chat-welcome-mark { width: 48px; height: 48px; }
@@ -645,6 +748,7 @@
     .chat-conv-item,
     .chat-conv-actions,
     .chat-bubble-actions,
+    .chat-active-task,
     .chat-composer-box { transition: none; }
     .chat-reasoning-picker.is-max:not(.is-disabled) .semi-slider-track,
     .chat-reasoning-picker.is-max:not(.is-disabled) .semi-slider-track::after { animation: none; }
