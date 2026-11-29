@@ -18,6 +18,7 @@ func fixtureWorker(t *testing.T, body string) Pi {
 	if err != nil {
 		t.Skip("Node is unavailable")
 	}
+	t.Cleanup(CloseIdleWorkers)
 	path := filepath.Join(t.TempDir(), "worker.cjs")
 	script := `const readline=require('node:readline');
 const send=x=>process.stdout.write(JSON.stringify(x)+'\n');

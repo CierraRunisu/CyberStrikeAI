@@ -727,3 +727,51 @@ test("codemode and tool search coexist without a tool list validation conflict",
   assert.equal(result.response, "coexistence verified");
   assert.equal(hostCalls, 1);
 });
+
+test("keepAlive worker serves sequential runs with isolated state and exits on stdin end", { timeout: 60000 }, async t => {
+  const fixture = await startFixture(t, (body, res, count) => {
+    if (count === 1) sse(res, { role: "assistant", tool_calls: [{ index: 0, id: "e1", type: "function", function: { name: "echo", arguments: '{"text":"one"}' } }] }, "tool_calls");
+    else if (count === 2) sse(res, { role: "assistant", content: "first done" }, "stop");
+    else if (count === 3) {
+      assert.deepEqual(body.tools.map(tool => tool.function.name), ["shout"]);
+      assert.ok(!JSON.stringify(body.messages).includes("ECHO-ONE"), "run 2 leaked run 1 tool state");
+      sse(res, { role: "assistant", tool_calls: [{ index: 0, id: "s1", type: "function", function: { name: "shout", arguments: '{"text":"two"}' } }] }, "tool_calls");
+    } else sse(res, { role: "assistant", content: "second done" }, "stop");
+  });
+  const worker = spawn(process.execPath, [workerPath], { stdio: ["pipe", "pipe", "pipe"], env: fixtureEnv });
+  t.after(() => worker.kill());
+  const exit = once(worker, "exit");
+  let stderr = "";
+  worker.stderr.on("data", c => stderr += c);
+  const reader = new RecordReader();
+  const send = record => worker.stdin.write(JSON.stringify(record) + "\n");
+  const results = [];
+  const hostCalls = [];
+  const base = request(fixture.url);
+  const run1 = { ...base, runId: "ka-1", message: "first" };
+  const run2 = { ...base, runId: "ka-2", message: "second",
+    model: { ...base.model, id: "fixture-two" },
+    tools: [{ name: "shout", description: "Return text", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }] };
+  worker.stdout.on("data", chunk => {
+    for (const r of reader.push(chunk)) {
+      if (r.type === "ready") send({ type: "run", version: 1, keepAlive: true, request: run1 });
+      else if (r.type === "tool_call") {
+        hostCalls.push(r.call.name);
+        send({ type: "tool_result", id: r.call.id, result: { content: r.call.name === "echo" ? "ECHO-ONE" : "SHOUT-TWO" } });
+      } else if (r.type === "result") {
+        results.push(r.result);
+        if (results.length === 1) send({ type: "run", version: 1, keepAlive: true, request: run2 });
+        else worker.stdin.end();
+      }
+    }
+  });
+  const [code] = await exit;
+  assert.equal(code, 0, stderr + JSON.stringify(results));
+  assert.equal(results.length, 2);
+  assert.equal(results[0].status, "completed", results[0].error);
+  assert.equal(results[0].response, "first done");
+  assert.equal(results[1].status, "completed", results[1].error);
+  assert.equal(results[1].response, "second done");
+  assert.deepEqual(hostCalls, ["echo", "shout"]);
+  assert.equal(fixture.requests.length, 4);
+});

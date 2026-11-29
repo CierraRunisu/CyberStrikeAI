@@ -42,15 +42,22 @@ interface RunRequest {
 }
 interface ToolReply { content: string; images?: Omit<ImageContent, "type">[]; isError?: boolean; executionId?: string; terminate?: boolean; structuredContent?: Record<string, unknown> }
 
-let session: AgentSession | undefined;
+interface ActiveRun {
+  keepAlive: boolean;
+  scratch: string;
+  id: string;
+  session?: AgentSession;
+  canceled: boolean;
+  toolSequence: number;
+  generationAbort: AbortController;
+  steeringBeforeSession?: string[];
+  pending: Map<string, { resolve: (r: ToolReply) => void; reject: (e: Error) => void }>;
+}
+
+let activeRun: ActiveRun | undefined;
 let started = false;
-let canceled = false;
-let activeRunId = "";
-let toolSequence = 0;
-const generationAbort = new AbortController();
-let steeringBeforeSession: string[] | undefined = [];
-const pending = new Map<string, { resolve: (r: ToolReply) => void; reject: (e: Error) => void }>();
-const scratch = mkdtempSync(join(process.env.CYBERSTRIKE_PI_TMP_PARENT || tmpdir(), "cyberstrike-pi-"));
+let stdinEnded = false;
+const scratchRoot = mkdtempSync(join(process.env.CYBERSTRIKE_PI_TMP_PARENT || tmpdir(), "cyberstrike-pi-"));
 
 function resources(prompt: string): ResourceLoader {
   return {
@@ -63,7 +70,7 @@ function resources(prompt: string): ResourceLoader {
   };
 }
 
-function hostTool(def: RunRequest["tools"][number], imageInput: boolean, recorded?: (name: string, reply: ToolReply) => void, entryFor?: (providerId: string) => string | undefined): ToolDefinition {
+function hostTool(current: ActiveRun, def: RunRequest["tools"][number], imageInput: boolean, recorded?: (name: string, reply: ToolReply) => void, entryFor?: (providerId: string) => string | undefined): ToolDefinition {
   return {
     name: def.name, label: def.name, description: def.description, parameters: def.parameters as never,
     outputSchema: def.outputSchema as never, annotations: def.annotations, namespace: def.namespace ? { name: def.namespace } : undefined,
@@ -72,11 +79,11 @@ function hostTool(def: RunRequest["tools"][number], imageInput: boolean, recorde
     execute: async (providerId, args, signal) => {
       // Provider IDs are scoped to a model message and may repeat on later turns.
       // The host's replay key must identify an actual invocation, not that provider label.
-      const id = activeRunId + ":tool-" + (++toolSequence);
+      const id = current.id + ":tool-" + (++current.toolSequence);
       if (signal?.aborted) throw new Error("Tool canceled");
       const reply = await new Promise<ToolReply>((resolve, reject) => {
-        const abort = () => { pending.delete(id); reject(new Error("Tool canceled")); };
-        pending.set(id, {
+        const abort = () => { current.pending.delete(id); reject(new Error("Tool canceled")); };
+        current.pending.set(id, {
           resolve: (r) => { signal?.removeEventListener("abort", abort); resolve(r); },
           reject: (e) => { signal?.removeEventListener("abort", abort); reject(e); },
         });
@@ -256,7 +263,7 @@ function openSession(workingDir: string, sessionDir?: string): SessionManager {
   return SessionManager.open(join(dir, file), dir, workingDir);
 }
 
-async function run(req: RunRequest): Promise<void> {
+async function run(req: RunRequest, current: ActiveRun): Promise<void> {
   let status = "completed";
   let failure = "";
   let manager: SessionManager | undefined;
@@ -264,13 +271,13 @@ async function run(req: RunRequest): Promise<void> {
   let directResult: Record<string, unknown> | undefined;
   try {
     if (!req.runId || !req.model?.id || !Array.isArray(req.tools)) throw new Error("Invalid run request");
-    activeRunId = req.runId;
-    const workingDir = req.workingDir ? resolve(req.workingDir) : scratch;
+    current.id = req.runId;
+    const workingDir = req.workingDir ? resolve(req.workingDir) : current.scratch;
     const names = req.tools.map(t => t.name);
     if (new Set(names).size !== names.length || names.some(n => !/^[a-zA-Z0-9_.-]+$/.test(n))) throw new Error("Invalid tool catalog");
     const codemodeEnabled = req.codemode === true && !names.includes("codemode");
     const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
-      modelsStorePath: join(scratch, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
+      modelsStorePath: join(current.scratch, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
     const configs = [req.model, ...(req.fallbackModels ?? [])];
     const catalog = runtime.getModels();
     const physical: Model<Api>[] = [];
@@ -341,7 +348,7 @@ async function run(req: RunRequest): Promise<void> {
     const images: ImageContent[] = imageInput ? (req.images ?? []).map(image => ({ ...image, type: "image" })) : [];
     const skillPaths = req.skillPaths?.length ? req.skillPaths : req.nativeWorkflow?.skillPaths;
     const skills = skillPaths?.length
-      ? loadSkills({ cwd: workingDir, agentDir: scratch, skillPaths, includeDefaults: false }) : undefined;
+      ? loadSkills({ cwd: workingDir, agentDir: current.scratch, skillPaths, includeDefaults: false }) : undefined;
     // Skill metadata is stable, so it belongs to the cacheable prefix ahead of run context.
     const skillLoaderTool = req.skillToolName && names.includes(req.skillToolName)
       ? req.skillToolName
@@ -354,7 +361,7 @@ async function run(req: RunRequest): Promise<void> {
       + (codemodeEnabled ? "\nUse codemode to batch, join, or filter multi-step tool calls in a single sandboxed JavaScript turn when raw tool outputs would be large." : "")
       + (req.systemPromptDynamic ?? "");
     if (req.generateOnly) {
-      const input = SessionManager.inMemory(scratch);
+      const input = SessionManager.inMemory(current.scratch);
       importHistory(input, req.history ?? [], req.model);
       if (images.length) {
         input.appendMessage({ role: "user", content: [{ type: "text", text: req.message }, ...images], timestamp: Date.now() });
@@ -365,7 +372,7 @@ async function run(req: RunRequest): Promise<void> {
         systemPrompt,
         messages: input.buildSessionContext().messages as Message[],
         ...(req.tools.length ? { tools: req.tools } : {}),
-      }, { maxTokens: req.model.maxTokens, ...(typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {}), reasoning: (req.model.thinking && req.model.thinking !== "off" ? req.model.thinking : undefined) as any, signal: generationAbort.signal });
+      }, { maxTokens: req.model.maxTokens, ...(typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {}), reasoning: (req.model.thinking && req.model.thinking !== "off" ? req.model.thinking : undefined) as any, signal: current.generationAbort.signal });
       if (answer.stopReason === "error" || answer.stopReason === "aborted") throw new Error(answer.errorMessage || answer.stopReason);
       directResult = { response: answer.content.filter(b => b.type === "text").map(b => b.text).join(""), history: exportHistory([answer]), totalTokens: answer.usage.totalTokens };
       return;
@@ -385,7 +392,7 @@ async function run(req: RunRequest): Promise<void> {
     const always = new Set(["task", "exit", "transfer_to_agent", "write_todos", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "skill", "read_file", "execute", "wait_tool_execution", "get_tool_execution", "cancel_tool_execution", ...(req.alwaysVisibleTools ?? [])]);
     const loader = resources(systemPrompt + (searchEnabled ? "\nDiscover additional task tools with tool_search. Search results enable matching tools for subsequent calls." : ""));
     if (searchEnabled || workflow || codemodeEnabled) {
-      const extensions = new DefaultResourceLoader({ cwd: scratch, agentDir: scratch, settingsManager: SettingsManager.inMemory(),
+      const extensions = new DefaultResourceLoader({ cwd: current.scratch, agentDir: current.scratch, settingsManager: SettingsManager.inMemory(),
         noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
         extensionFactories: [...(searchEnabled ? [createToolSearchExtension()] : []), ...(codemodeEnabled ? [createCodemodeExtension({
           mode: req.codemodeMode === "only" ? "only" : "on",
@@ -394,7 +401,7 @@ async function run(req: RunRequest): Promise<void> {
           models: false,
         })] : []), ...(workflow ? [(pi: any) => {
           pi.on("agent_before_settle", (event: any) => {
-            if (submitted || canceled || status !== "completed" || event.outcome !== "completed") return;
+            if (submitted || current.canceled || status !== "completed" || event.outcome !== "completed") return;
             if (wrappingUp && wrapupRemaining <= 0) { status = "yielded"; return; }
             if (reminders++ >= 2) { status = wrappingUp ? "yielded" : "incomplete"; return; }
             const promptText = wrappingUp && workflow.wrapupPrompt
@@ -410,10 +417,10 @@ async function run(req: RunRequest): Promise<void> {
     }
     if (skills) loader.getSkills = () => skills;
     const inputBudget = Math.max(1024, Math.min(req.model.inputBudget || model.contextWindow - model.maxTokens, model.contextWindow - model.maxTokens));
-    ({ session } = await createAgentSession({ cwd: workingDir, agentDir: scratch, modelRuntime: runtime, model,
+    ({ session: current.session } = await createAgentSession({ cwd: workingDir, agentDir: current.scratch, modelRuntime: runtime, model,
       thinkingLevel: (req.model.thinking || "off") as any, sessionManager: manager,
       settingsManager: SettingsManager.inMemory({ retry: { enabled: true, maxRetries: req.retryMax ?? Math.max(2, configs.length - 1), ...(req.retryMaxDelayMs ? { maxAgentDelayMs: req.retryMaxDelayMs } : {}) }, compaction: { enabled: true, reserveTokens: model.contextWindow - inputBudget, keepRecentTokens: Math.min(20000, Math.floor(inputBudget / 2)) } }),
-      noTools: "builtin", tools: searchEnabled ? (codemodeEnabled ? ["+tool_search", "+codemode"] : ["+tool_search"]) : (codemodeEnabled ? [...names, "codemode"] : names), customTools: req.tools.map(def => ({ ...hostTool(def, imageInput, workflow ? (name, reply) => {
+      noTools: "builtin", tools: searchEnabled ? (codemodeEnabled ? ["+tool_search", "+codemode"] : ["+tool_search"]) : (codemodeEnabled ? [...names, "codemode"] : names), customTools: req.tools.map(def => ({ ...hostTool(current, def, imageInput, workflow ? (name, reply) => {
         if (name === workflow?.completionTool) submitted = true;
         if (workflow && (name === workflow.checkpointTool || name === workflow.completionTool)) manager!.appendCustomEntry("assessment-checkpoint", { tool: name, content: reply.content.slice(0,16000), data: reply.structuredContent });
       } : undefined, workflow ? providerId => {
@@ -422,11 +429,11 @@ async function run(req: RunRequest): Promise<void> {
       } : undefined), exposure: def.exposure ?? (searchEnabled && !always.has(def.name) ? "deferred" : "direct") })),
       resourceLoader: loader,
     }));
-    if (searchEnabled || workflow || codemodeEnabled) await session.bindExtensions({});
-    session.agent.toolExecution = "sequential";
+    if (searchEnabled || workflow || codemodeEnabled) await current.session!.bindExtensions({});
+    current.session!.agent.toolExecution = "sequential";
     let turns = 0;
-    const previousFinish = session.agent.finishTurn;
-    session.agent.finishTurn = async (turn, signal) => {
+    const previousFinish = current.session!.agent.finishTurn;
+    current.session!.agent.finishTurn = async (turn, signal) => {
       lastAssistant = turn.message;
       turns++;
       // The public Agent finishTurn boundary can end natural tool work. An
@@ -450,7 +457,7 @@ async function run(req: RunRequest): Promise<void> {
             wrappingUp = true;
             wrapupRemaining = wrapupMax;
             void send({ type: "event", event: { type: "segment_wrapup_start", data: { maxTurns: wrapupMax } } }).catch(() => {});
-            await session!.steer(workflow.wrapupPrompt);
+            await current.session!.steer(workflow.wrapupPrompt);
             return decision || { action: "continue" };
           }
           status = "yielded";
@@ -462,10 +469,10 @@ async function run(req: RunRequest): Promise<void> {
       return (await previousFinish?.(turn, signal)) || undefined;
     };
     const metrics = () => {
-      if (!workflow || !session) return;
-      const stats = session.getSessionStats();
-      const active = new Set(session.getActiveToolNames());
-      const declarations = session.getAllTools().filter(t => active.has(t.name)).map(t => ({ name: t.name, description: t.description, parameters: t.parameters }));
+      if (!workflow || !current.session) return;
+      const stats = current.session.getSessionStats();
+      const active = new Set(current.session.getActiveToolNames());
+      const declarations = current.session.getAllTools().filter(t => active.has(t.name)).map(t => ({ name: t.name, description: t.description, parameters: t.parameters }));
       void send({ type: "event", event: { type: "session_metrics", data: {
         sessionId: stats.sessionId, tokens: stats.tokens.total, context: stats.contextUsage,
         toolCount: active.size, toolDefinitionBytes: Buffer.byteLength(JSON.stringify(declarations)),
@@ -473,7 +480,7 @@ async function run(req: RunRequest): Promise<void> {
       } } });
     };
     metrics();
-    session.subscribe(event => {
+    current.session.subscribe(event => {
       const e = event as any;
       if (e.type === "message_end" || e.type === "compaction_end" || e.type === "agent_settled") metrics();
       let data: unknown = e;
@@ -493,41 +500,55 @@ async function run(req: RunRequest): Promise<void> {
       if (e.result && Array.isArray(e.result.content)) {
         data = { ...(data as object), result: { ...e.result, content: withoutImageBlocks(e.result.content) } };
       }
-      void send({ type: "event", event: { type: e.type, data } }).catch(() => session?.abort());
+      void send({ type: "event", event: { type: e.type, data } }).catch(() => current.session?.abort());
     });
     // Pi accepts steering before prompt() and drains it during the run.
-    for (const note of steeringBeforeSession ?? []) await session.steer(note);
-    steeringBeforeSession = undefined;
-    if (canceled) throw new Error("Run canceled before start");
-    await session.prompt(req.message, { expandPromptTemplates: false, images: images.length ? images : undefined });
-    if (canceled || lastAssistant?.stopReason === "aborted") status = "canceled";
+    for (const note of current.steeringBeforeSession ?? []) await current.session!.steer(note);
+    current.steeringBeforeSession = undefined;
+    if (current.canceled) throw new Error("Run canceled before start");
+    await current.session!.prompt(req.message, { expandPromptTemplates: false, images: images.length ? images : undefined });
+    if (current.canceled || lastAssistant?.stopReason === "aborted") status = "canceled";
     else if (lastAssistant?.stopReason === "error") { status = "failed"; failure = lastAssistant.errorMessage || "Model request failed"; }
     else if (status === "completed" && lastAssistant?.stopReason === "length") status = "output_truncated";
   } catch (error) {
-    status = canceled ? "canceled" : "failed";
+    status = current.canceled ? "canceled" : "failed";
     failure = error instanceof Error ? error.message : String(error);
   } finally {
     // Pi may omit a truncated turn from its projected messages. Commit that
     // fragment before export so the next resume can continue from it.
     const truncatedText = status === "output_truncated" ? assistantPlainText(lastAssistant) : "";
     const truncatedReasoning = status === "output_truncated" ? assistantReasoning(lastAssistant) : "";
-    if (manager && truncatedText && !historyHasAssistantFragment(exportHistory(session?.messages ?? []), truncatedText)) {
+    if (manager && truncatedText && !historyHasAssistantFragment(exportHistory(current.session?.messages ?? []), truncatedText)) {
       const content: AssistantMessage["content"] = [];
       if (truncatedReasoning && (req.model.api ?? "openai-completions") !== "anthropic-messages") content.push({ type: "thinking", thinking: truncatedReasoning });
       content.push({ type: "text", text: truncatedText });
       manager.appendMessage({ role: "assistant", content, api: req.model.api ?? "openai-completions",
         provider: "cyberstrike", model: req.model.id, usage: emptyUsage(), stopReason: "stop", timestamp: Date.now() });
     }
-    const response = status === "output_truncated" ? truncatedText : session?.getLastAssistantText() ?? "";
-    let history: unknown = exportHistory(session?.messages ?? []);
+    const response = status === "output_truncated" ? truncatedText : current.session?.getLastAssistantText() ?? "";
+    let history: unknown = exportHistory(current.session?.messages ?? []);
     if (status === "output_truncated") history = ensureTruncatedAssistantHistory(history as Record<string, unknown>[], truncatedText, truncatedReasoning);
     const result: Record<string, unknown> = { response, history, ...(directResult ?? {}), status, error: failure, sessionFile: manager?.getSessionFile() };
     if (status === "output_truncated") {
       result.response = truncatedText;
       result.history = history;
     }
-    session?.dispose();
-    rmSync(scratch, { recursive: true, force: true });
+    current.session?.dispose();
+    current.session = undefined;
+    if (current.keepAlive) {
+      // Reuse the warm process: drop only this run's scratch and state, keep the
+      // loaded ESM modules and undici keep-alive pool, then await the next run.
+      rmSync(current.scratch, { recursive: true, force: true });
+      activeRun = undefined;
+      started = false;
+      await send({ type: "result", result });
+      if (stdinEnded) {
+        rmSync(scratchRoot, { recursive: true, force: true });
+        process.exit(0);
+      }
+      return;
+    }
+    rmSync(scratchRoot, { recursive: true, force: true });
     await send({ type: "result", result });
     process.exit(0);
   }
@@ -536,21 +557,35 @@ async function run(req: RunRequest): Promise<void> {
 async function command(record: any): Promise<void> {
   if (record.type === "run") {
     if (started || record.version !== PROTOCOL_VERSION) throw new Error("Invalid protocol state/version");
+    const current: ActiveRun = {
+      keepAlive: record.keepAlive === true,
+      scratch: mkdtempSync(join(scratchRoot, "run-")),
+      id: "",
+      canceled: false,
+      toolSequence: 0,
+      generationAbort: new AbortController(),
+      steeringBeforeSession: [],
+      pending: new Map(),
+    };
+    activeRun = current;
     started = true;
-    void run(record.request);
+    void run(record.request, current);
   } else if (record.type === "tool_result") {
-    const call = pending.get(record.id);
-    if (call) { pending.delete(record.id); call.resolve(record.result); }
+    const call = activeRun?.pending.get(record.id);
+    if (call && activeRun) { activeRun.pending.delete(record.id); call.resolve(record.result); }
   } else if (record.type === "cancel") {
-    canceled = true;
-    generationAbort.abort();
-    for (const p of pending.values()) p.reject(new Error("Run canceled"));
-    pending.clear();
-    await session?.abort();
+    const current = activeRun;
+    if (!current) return;
+    current.canceled = true;
+    current.generationAbort.abort();
+    for (const p of current.pending.values()) p.reject(new Error("Run canceled"));
+    current.pending.clear();
+    await current.session?.abort();
   } else if (record.type === "steer") {
-    if (canceled || typeof record.message !== "string") throw new Error("Invalid steering request");
-    if (steeringBeforeSession) steeringBeforeSession.push(record.message);
-    else await session!.steer(record.message);
+    const current = activeRun;
+    if (!current || current.canceled || typeof record.message !== "string") throw new Error("Invalid steering request");
+    if (current.steeringBeforeSession) current.steeringBeforeSession.push(record.message);
+    else await current.session!.steer(record.message);
   } else throw new Error("Unknown protocol command");
 }
 
@@ -558,11 +593,15 @@ const reader = new RecordReader();
 process.stdin.on("data", (chunk: Buffer) => {
   try { for (const record of reader.push(chunk)) void command(record).catch(fatal); } catch (e) { void fatal(e); }
 });
-process.stdin.on("end", () => { if (started) void command({ type: "cancel" }); else process.exit(0); });
+process.stdin.on("end", () => {
+  stdinEnded = true;
+  if (activeRun) void command({ type: "cancel" });
+  else { rmSync(scratchRoot, { recursive: true, force: true }); process.exit(0); }
+});
 async function fatal(error: unknown): Promise<void> {
   await send({ type: "fatal", error: error instanceof Error ? error.message : String(error) });
-  session?.dispose();
-  rmSync(scratch, { recursive: true, force: true });
+  activeRun?.session?.dispose();
+  rmSync(scratchRoot, { recursive: true, force: true });
   process.exit(1);
 }
 await send({ type: "ready", version: PROTOCOL_VERSION, runtime: "pi", sdkVersion: "1.7.0" });
