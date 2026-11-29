@@ -36,25 +36,27 @@ func WireRetrieverPipeline(ctx context.Context, r *Retriever, oa *config.OpenAIC
 		logger = zap.NewNop()
 	}
 	mq := &nativeMultiQuery{
-		inner:  vector,
-		max:    maxQueries,
-		oa:     *oa,
-		logger: logger,
+		inner:   vector,
+		max:     maxQueries,
+		oa:      *oa,
+		runtime: r.AgentRuntime(),
+		logger:  logger,
 	}
 	r.pipeline = newKnowledgePipelineRetriever(mq, r)
 	return nil
 }
 
 type nativeMultiQuery struct {
-	inner  DocumentRetriever
-	max    int
-	oa     config.OpenAIConfig
-	logger *zap.Logger
+	inner   DocumentRetriever
+	max     int
+	oa      config.OpenAIConfig
+	runtime config.AgentRuntimeConfig
+	logger  *zap.Logger
 }
 
 func (q *nativeMultiQuery) Retrieve(ctx context.Context, query string, opts ...RetrievalOption) ([]*Document, error) {
 	queries := []string{query}
-	text, err := multiagent.CompleteTextWithRuntime(ctx, config.AgentRuntimeConfig{}, q.oa, multiagent.SingleShot{
+	text, err := multiagent.CompleteTextWithRuntime(ctx, q.runtime, q.oa, multiagent.SingleShot{
 		SystemPrompt: fmt.Sprintf("Return only a JSON array containing at most %d alternative search queries for the user's knowledge search. Preserve technical identifiers and the user's language.", q.max-1),
 		Message:      query,
 	})

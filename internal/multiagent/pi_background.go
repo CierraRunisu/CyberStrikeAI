@@ -100,6 +100,12 @@ func completeSingleShot(ctx context.Context, runtime config.AgentRuntimeConfig, 
 			merged[key] = value
 		}
 		for key, value := range req.ExtraFields {
+			if key == "temperature" && model.API != "openai-completions" {
+				if temp, ok := numericFloat64(value); ok {
+					model.Temperature = &temp
+					continue
+				}
+			}
 			merged[key] = value
 		}
 		model.ExtraFields = merged
@@ -119,4 +125,17 @@ func completeSingleShot(ctx context.Context, runtime config.AgentRuntimeConfig, 
 		return "", fmt.Errorf("Pi returned an empty completion")
 	}
 	return strings.TrimSpace(result.Response), nil
+}
+
+func numericFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	default:
+		return 0, false
+	}
 }

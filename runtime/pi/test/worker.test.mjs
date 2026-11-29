@@ -610,9 +610,19 @@ test('ordinary sessions disclose configured skills through native loadSkills', {
 
   // Skill metadata is stable and must stay ahead of per-run context for prompt caching.
   const dynamic = '\n\n[[CSAI_DATA:fixture field=project_blackboard]]\nRun specific notes\n';
-  const split = await invoke(t, { ...req, runId: 'run-2', systemPromptDynamic: dynamic });
+  const split = await invoke(t, {
+    ...req,
+    runId: 'run-2',
+    skillToolName: 'custom_skill_loader',
+    tools: [
+      { name: 'read_file', description: 'read', parameters: { type: 'object', properties: {} } },
+      { name: 'custom_skill_loader', description: 'skill', parameters: { type: 'object', properties: {} } },
+    ],
+    systemPromptDynamic: dynamic,
+  });
   assert.equal(split.result.status, 'completed', split.result.error);
   const system = fixture.requests.at(-1).messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => m.content).join('\n');
+  assert.ok(system.includes('Load matching skill files with custom_skill_loader.'), system);
   assert.ok(system.includes('Run specific notes'));
   assert.ok(system.indexOf('chat-fixture-skill') < system.indexOf('Run specific notes'), system);
 });

@@ -17,6 +17,7 @@ type Model struct {
 	Headers         map[string]string `json:"headers,omitempty"`
 	ContextWindow   int               `json:"contextWindow"`
 	MaxTokens       int               `json:"maxTokens"`
+	Temperature     *float64          `json:"temperature,omitempty"`
 	ImageInput      *bool             `json:"imageInput,omitempty"`
 	Thinking        string            `json:"thinking,omitempty"`
 	ExtraFields     map[string]any    `json:"extraFields,omitempty"`
@@ -75,6 +76,7 @@ type Request struct {
 	RetryMaxDelayMS     int             `json:"retryMaxDelayMs,omitempty"`
 	Tools               []Tool          `json:"tools"`
 	SkillPaths          []string        `json:"skillPaths,omitempty"`
+	SkillToolName       string          `json:"skillToolName,omitempty"`
 	ToolSearch          bool            `json:"toolSearch"`
 	ToolSearchMinTools  int             `json:"toolSearchMinTools,omitempty"`
 	AlwaysVisibleTools  []string        `json:"alwaysVisibleTools,omitempty"`

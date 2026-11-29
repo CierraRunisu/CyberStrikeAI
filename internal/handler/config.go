@@ -2195,14 +2195,20 @@ func (h *ConfigHandler) ApplyConfig(c *gin.Context) {
 		})
 	}
 
-	// 更新AttackChainHandler的OpenAI配置
+	// 更新AttackChainHandler的OpenAI与运行时配置
 	if h.attackChainHandler != nil {
+		if rtUpdater, ok := h.attackChainHandler.(interface{ SetAgentRuntime(config.AgentRuntimeConfig) }); ok {
+			rtUpdater.SetAgentRuntime(h.config.AgentRuntime)
+		}
 		h.attackChainHandler.UpdateConfig(&h.config.OpenAI)
 		h.logger.Info("AttackChainHandler配置已更新")
 	}
 
 	// 更新检索器配置（如果知识库启用）
 	if h.config.Knowledge.Enabled && h.retrieverUpdater != nil {
+		if rtUpdater, ok := h.retrieverUpdater.(interface{ SetAgentRuntime(config.AgentRuntimeConfig) }); ok {
+			rtUpdater.SetAgentRuntime(h.config.AgentRuntime)
+		}
 		retrievalConfig := knowledge.RetrievalConfigFromYAML(h.config.Knowledge.Retrieval)
 		h.retrieverUpdater.UpdateConfig(retrievalConfig)
 		h.logger.Info("检索器配置已更新",

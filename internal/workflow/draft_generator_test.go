@@ -149,6 +149,31 @@ func TestGenerateDraftFromLLMReturnsErrorOnMalformedJSON(t *testing.T) {
 	}
 }
 
+func TestDraftRequestExtraFieldsRespectVendorBoundaries(t *testing.T) {
+	official := draftRequestExtraFields(config.OpenAIConfig{Provider: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"})
+	if _, hasThinking := official["thinking"]; hasThinking {
+		t.Fatalf("official OpenAI received DeepSeek thinking field: %v", official)
+	}
+	if _, hasFormat := official["response_format"]; !hasFormat {
+		t.Fatalf("OpenAI completions lost json_object format: %v", official)
+	}
+
+	deepseek := draftRequestExtraFields(config.OpenAIConfig{Provider: "openai_compatible", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"})
+	if deepseek["thinking"] == nil || deepseek["response_format"] == nil {
+		t.Fatalf("DeepSeek compatible request missing expected controls: %v", deepseek)
+	}
+
+	for _, provider := range []string{"claude", "gemini", "bedrock", "mistral", "azure-responses"} {
+		native := draftRequestExtraFields(config.OpenAIConfig{Provider: provider, Model: "fixture", Reasoning: config.OpenAIReasoningConfig{Profile: "deepseek_compat"}})
+		if _, hasFormat := native["response_format"]; hasFormat {
+			t.Fatalf("%s leaked OpenAI response_format: %v", provider, native)
+		}
+		if _, hasThinking := native["thinking"]; hasThinking {
+			t.Fatalf("%s leaked DeepSeek thinking disable field: %v", provider, native)
+		}
+	}
+}
+
 func TestNormalizeLLMDraftRepairsMissingRequiredConfig(t *testing.T) {
 	result := normalizeLLMDraft("随便生成一个工作流", DraftRequest{}, llmDraftEnvelope{
 		Graph: graphDef{

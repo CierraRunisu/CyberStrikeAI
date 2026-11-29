@@ -22,6 +22,7 @@ type Builder struct {
 	db           *database.DB
 	logger       *zap.Logger
 	openAIConfig *config.OpenAIConfig
+	agentRuntime config.AgentRuntimeConfig
 	tokenCounter agent.TokenCounter
 	maxTokens    int // 最大tokens限制，默认100000
 }
@@ -68,6 +69,13 @@ func NewBuilder(db *database.DB, openAIConfig *config.OpenAIConfig, logger *zap.
 		openAIConfig: openAIConfig,
 		tokenCounter: agent.NewTikTokenCounter(),
 		maxTokens:    maxTokens,
+	}
+}
+
+// SetAgentRuntime 配置 Pi 运行时路径覆盖。
+func (b *Builder) SetAgentRuntime(rt config.AgentRuntimeConfig) {
+	if b != nil {
+		b.agentRuntime = rt
 	}
 }
 
@@ -876,7 +884,7 @@ func (b *Builder) callAIForChainGeneration(ctx context.Context, prompt string) (
 	if b.openAIConfig == nil {
 		return "", fmt.Errorf("OpenAI配置未初始化")
 	}
-	content, err := multiagent.CompleteTextWithRuntime(ctx, config.AgentRuntimeConfig{}, *b.openAIConfig, multiagent.SingleShot{
+	content, err := multiagent.CompleteTextWithRuntime(ctx, b.agentRuntime, *b.openAIConfig, multiagent.SingleShot{
 		SystemPrompt: "你是一个专业的安全测试分析师，擅长构建攻击链图。请严格按照JSON格式返回攻击链数据。",
 		Message:      prompt,
 		MaxTokens:    attackChainMaxCompletionTokens(b.maxTokens),

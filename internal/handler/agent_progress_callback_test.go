@@ -59,7 +59,8 @@ func TestCreateProgressCallback_RecordsSkillStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	h := &AgentHandler{logger: logger, config: &config.Config{}, db: db}
+	skillsDir := t.TempDir()
+	h := &AgentHandler{logger: logger, config: &config.Config{SkillsDir: skillsDir}, db: db}
 	cb := h.createProgressCallback(context.Background(), nil, "conv-skill-stats", "", nil)
 
 	cb("tool_call", "", map[string]interface{}{
@@ -88,6 +89,21 @@ func TestCreateProgressCallback_RecordsSkillStats(t *testing.T) {
 		"toolName": "skill", "toolCallId": "legacy-success", "success": true,
 	})
 
+	cb("tool_call", "", map[string]interface{}{
+		"toolName": "read_file", "toolCallId": "read-skill-md",
+		"arguments": map[string]interface{}{"path": filepath.Join(skillsDir, "native-read-skill", "SKILL.md")},
+	})
+	cb("tool_result", "skill markdown", map[string]interface{}{
+		"toolName": "read_file", "toolCallId": "read-skill-md", "success": true,
+	})
+	cb("tool_call", "", map[string]interface{}{
+		"toolName": "read_file", "toolCallId": "read-unrelated",
+		"arguments": map[string]interface{}{"path": filepath.Join(skillsDir, "..", "README.md")},
+	})
+	cb("tool_result", "readme", map[string]interface{}{
+		"toolName": "read_file", "toolCallId": "read-unrelated", "success": true,
+	})
+
 	stats, err := db.LoadSkillStats()
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +113,12 @@ func TestCreateProgressCallback_RecordsSkillStats(t *testing.T) {
 	}
 	if got := stats["legacy-skill"]; got == nil || got.TotalCalls != 1 || got.SuccessCalls != 1 || got.FailedCalls != 0 {
 		t.Errorf("legacy stats = %+v, want one successful call", got)
+	}
+	if got := stats["native-read-skill"]; got == nil || got.TotalCalls != 1 || got.SuccessCalls != 1 || got.FailedCalls != 0 {
+		t.Errorf("read_file SKILL.md stats = %+v, want one successful call", got)
+	}
+	if len(stats) != 3 {
+		t.Errorf("unexpected extra skill stats entries: %+v", stats)
 	}
 }
 

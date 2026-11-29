@@ -26,8 +26,9 @@ type Retriever struct {
 	rerankMu sync.RWMutex
 	reranker DocumentReranker
 
-	pipeline   DocumentRetriever
-	wireOpenAI *config.OpenAIConfig
+	pipeline     DocumentRetriever
+	wireOpenAI   *config.OpenAIConfig
+	agentRuntime config.AgentRuntimeConfig
 }
 
 // RetrievalConfig 检索配置
@@ -71,6 +72,25 @@ func (r *Retriever) UpdateConfig(cfg *RetrievalConfig) {
 			r.logger.Warn("检索流水线重建失败", zap.Error(err))
 		}
 	}
+}
+
+// SetAgentRuntime 配置 MultiQuery 查询扩展使用的 Pi 运行时路径。
+func (r *Retriever) SetAgentRuntime(rt config.AgentRuntimeConfig) {
+	if r == nil {
+		return
+	}
+	r.rerankMu.Lock()
+	r.agentRuntime = rt
+	r.rerankMu.Unlock()
+}
+
+func (r *Retriever) AgentRuntime() config.AgentRuntimeConfig {
+	if r == nil {
+		return config.AgentRuntimeConfig{}
+	}
+	r.rerankMu.RLock()
+	defer r.rerankMu.RUnlock()
+	return r.agentRuntime
 }
 
 // SetDocumentReranker 注入可选重排器（并发安全）；nil 表示禁用。

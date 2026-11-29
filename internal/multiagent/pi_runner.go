@@ -340,6 +340,11 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	req.NativeWorkflow = options.Native
 	if options.Native == nil && !r.cfg.MultiAgent.Skills.Disable && strings.TrimSpace(r.cfg.SkillsDir) != "" {
 		req.SkillPaths = []string{r.cfg.SkillsDir}
+		skillTool := strings.TrimSpace(r.cfg.MultiAgent.Skills.SkillToolName)
+		if skillTool == "" {
+			skillTool = "skill"
+		}
+		req.SkillToolName = skillTool
 	}
 	req.ToolSearch = r.cfg.MultiAgent.Runtime.ToolSearchEnable
 	req.ToolSearchMinTools = r.cfg.MultiAgent.Runtime.ToolSearchMinTools

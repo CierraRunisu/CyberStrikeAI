@@ -275,6 +275,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		// 创建检索器（Agent MultiQuery + 重排流水线）
 		retrievalConfig := knowledge.RetrievalConfigFromYAML(cfg.Knowledge.Retrieval)
 		knowledgeRetriever = knowledge.NewRetriever(knowledgeDB, embedder, retrievalConfig, log.Logger)
+		knowledgeRetriever.SetAgentRuntime(cfg.AgentRuntime)
 		if err := knowledge.WireRetrieverPipeline(context.Background(), knowledgeRetriever, &cfg.OpenAI); err != nil {
 			return nil, fmt.Errorf("初始化知识库检索流水线失败: %w", err)
 		}
@@ -463,6 +464,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	authHandler := handler.NewAuthHandler(authManager, cfg, configPath, log.Logger)
 	authHandler.SetAudit(auditSvc)
 	attackChainHandler := handler.NewAttackChainHandler(db, &cfg.OpenAI, log.Logger)
+	attackChainHandler.SetAgentRuntime(cfg.AgentRuntime)
 	vulnerabilityHandler := handler.NewVulnerabilityHandler(db, log.Logger)
 	vulnerabilityHandler.SetTaskStateProvider(agentHandler)
 	assetHandler := handler.NewAssetHandler(db, log.Logger)
@@ -2273,6 +2275,7 @@ func initializeKnowledge(
 	// 创建检索器（Agent MultiQuery + 重排流水线）
 	retrievalConfig := knowledge.RetrievalConfigFromYAML(cfg.Knowledge.Retrieval)
 	knowledgeRetriever := knowledge.NewRetriever(knowledgeDB, embedder, retrievalConfig, logger)
+	knowledgeRetriever.SetAgentRuntime(cfg.AgentRuntime)
 	if err := knowledge.WireRetrieverPipeline(context.Background(), knowledgeRetriever, &cfg.OpenAI); err != nil {
 		return nil, fmt.Errorf("初始化知识库检索流水线失败: %w", err)
 	}
