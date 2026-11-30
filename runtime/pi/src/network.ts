@@ -1,16 +1,200 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { isIP } from "node:net";
 import { Client, EnvHttpProxyAgent, Pool, install, setGlobalDispatcher, type Dispatcher } from "undici";
 
 // Model credentials may use arbitrary custom header names. Fetch's default
 // redirect handling only protects selected standard headers, so the isolated
 // worker follows redirects explicitly and only within the original origin.
 const redirects = new Set([301, 302, 303, 307, 308]);
-const PRE_TLS_RETRY_DELAYS_MS = [200, 600];
+const PRE_TLS_RETRY_DELAYS_MS = [150, 350, 600];
 const AUTO_SELECT_FAMILY_TIMEOUT_MS = 2_000;
+const CONNECT_TIMEOUT_MS = 20_000;
+// OpenSSL 3.5+/4.x sends a >1.6KB post-quantum (X25519MLKEM768) TLS 1.3 ClientHello
+// that fragments across TCP segments and triggers deterministic ECONNRESET on many
+// middleboxes, SNI routers, SLBs, and proxy tunnels. Classic ECDH curves keep the
+// ClientHello ~386B in a single TCP segment.
+const CLASSIC_ECDH_CURVES = "X25519:prime256v1:secp384r1";
+
+interface ProxySettings {
+  httpProxy?: string;
+  httpsProxy?: string;
+  noProxy?: string;
+  source: "env" | "os" | "none";
+}
+
+interface TransportProfile {
+  id: "default" | "ipv4-h2" | "ipv4-tls12" | "os-proxy";
+  allowH2: boolean;
+  ipv4Only: boolean;
+  tls12Compat: boolean;
+  disableSessionReuse: boolean;
+  useOsProxy?: boolean;
+}
+
+const BASE_PROFILES: readonly TransportProfile[] = [
+  { id: "default", allowH2: false, ipv4Only: false, tls12Compat: false, disableSessionReuse: false },
+  { id: "ipv4-h2", allowH2: true, ipv4Only: true, tls12Compat: false, disableSessionReuse: true },
+  { id: "ipv4-tls12", allowH2: false, ipv4Only: true, tls12Compat: true, disableSessionReuse: true },
+];
+
+const OS_PROXY_PROFILE: TransportProfile = {
+  id: "os-proxy",
+  allowH2: false,
+  ipv4Only: false,
+  tls12Compat: false,
+  disableSessionReuse: true,
+  useOsProxy: true,
+};
+
+const dispatcherCache = new Map<string, Dispatcher>();
+const preferredProfileByOrigin = new Map<string, TransportProfile["id"]>();
+let cachedOsProxy: { expiresAt: number; value: ProxySettings | undefined } | undefined;
 
 function blocked(message: string): Response {
   return new Response(JSON.stringify({ error: { type: "invalid_request_error", message: "Local model transport: " + message } }),
     { status: 400, headers: { "Content-Type": "application/json" } });
+}
+
+export function normalizeProxyUrl(raw: string | undefined, defaultScheme = "http"): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  let candidate = trimmed;
+  if (/^socks5h:\/\//i.test(candidate)) {
+    candidate = "socks5://" + candidate.slice("socks5h://".length);
+  } else if (/^socks4a?:\/\//i.test(candidate)) {
+    candidate = "socks://" + candidate.replace(/^socks4a?:\/\//i, "");
+  } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(candidate)) {
+    candidate = `${defaultScheme}://${candidate}`;
+  }
+  if (!URL.canParse(candidate)) return undefined;
+  const parsed = new URL(candidate);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "socks5:" && parsed.protocol !== "socks:") {
+    return undefined;
+  }
+  return candidate;
+}
+
+export function resolveEnvProxySettings(env: NodeJS.ProcessEnv = process.env): ProxySettings {
+  const allProxy = normalizeProxyUrl(env.all_proxy ?? env.ALL_PROXY);
+  const httpProxy = normalizeProxyUrl(env.http_proxy ?? env.HTTP_PROXY) ?? allProxy;
+  const httpsProxy = normalizeProxyUrl(env.https_proxy ?? env.HTTPS_PROXY) ?? httpProxy ?? allProxy;
+  const noProxy = env.no_proxy ?? env.NO_PROXY;
+  return {
+    httpProxy,
+    httpsProxy,
+    noProxy,
+    source: httpProxy || httpsProxy ? "env" : "none",
+  };
+}
+
+export function isLoopbackOrPrivateHost(rawHostname: string): boolean {
+  const host = rawHostname.replace(/^\[(.+)\]$/, "$1").replace(/\.$/, "").toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    return true;
+  }
+  const family = isIP(host);
+  if (family === 4) {
+    const parts = host.split(".").map(Number);
+    if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    return false;
+  }
+  if (family === 6) {
+    return host === "::1" || host === "::" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:");
+  }
+  return false;
+}
+
+export function parseDarwinScutilProxy(output: string): ProxySettings | undefined {
+  const field = (name: string): string | undefined => {
+    const match = output.match(new RegExp(`^\\s*${name}\\s*:\\s*(.+?)\\s*$`, "m"));
+    return match?.[1]?.trim();
+  };
+  let httpProxy: string | undefined;
+  let httpsProxy: string | undefined;
+  if (field("HTTPEnable") === "1" && field("HTTPProxy")) {
+    const port = field("HTTPPort") || "80";
+    httpProxy = normalizeProxyUrl(`${field("HTTPProxy")}:${port}`, "http");
+  }
+  if (field("HTTPSEnable") === "1" && field("HTTPSProxy")) {
+    const port = field("HTTPSPort") || "443";
+    httpsProxy = normalizeProxyUrl(`${field("HTTPSProxy")}:${port}`, "http");
+  }
+  if (!httpProxy && !httpsProxy && field("SOCKSEnable") === "1" && field("SOCKSProxy")) {
+    const port = field("SOCKSPort") || "1080";
+    const socks = normalizeProxyUrl(`socks5://${field("SOCKSProxy")}:${port}`);
+    httpProxy = socks;
+    httpsProxy = socks;
+  }
+  if (!httpProxy && !httpsProxy) return undefined;
+  return { httpProxy: httpProxy ?? httpsProxy, httpsProxy: httpsProxy ?? httpProxy, source: "os" };
+}
+
+export function parseWindowsRegProxy(output: string): ProxySettings | undefined {
+  const enabledMatch = output.match(/^\s*ProxyEnable\s+REG_DWORD\s+(0x[0-9a-fA-F]+|\d+)\s*$/m);
+  if (!enabledMatch || Number(enabledMatch[1]) !== 1) return undefined;
+  const serverMatch = output.match(/^\s*ProxyServer\s+REG_SZ\s+(.+?)\s*$/m);
+  const rawServer = serverMatch?.[1]?.trim();
+  if (!rawServer) return undefined;
+  let httpProxy: string | undefined;
+  let httpsProxy: string | undefined;
+  let socksProxy: string | undefined;
+  if (rawServer.includes("=")) {
+    for (const part of rawServer.split(";")) {
+      const [k, v] = part.split("=", 2).map(s => s?.trim());
+      if (!k || !v) continue;
+      const lower = k.toLowerCase();
+      if (lower === "http") httpProxy = normalizeProxyUrl(v, "http");
+      else if (lower === "https") httpsProxy = normalizeProxyUrl(v, "http");
+      else if (lower === "socks") socksProxy = normalizeProxyUrl(v, "socks5");
+    }
+  } else {
+    httpProxy = normalizeProxyUrl(rawServer, "http");
+    httpsProxy = httpProxy;
+  }
+  httpProxy = httpProxy ?? httpsProxy ?? socksProxy;
+  httpsProxy = httpsProxy ?? httpProxy ?? socksProxy;
+  if (!httpProxy && !httpsProxy) return undefined;
+  const overrideMatch = output.match(/^\s*ProxyOverride\s+REG_SZ\s+(.+?)\s*$/m);
+  const noProxy = overrideMatch?.[1]
+    ?.split(";")
+    .map(s => s.trim())
+    .filter(s => s && s.toLowerCase() !== "<local>" && !s.includes("*"))
+    .join(",");
+  return { httpProxy, httpsProxy, noProxy: noProxy || undefined, source: "os" };
+}
+
+function readOsSystemProxy(): ProxySettings | undefined {
+  const override = process.env.CYBERSTRIKE_OS_SYSTEM_PROXY_OVERRIDE;
+  if (override !== undefined) {
+    const normalized = normalizeProxyUrl(override);
+    return normalized ? { httpProxy: normalized, httpsProxy: normalized, source: "os" } : undefined;
+  }
+  if (process.env.CYBERSTRIKE_DISABLE_OS_PROXY === "1") return undefined;
+  const now = Date.now();
+  if (cachedOsProxy && now < cachedOsProxy.expiresAt) return cachedOsProxy.value;
+  let detected: ProxySettings | undefined;
+  try {
+    if (process.platform === "darwin") {
+      const out = execFileSync("scutil", ["--proxy"], { encoding: "utf8", timeout: 1_500, stdio: ["ignore", "pipe", "ignore"] });
+      detected = parseDarwinScutilProxy(out);
+    } else if (process.platform === "win32") {
+      const out = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], {
+        encoding: "utf8",
+        timeout: 1_500,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      detected = parseWindowsRegProxy(out);
+    }
+  } catch {
+    detected = undefined;
+  }
+  cachedOsProxy = { expiresAt: now + 30_000, value: detected };
+  return detected;
 }
 
 // Only retry errors that provably occurred before TLS handshake completion or
@@ -30,6 +214,7 @@ export function isPreResponseConnectError(error: unknown): boolean {
     if (
       message.includes("before secure tls connection was established") ||
       message.includes("tls handshake") ||
+      message.includes("ssl routines") ||
       message.includes("reset before headers") ||
       message.includes("upstream connect") ||
       code === "und_err_connect_timeout" ||
@@ -64,6 +249,141 @@ function abortableDelay(ms: number, signal?: AbortSignal | null): Promise<void> 
   });
 }
 
+const ignoreUndiciDispatcherError = () => {};
+
+function withUndiciErrorListener<T extends Dispatcher>(dispatcher: T): T {
+  if (dispatcher instanceof EventEmitter) {
+    EventEmitter.prototype.on.call(dispatcher, "error", ignoreUndiciDispatcherError);
+  }
+  return dispatcher;
+}
+
+function createUndiciClient(origin: URL | string, options: Client.Options): Dispatcher {
+  return withUndiciErrorListener(new Client(origin, options));
+}
+
+function createUndiciOriginDispatcher(origin: URL | string, options: Pool.Options): Dispatcher {
+  if (options.connections === 1) {
+    return createUndiciClient(origin, options);
+  }
+  return withUndiciErrorListener(new Pool(origin, {
+    ...options,
+    factory: createUndiciClient,
+  }));
+}
+
+function getDispatcherForProfile(profile: TransportProfile, proxy: ProxySettings): Dispatcher {
+  const key = `${profile.id}|${proxy.httpProxy ?? ""}|${proxy.httpsProxy ?? ""}|${proxy.noProxy ?? ""}`;
+  const existing = dispatcherCache.get(key);
+  if (existing) return existing;
+
+  const directConnectOpts = {
+    autoSelectFamilyAttemptTimeout: AUTO_SELECT_FAMILY_TIMEOUT_MS,
+    ecdhCurve: CLASSIC_ECDH_CURVES,
+    ...(profile.ipv4Only ? { family: 4, autoSelectFamily: false } : {}),
+    ...(profile.allowH2 ? { preferH2: true } : {}),
+    ...(profile.tls12Compat ? { maxVersion: "TLSv1.2" as const, ciphers: "DEFAULT:@SECLEVEL=1" } : {}),
+    ...(profile.disableSessionReuse ? { maxCachedSessions: 0 } : {}),
+  };
+
+  // Used by ProxyAgent / Socks5ProxyAgent when upgrading a tunnel socket to TLS.
+  const requestTlsOpts = {
+    ecdhCurve: CLASSIC_ECDH_CURVES,
+    ALPNProtocols: profile.allowH2 ? ["h2", "http/1.1"] : ["http/1.1"],
+    ...(profile.allowH2 ? { preferH2: true } : {}),
+    ...(profile.tls12Compat ? { maxVersion: "TLSv1.2" as const, ciphers: "DEFAULT:@SECLEVEL=1" } : {}),
+    ...(profile.disableSessionReuse ? { maxCachedSessions: 0 } : {}),
+  } as unknown as EnvHttpProxyAgent.Options["requestTls"];
+
+  // Never set proxyTls unless the proxy itself uses https://. Undici's Socks5ProxyAgent
+  // treats any truthy proxyTls object as "connect to the SOCKS5 proxy over TLS".
+  const usesHttpsProxyServer = Boolean(
+    proxy.httpProxy?.toLowerCase().startsWith("https://") ||
+    proxy.httpsProxy?.toLowerCase().startsWith("https://"),
+  );
+  const proxyTlsOpts = usesHttpsProxyServer
+    ? ({ autoSelectFamilyAttemptTimeout: AUTO_SELECT_FAMILY_TIMEOUT_MS, ecdhCurve: CLASSIC_ECDH_CURVES } as unknown as EnvHttpProxyAgent.Options["proxyTls"])
+    : undefined;
+
+  const created = withUndiciErrorListener(new EnvHttpProxyAgent({
+    allowH2: profile.allowH2,
+    proxyTunnel: true,
+    connectTimeout: CONNECT_TIMEOUT_MS,
+    headersTimeout: 300_000,
+    bodyTimeout: 300_000,
+    httpProxy: proxy.httpProxy,
+    httpsProxy: proxy.httpsProxy,
+    ...(proxy.noProxy !== undefined ? { noProxy: proxy.noProxy } : {}),
+    connect: directConnectOpts as unknown as EnvHttpProxyAgent.Options["connect"],
+    requestTls: requestTlsOpts,
+    ...(proxyTlsOpts ? { proxyTls: proxyTlsOpts } : {}),
+    clientFactory: (origin, opts) => createUndiciOriginDispatcher(origin, opts as Pool.Options),
+    factory: createUndiciOriginDispatcher,
+  }));
+  dispatcherCache.set(key, created);
+  return created;
+}
+
+function matchesNoProxy(hostname: string, port: number, noProxy?: string): boolean {
+  if (!noProxy?.trim()) return false;
+  const host = hostname.replace(/^\[(.+)\]$/, "$1").replace(/\.$/, "").toLowerCase();
+  for (const raw of noProxy.split(/[,\s]+/)) {
+    if (!raw) continue;
+    if (raw === "*") return true;
+    const m = raw.match(/^\*?\.?([^:]+?)(?::(\d+))?$/);
+    if (!m) continue;
+    const entryHost = m[1].replace(/\.$/, "").toLowerCase();
+    const entryPort = m[2] ? Number(m[2]) : 0;
+    if (entryPort && entryPort !== port) continue;
+    if (!raw.startsWith("*.") && host === entryHost) return true;
+    if (host.endsWith("." + entryHost)) return true;
+  }
+  return false;
+}
+
+function describeRoute(target: URL, proxy: ProxySettings): string {
+  const defaultPort = target.protocol === "https:" ? 443 : 80;
+  if (matchesNoProxy(target.hostname, Number(target.port) || defaultPort, proxy.noProxy)) {
+    return "direct";
+  }
+  const chosen = target.protocol === "https:" ? proxy.httpsProxy : proxy.httpProxy;
+  if (!chosen) return "direct";
+  try {
+    const parsed = new URL(chosen);
+    return `proxy ${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "proxy";
+  }
+}
+
+function annotateConnectError(error: unknown, target: URL, proxy: ProxySettings): unknown {
+  if (!(error instanceof Error)) return error;
+  const tag = `[endpoint=${target.host}, route=${describeRoute(target, proxy)}]`;
+  if (error.message.includes("[endpoint=")) return error;
+  const causeText = error.cause instanceof Error && error.cause.message && !error.message.includes(error.cause.message)
+    ? `: ${error.cause.message}`
+    : "";
+  const wrapped = new Error(`${error.message}${causeText} ${tag}`, { cause: error });
+  const code = (error as NodeJS.ErrnoException).code ?? (error.cause as NodeJS.ErrnoException | undefined)?.code;
+  if (code) (wrapped as NodeJS.ErrnoException).code = code;
+  return wrapped;
+}
+
+function candidateStages(url: URL, envProxy: ProxySettings): { profile: TransportProfile; proxy: ProxySettings }[] {
+  const stages: { profile: TransportProfile; proxy: ProxySettings }[] = BASE_PROFILES.map(profile => ({ profile, proxy: envProxy }));
+  if (envProxy.source === "none" && !isLoopbackOrPrivateHost(url.hostname)) {
+    const osProxy = readOsSystemProxy();
+    if (osProxy) {
+      stages.push({ profile: OS_PROXY_PROFILE, proxy: osProxy });
+    }
+  }
+  const preferred = preferredProfileByOrigin.get(url.origin);
+  if (!preferred) return stages;
+  const idx = stages.findIndex(s => s.profile.id === preferred);
+  if (idx <= 0) return stages;
+  return [stages[idx], ...stages.slice(0, idx), ...stages.slice(idx + 1)];
+}
+
 async function fetchHop(
   upstreamFetch: typeof fetch,
   url: URL,
@@ -72,8 +392,14 @@ async function fetchHop(
   body: ArrayBuffer | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Response> {
-  for (let attempt = 0; ; attempt++) {
+  const envProxy = resolveEnvProxySettings();
+  const stages = candidateStages(url, envProxy);
+  let lastProxy = envProxy;
+  for (let attempt = 0; attempt < stages.length; attempt++) {
     signal?.throwIfAborted?.();
+    const { profile, proxy } = stages[attempt];
+    lastProxy = proxy;
+    const dispatcher = getDispatcherForProfile(profile, proxy);
     const request = new Request(url, {
       method,
       headers,
@@ -82,14 +408,23 @@ async function fetchHop(
       redirect: "manual",
     });
     try {
-      return await upstreamFetch(request);
+      const response = await upstreamFetch(request, { dispatcher } as RequestInit);
+      if (profile.id !== "default") {
+        preferredProfileByOrigin.set(url.origin, profile.id);
+      }
+      return response;
     } catch (error) {
-      if (signal?.aborted || attempt >= PRE_TLS_RETRY_DELAYS_MS.length || !isPreResponseConnectError(error)) {
+      if (signal?.aborted || !isPreResponseConnectError(error)) {
         throw error;
       }
-      await abortableDelay(PRE_TLS_RETRY_DELAYS_MS[attempt], signal);
+      if (attempt >= stages.length - 1) {
+        throw annotateConnectError(error, url, lastProxy);
+      }
+      const delay = PRE_TLS_RETRY_DELAYS_MS[Math.min(attempt, PRE_TLS_RETRY_DELAYS_MS.length - 1)];
+      await abortableDelay(delay, signal);
     }
   }
+  throw new Error(`Model connection failed [endpoint=${url.host}, route=${describeRoute(url, lastProxy)}]`);
 }
 
 async function modelFetch(upstreamFetch: typeof fetch, input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -118,43 +453,9 @@ async function modelFetch(upstreamFetch: typeof fetch, input: string | URL | Req
   return blocked("redirect limit exceeded");
 }
 
-const ignoreUndiciDispatcherError = () => {};
-
-function withUndiciErrorListener<T extends Dispatcher>(dispatcher: T): T {
-  if (dispatcher instanceof EventEmitter) {
-    EventEmitter.prototype.on.call(dispatcher, "error", ignoreUndiciDispatcherError);
-  }
-  return dispatcher;
-}
-
-function createUndiciClient(origin: URL | string, options: Client.Options): Dispatcher {
-  return withUndiciErrorListener(new Client(origin, options));
-}
-
-function createUndiciOriginDispatcher(origin: URL | string, options: Pool.Options): Dispatcher {
-  if (options.connections === 1) {
-    return createUndiciClient(origin, options);
-  }
-  return withUndiciErrorListener(new Pool(origin, {
-    ...options,
-    factory: createUndiciClient,
-  }));
-}
-
 export function installModelFetchPolicy(): void {
-  const tlsConnectOpts = { autoSelectFamilyAttemptTimeout: AUTO_SELECT_FAMILY_TIMEOUT_MS };
-  const proxyConnectorOpts = tlsConnectOpts as unknown as EnvHttpProxyAgent.Options["proxyTls"];
-  setGlobalDispatcher(withUndiciErrorListener(new EnvHttpProxyAgent({
-    allowH2: false,
-    proxyTunnel: true,
-    headersTimeout: 300_000,
-    bodyTimeout: 300_000,
-    connect: tlsConnectOpts,
-    proxyTls: proxyConnectorOpts,
-    requestTls: proxyConnectorOpts,
-    clientFactory: (origin, opts) => createUndiciOriginDispatcher(origin, opts as Pool.Options),
-    factory: createUndiciOriginDispatcher,
-  })));
+  const envProxy = resolveEnvProxySettings();
+  setGlobalDispatcher(getDispatcherForProfile(BASE_PROFILES[0], envProxy));
   // The Pi SDK does not run its CLI dispatcher setup. Install npm Undici's
   // fetch and matching web types before wrapping fetch for the model SDKs.
   install();

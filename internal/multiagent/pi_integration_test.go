@@ -820,12 +820,17 @@ func TestPiReportsIncompleteModelStreamRetries(t *testing.T) {
 }
 
 func TestPiTransportFailureClassifiesTLSHandshakeReset(t *testing.T) {
-	err := fmt.Errorf("Pi runtime error: Connection error.: Client network socket disconnected before secure TLS connection was established (ECONNRESET)")
+	err := fmt.Errorf("Pi runtime error: Connection error.: Client network socket disconnected before secure TLS connection was established (ECONNRESET) [endpoint=api.openai.com, route=direct]")
 	fields := ClientRunErrorFields(err)
 	if fields["errorKind"] != "model_transient" || fields["reasonCode"] != "model_tls_reset" {
 		t.Fatalf("unexpected error fields: %+v", fields)
 	}
-	if msg := ClientRunErrorMessage(err); !strings.Contains(msg, "TLS") {
-		t.Fatalf("expected localized TLS error message, got %q", msg)
+	msg := ClientRunErrorMessage(err)
+	if !strings.Contains(msg, "TLS") || !strings.Contains(msg, "api.openai.com") || !strings.Contains(msg, "直连未走代理") {
+		t.Fatalf("expected localized TLS error message with endpoint and route hint, got %q", msg)
+	}
+	proxied := ClientRunErrorMessage(fmt.Errorf("Pi runtime error: Connection error.: Client network socket disconnected before secure TLS connection was established [endpoint=api.example.com:8443, route=proxy http://127.0.0.1:7890]"))
+	if !strings.Contains(proxied, "api.example.com:8443") || !strings.Contains(proxied, "http://127.0.0.1:7890") {
+		t.Fatalf("expected proxied route hint, got %q", proxied)
 	}
 }
