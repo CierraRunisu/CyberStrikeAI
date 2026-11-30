@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import dgram from "node:dgram";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { connect, createServer as createTcpServer } from "node:net";
@@ -11,6 +12,9 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
+  isDomesticModelHost,
+  isFakeIpAddress,
+  isLocalClientProxy,
   isLoopbackOrPrivateHost,
   isPreResponseConnectError,
   normalizeProxyUrl,
@@ -950,4 +954,92 @@ test("TLS handshake keeps single-packet ClientHello, falls back to IPv4 on IPv6 
   assert.equal(socksRun.result.status, "completed", socksRun.result.error);
   assert.equal(socksRun.result.response, "tls-verified");
   assert.ok(socksConnections >= 1);
+});
+
+test("domestic DeepSeek endpoint recovers via clean DNS + direct fallback when local proxy is closed", { timeout: 45000 }, async t => {
+  assert.equal(isFakeIpAddress("198.18.0.45"), true);
+  assert.equal(isFakeIpAddress("198.19.255.1"), true);
+  assert.equal(isFakeIpAddress("8.8.8.8"), false);
+  assert.equal(isDomesticModelHost("api.deepseek.com"), true);
+  assert.equal(isDomesticModelHost("open.bigmodel.cn"), true);
+  assert.equal(isDomesticModelHost("api.openai.com"), false);
+  assert.equal(isLocalClientProxy({ httpsProxy: "http://192.168.33.1:7890", source: "env" }), true);
+  assert.equal(isLocalClientProxy({ httpsProxy: "http://proxy.corp.example.com:8080", source: "env" }), false);
+
+  const certDir = await mkdtemp(join(tmpdir(), "csai-pi-deepseek-cert-"));
+  t.after(() => rm(certDir, { recursive: true, force: true }));
+  const keyPath = join(certDir, "key.pem");
+  const certPath = join(certDir, "cert.pem");
+  execFileSync("openssl", [
+    "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+    "-keyout", keyPath, "-out", certPath, "-days", "1", "-nodes",
+    "-subj", "/CN=api.deepseek.com",
+    "-addext", "subjectAltName=DNS:api.deepseek.com,IP:127.0.0.1",
+  ], { stdio: "ignore" });
+  const key = await readFile(keyPath);
+  const cert = await readFile(certPath);
+
+  const deepseekOrigin = createHttpsServer({ key, cert }, (_req, res) => sse(res, { role: "assistant", content: "deepseek-direct-ok" }, "stop"));
+  deepseekOrigin.listen(0, "127.0.0.1");
+  await once(deepseekOrigin, "listening");
+  t.after(() => { deepseekOrigin.closeAllConnections(); deepseekOrigin.close(); });
+
+  // Local UDP DNS server answering A queries with 127.0.0.1.
+  let dnsQueries = 0;
+  const udpDns = dgram.createSocket("udp4");
+  udpDns.on("message", (msg, rinfo) => {
+    dnsQueries++;
+    const id = msg.subarray(0, 2);
+    let qEnd = 12;
+    while (qEnd < msg.length && msg[qEnd] !== 0) qEnd += 1 + msg[qEnd];
+    qEnd += 5; // null label + QTYPE(2) + QCLASS(2)
+    const question = msg.subarray(12, qEnd);
+    const header = Buffer.from([
+      id[0], id[1],
+      0x81, 0x80, // QR=1, RD=1, RA=1, NOERROR
+      0x00, 0x01, // QDCOUNT=1
+      0x00, 0x01, // ANCOUNT=1
+      0x00, 0x00, 0x00, 0x00,
+    ]);
+    const answer = Buffer.from([
+      0xc0, 0x0c, // pointer to QNAME
+      0x00, 0x01, // TYPE A
+      0x00, 0x01, // CLASS IN
+      0x00, 0x00, 0x00, 0x3c, // TTL 60s
+      0x00, 0x04, // RDLENGTH 4
+      127, 0, 0, 1,
+    ]);
+    udpDns.send(Buffer.concat([header, question, answer]), rinfo.port, rinfo.address);
+  });
+  udpDns.bind(0, "127.0.0.1");
+  await once(udpDns, "listening");
+  t.after(() => udpDns.close());
+
+  // Closed local proxy port (bind then immediately close so connect gets ECONNREFUSED).
+  const closedProxyProbe = createTcpServer();
+  closedProxyProbe.listen(0, "127.0.0.1");
+  await once(closedProxyProbe, "listening");
+  const deadProxyPort = closedProxyProbe.address().port;
+  await new Promise(r => closedProxyProbe.close(r));
+
+  const env = {
+    ...process.env,
+    NODE_EXTRA_CA_CERTS: certPath,
+    HTTP_PROXY: `http://127.0.0.1:${deadProxyPort}`,
+    http_proxy: `http://127.0.0.1:${deadProxyPort}`,
+    HTTPS_PROXY: `http://127.0.0.1:${deadProxyPort}`,
+    https_proxy: `http://127.0.0.1:${deadProxyPort}`,
+    NO_PROXY: "",
+    no_proxy: "",
+    CYBERSTRIKE_CLEAN_DNS_SERVERS: `127.0.0.1:${udpDns.address().port}`,
+  };
+  const { result } = await invoke(
+    t,
+    { ...request(`https://api.deepseek.com:${deepseekOrigin.address().port}/v1`), generateOnly: true, tools: [] },
+    undefined,
+    env,
+  );
+  assert.equal(result.status, "completed", result.error);
+  assert.equal(result.response, "deepseek-direct-ok");
+  assert.ok(dnsQueries >= 1);
 });
