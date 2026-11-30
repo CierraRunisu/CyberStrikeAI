@@ -57,7 +57,7 @@ func (db *DB) PutAssetEndpoint(e *AssetEndpoint, access RBACListAccess) error {
 	}
 	e.ID = fmt.Sprintf("endpoint:%x", sha256.Sum256([]byte(e.AssetID+"\n"+e.Method+"\n"+e.Path)))
 	now := time.Now().UTC()
-	_, err = db.Exec("INSERT INTO asset_endpoints(id,asset_id,method,path,title,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(asset_id,method,path) DO UPDATE SET title=excluded.title,last_seen_at=excluded.last_seen_at", e.ID, e.AssetID, e.Method, e.Path, e.Title, now, now)
+	_, err = db.Exec("INSERT INTO asset_endpoints(id,asset_id,method,path,title,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(asset_id,method,path) DO UPDATE SET title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE asset_endpoints.title END,last_seen_at=excluded.last_seen_at", e.ID, e.AssetID, e.Method, e.Path, e.Title, now, now)
 	return err
 }
 func (db *DB) AssetEndpoints(asset string, offset int, access RBACListAccess) ([]AssetEndpoint, error) {

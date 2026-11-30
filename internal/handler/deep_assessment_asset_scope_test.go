@@ -137,6 +137,61 @@ func TestDeepAssessmentWritesDiscoveriesBackToTheSharedLibrary(t *testing.T) {
 	}
 }
 
+func TestDeepAssessmentUnassociatedProjectExtractsDeclaredTargetsAndNormalizesAssetIDs(t *testing.T) {
+	h, task := deepAssessmentFixture(t)
+	router := assessmentAssetRouter(h, task.OwnerID)
+	body := `{"name":"unassociated","objective":"对https://hb.icbc.com.cn/icbc/spac/spac.do的授信打分卡接口做未授权访问与越权测试等渗透测试，并给出可复现证据"}`
+	request := httptest.NewRequest("POST", "/api/deep-assessments", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	var created struct {
+		Task deepassessment.Task `json:"task"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Task.Scope != "" {
+		t.Fatalf("empty scope should remain empty rather than duplicating objective: %q", created.Task.Scope)
+	}
+	linked := linkedAssetNames(t, h.db, created.Task.ID)
+	if !linked["hb.icbc.com.cn"] {
+		t.Fatalf("declared target was not linked on unassociated-project task: %v", linked)
+	}
+	var endpoint string
+	if err := h.db.QueryRow(`SELECT path FROM asset_endpoints WHERE asset_id=(SELECT asset_id FROM deep_assessment_assets WHERE task_id=? LIMIT 1)`, created.Task.ID).Scan(&endpoint); err != nil || endpoint != "/icbc/spac/spac.do" {
+		t.Fatalf("declared endpoint mismatch: %q err=%v", endpoint, err)
+	}
+	saved, err := h.deepAssessments.Store.Get(created.Task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []deepassessment.Step{{
+		ID:          "s1",
+		Title:       "Check spac.do auth",
+		Instruction: "Verify unauthorized access",
+		AssetIDs:    []string{"https://hb.icbc.com.cn/icbc/spac/spac.do"},
+	}}
+	if err := h.deepAssessmentRuntime.validateIntentAssets(saved, steps); err != nil {
+		t.Fatalf("hostname/URL asset_ids was not normalized to linked UUID: %v", err)
+	}
+	if len(steps[0].AssetIDs) != 1 || strings.Contains(steps[0].AssetIDs[0], "hb.icbc.com.cn") {
+		t.Fatalf("expected normalized asset UUID, got %+v", steps[0].AssetIDs)
+	}
+	unmatched := []deepassessment.Step{{
+		ID:          "s2",
+		Title:       "Unstored host",
+		Instruction: "Verify",
+		AssetIDs:    []string{"https://unstored.example.org/api"},
+	}}
+	if err := h.deepAssessmentRuntime.validateIntentAssets(saved, unmatched); err == nil || !strings.Contains(err.Error(), "asset_ids: []") {
+		t.Fatalf("expected actionable asset_ids: [] hint, got %v", err)
+	}
+}
+
 func assessmentAssetRouter(h *AgentHandler, user string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

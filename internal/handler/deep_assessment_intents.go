@@ -444,7 +444,8 @@ func (r *deepAssessmentRuntime) validateIntentAssets(t *deepassessment.Task, ste
 	if err != nil {
 		return err
 	}
-	for _, st := range steps {
+	for i := range steps {
+		st := &steps[i]
 		for _, source := range st.Sources {
 			if strings.HasPrefix(source, "finding:") && (!p.HasPermission("vulnerability:read") || !r.h.db.UserCanAccessResource(p.UserID, p.ScopeFor("vulnerability:read"), "vulnerability", findingNodeID(source))) {
 				return fmt.Errorf("无权引用该漏洞")
@@ -456,9 +457,58 @@ func (r *deepAssessmentRuntime) validateIntentAssets(t *deepassessment.Task, ste
 		if !p.HasPermission("asset:read") {
 			return fmt.Errorf("缺少资产读取权限")
 		}
-		if _, err = intentAssets(r.h.db, t, st.AssetIDs, p.UserID, p.ScopeFor("asset:read")); err != nil {
-			return err
+		if len(st.AssetIDs) > 32 {
+			return fmt.Errorf("最多一次关联 32 个资产，可分批添加")
 		}
+		access := database.RBACListAccess{UserID: p.UserID, Scope: p.ScopeFor("asset:read")}
+		resolved := make([]string, 0, len(st.AssetIDs))
+		seen := map[string]bool{}
+		addResolved := func(id string) {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				resolved = append(resolved, id)
+			}
+		}
+		for _, rawID := range st.AssetIDs {
+			id := strings.TrimSpace(rawID)
+			if id == "" {
+				continue
+			}
+			a, getErr := r.h.db.GetAsset(id, access)
+			if getErr == nil {
+				if t.ProjectID != "" && a.ProjectID != t.ProjectID {
+					return fmt.Errorf("资产不属于测评关联项目")
+				}
+				addResolved(a.ID)
+				continue
+			}
+			hits := deepassessment.ExtractDeclaredTargets(id)
+			if len(hits) == 0 {
+				return fmt.Errorf("资产不存在或无权访问")
+			}
+			matchedAny := false
+			for _, hit := range hits {
+				matched, _, listErr := r.h.db.ListAssetIDs(8, database.AssetListFilter{
+					AssessmentID: t.ID,
+					ProjectID:    t.ProjectID,
+					Domain:       hit.Domain,
+					IP:           hit.IP,
+				}, access)
+				if listErr == nil && len(matched) > 0 {
+					matchedAny = true
+					for _, mid := range matched {
+						addResolved(mid)
+					}
+				}
+			}
+			if !matchedAny {
+				return fmt.Errorf("asset_ids 仅接收 linked_asset_preview 或 assessment_assets 返回的资产 UUID（收到地址 %q 且当前暂无对应入库资产）；请改传 asset_ids: [] 直接按目标地址规划意图", rawID)
+			}
+		}
+		if len(resolved) > 32 {
+			return fmt.Errorf("最多一次关联 32 个资产，可分批添加")
+		}
+		st.AssetIDs = resolved
 	}
 	return nil
 }

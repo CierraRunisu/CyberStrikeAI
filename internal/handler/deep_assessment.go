@@ -209,9 +209,7 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 		return
 	}
 	suppliedCriteria := strings.TrimSpace(req.Criteria)
-	if strings.TrimSpace(req.Scope) == "" {
-		req.Scope = req.Objective
-	}
+	req.Scope = strings.TrimSpace(req.Scope)
 	if suppliedCriteria == "" {
 		req.Criteria = req.Objective
 	}
@@ -633,7 +631,11 @@ func (h *AgentHandler) DeepAssessmentReport(c *gin.Context) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "生成时间：%s\n\n[打开本次测评](%s)\n\n", time.Now().UTC().Format(time.RFC3339), assessmentReportLink(c, t.ID, "", "overview"))
-	fmt.Fprintf(&b, "# %s\n\n状态：%s\n\n## 目标\n%s\n\n## 范围\n%s\n\n## 验收条件\n%s\n\n## 当前结论\n%s\n\n## 路线\n%s\n", t.Name, t.Status, t.Objective, t.Scope, t.Criteria, t.Summary, t.Strategy)
+	scopeReport := t.EffectiveScope()
+	if scopeReport == "" {
+		scopeReport = "无额外限制"
+	}
+	fmt.Fprintf(&b, "# %s\n\n状态：%s\n\n## 目标\n%s\n\n## 范围\n%s\n\n## 验收条件\n%s\n\n## 当前结论\n%s\n\n## 路线\n%s\n", t.Name, t.Status, t.Objective, scopeReport, t.Criteria, t.Summary, t.Strategy)
 	fmt.Fprintf(&b, "\n## 运行记录\n\n类型：长程测评（当前状态见上方）\n\n累计规划：%d\n\n累计 Token：%d\n", t.Rounds, t.TokensUsed)
 	if err = h.appendAssessmentCoverageReport(c, t, &b); err != nil {
 		deepAssessmentError(c, err)

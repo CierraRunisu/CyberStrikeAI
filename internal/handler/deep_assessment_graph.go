@@ -139,6 +139,33 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 		facts[i].Summary = deepassessment.Clip(facts[i].Summary, 300)
 	}
 	situation := map[string]any{"intent_counts": counts, "pending_intents": pending, "running_intents": running, "recent_facts": facts, "queue_tool": "assessment_intents"}
+	if declared := r.h.declaredAssessmentHits(t); len(declared) > 0 {
+		targets := make([]map[string]any, 0, min(len(declared), 24))
+		for i, hit := range declared {
+			if i >= 24 {
+				break
+			}
+			entry := map[string]any{"host": surfaceHost(hit)}
+			if hit.Port > 0 {
+				entry["port"] = hit.Port
+			}
+			if hit.Protocol != "" {
+				entry["protocol"] = hit.Protocol
+			}
+			if len(hit.Endpoints) > 0 {
+				eps := make([]string, 0, min(len(hit.Endpoints), 6))
+				for j, ep := range hit.Endpoints {
+					if j >= 6 {
+						break
+					}
+					eps = append(eps, ep.Method+" "+ep.Path)
+				}
+				entry["endpoints"] = eps
+			}
+			targets = append(targets, entry)
+		}
+		situation["declared_targets"] = targets
+	}
 	if p.HasPermission("asset:read") {
 		if err = r.h.syncAssessmentAssets(assessmentActorFromPrincipal(p), t); err != nil {
 			return "", err

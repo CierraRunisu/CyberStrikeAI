@@ -46,11 +46,12 @@ type SurfaceHit struct {
 }
 
 var (
-	surfaceURLPattern    = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\\\]]+`)
-	surfaceHostPattern   = regexp.MustCompile(`(?i)\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}|(?:\d{1,3}\.){3}\d{1,3}):(\d{1,5})\b`)
-	surfaceDomainPattern = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b`)
-	surfaceIPPattern     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	surfacePathPattern   = regexp.MustCompile(`(?i)^\s*(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)?(/[^\s?#]*)\s*$`)
+	surfaceURLPattern        = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\\\]()，。；：！？、“”‘’（）【】《》\p{Han}]+`)
+	surfaceHostPattern       = regexp.MustCompile(`(?i)\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}|(?:\d{1,3}\.){3}\d{1,3}):(\d{1,5})\b`)
+	surfaceDomainPattern     = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b`)
+	surfaceIPPattern         = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	surfacePathPattern       = regexp.MustCompile(`(?i)^\s*(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)?(/[^\s?#]*)\s*$`)
+	surfaceInlinePathPattern = regexp.MustCompile(`(?:^|[\s，,；;（(])(/[A-Za-z0-9._~:@!$&'*+,;=%/-]+)`)
 )
 
 var surfaceMethods = map[string]bool{
@@ -271,6 +272,7 @@ func (b *surfaceBuilder) hostsOnLine(line string) []*SurfaceHit {
 	}
 	method := surfaceLineMethod(line)
 	for _, raw := range urls {
+		raw = strings.TrimRight(raw, ".,;:")
 		parsed, err := url.Parse(raw)
 		if err != nil || parsed.Hostname() == "" {
 			continue
@@ -328,9 +330,28 @@ func (b *surfaceBuilder) hostsOnLine(line string) []*SurfaceHit {
 	if len(hosts) == 1 {
 		if method, path, ok := loneSurfacePath(line); ok {
 			b.addEndpoint(hosts[0], method, path)
+		} else {
+			withoutHosts := surfaceHostPattern.ReplaceAllString(stripped, " ")
+			withoutHosts = surfaceDomainPattern.ReplaceAllString(withoutHosts, " ")
+			withoutHosts = surfaceIPPattern.ReplaceAllString(withoutHosts, " ")
+			for _, match := range surfaceInlinePathPattern.FindAllStringSubmatch(withoutHosts, 10) {
+				if len(match) > 1 && !localFilesystemPath(match[1]) {
+					b.addEndpoint(hosts[0], method, match[1])
+				}
+			}
 		}
 	}
 	return hosts
+}
+
+func localFilesystemPath(path string) bool {
+	lower := strings.ToLower(path)
+	for _, prefix := range []string{"/tmp/", "/var/", "/etc/", "/usr/", "/opt/", "/dev/", "/proc/", "/sys/", "/home/", "/users/", "/root/", "/private/"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func skippedEmail(line, match string) bool {

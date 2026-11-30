@@ -318,12 +318,12 @@ func TestDeepAssessmentOptionalFieldsInheritObjective(t *testing.T) {
 		wantScope, wantCriteria string
 		wantStatus              int
 	}{
-		{"omitted", "  inspect fixture  ", nil, "inspect fixture", "inspect fixture", 201},
-		{"whitespace", "inspect fixture", map[string]string{"name": " \t ", "scope": " \n\t ", "criteria": " \t "}, "inspect fixture", "inspect fixture", 201},
+		{"omitted", "  inspect fixture  ", nil, "", "inspect fixture", 201},
+		{"whitespace", "inspect fixture", map[string]string{"name": " \t ", "scope": " \n\t ", "criteria": " \t "}, "", "inspect fixture", 201},
 		{"custom scope", "inspect fixture", map[string]string{"scope": " exclude payments "}, "exclude payments", "inspect fixture", 201},
-		{"custom criteria", "inspect fixture", map[string]string{"criteria": " report evidence "}, "inspect fixture", "report evidence", 201},
+		{"custom criteria", "inspect fixture", map[string]string{"criteria": " report evidence "}, "", "report evidence", 201},
 		{"both supplied", "inspect fixture", map[string]string{"scope": " local only ", "criteria": " original evidence "}, "local only", "original evidence", 201},
-		{"long inherited goal", strings.Repeat("目", 9000), nil, strings.Repeat("目", 9000), strings.Repeat("目", 9000), 201},
+		{"long inherited goal", strings.Repeat("目", 9000), nil, "", strings.Repeat("目", 9000), 201},
 		{"missing goal", "", nil, "", "", 400},
 		{"explicit criteria too long", "inspect fixture", map[string]string{"criteria": strings.Repeat("x", 8001)}, "", "", 400},
 	} {

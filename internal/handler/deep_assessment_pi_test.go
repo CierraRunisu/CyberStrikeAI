@@ -55,11 +55,16 @@ func TestDeepAssessmentNativePiPlanSegmentsEvidenceAndReview(t *testing.T) {
 		}
 		current, _ := h.deepAssessments.Store.Get(task.ID)
 		if names["submit_plan"] {
-			plannerRuns.Add(1)
-			for _, m := range body.Messages {
-				if m.Role == "assistant" || m.Role == "tool" {
-					t.Error("fresh planner inherited an earlier transcript")
+			count := plannerRuns.Add(1)
+			if count == 1 {
+				for _, m := range body.Messages {
+					if m.Role == "assistant" || m.Role == "tool" {
+						t.Error("fresh planner inherited an earlier transcript")
+					}
 				}
+				// Verify an empty initial plan is rejected so the planner immediately produces an actionable step.
+				deepAssessmentReply(w, "submit_plan", "plan-empty", map[string]any{"strategy": "Empty first try", "summary": "No steps yet", "steps": []map[string]any{}, "retire": []string{}, "question": ""}, "")
+				return
 			}
 			steps := []map[string]any{}
 			if len(current.Steps) == 0 {

@@ -216,3 +216,39 @@ func TestGraphSignalWakesWaitingTaskButPreservesManualPause(t *testing.T) {
 		t.Fatal(got.Status)
 	}
 }
+
+func TestWaitingProgressDoesNotSpinWithoutGraphChangeAndWakesOnGuidance(t *testing.T) {
+	s, task := fixture(t)
+	past := time.Now().Add(-time.Hour)
+	if err := s.Change(task.ID, "", "waiting_progress", "idle", func(v *Task) error {
+		v.Status = "waiting_progress"
+		v.PlannedGraphVersion = 0
+		v.NextWake = &past
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	planned := make(chan int, 10)
+	engine := NewEngine(s, fakeRuntime{plan: func(_ context.Context, v *Task) (Proposal, error) {
+		planned <- v.Rounds
+		return Proposal{}, nil
+	}})
+	t.Cleanup(engine.Close)
+	engine.StartRecovery()
+	select {
+	case r := <-planned:
+		t.Fatalf("waiting_progress spun without any state change (round %d)", r)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if err := s.Change(task.ID, "", "guidance", "优先检查鉴权接口", func(v *Task) error {
+		v.Guidance = append(v.Guidance, "优先检查鉴权接口")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-planned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("operator guidance did not wake waiting_progress task")
+	}
+}

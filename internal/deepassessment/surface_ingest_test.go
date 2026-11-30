@@ -70,6 +70,18 @@ func TestDeclaredTargetsAndExclusions(t *testing.T) {
 	if ExcludedTargets("same", "same") != nil {
 		t.Fatal("repeated objective was treated as an exclusion")
 	}
+
+	chineseURL := ExtractDeclaredTargets("对https://hb.icbc.com.cn/icbc/spac/spac.do的授信打分卡接口做未授权访问与越权测试等渗透测试，并给出可复现证据")
+	spac := surfaceHit(t, chineseURL, "hb.icbc.com.cn", "", 443, "https")
+	if spac == nil || !surfaceHasEndpoint(spac, "GET", "/icbc/spac/spac.do") || len(spac.Endpoints) != 1 {
+		t.Fatalf("Chinese URL boundary failed: %+v", chineseURL)
+	}
+
+	inlineHostPath := ExtractDeclaredTargets("对 hb.icbc.com.cn:8080 /icbc/hbfh/onlinebank/cspn 这套 H5 网点服务通，按 critical/high/medium/low 分级")
+	cspn := surfaceHit(t, inlineHostPath, "hb.icbc.com.cn", "", 8080, "")
+	if cspn == nil || !surfaceHasEndpoint(cspn, "GET", "/icbc/hbfh/onlinebank/cspn") || len(cspn.Endpoints) != 1 {
+		t.Fatalf("inline host+path extraction failed: %+v", inlineHostPath)
+	}
 }
 
 func surfaceHit(t *testing.T, hits []SurfaceHit, domain, ip string, port int, protocol string) *SurfaceHit {

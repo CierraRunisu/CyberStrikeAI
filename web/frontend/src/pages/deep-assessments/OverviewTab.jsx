@@ -101,7 +101,11 @@ export default function OverviewTab({
         },
         {
             label: t('deepAssessments.scope', null, '补充限制与排除项'),
-            value: <Paragraph className="assessment-pre">{task.scope || '—'}</Paragraph>
+            value: (
+                <Paragraph className="assessment-pre">
+                    {task.scope && task.scope.trim() !== (task.objective || '').trim() ? task.scope : '—'}
+                </Paragraph>
+            )
         },
         {
             label: t('deepAssessments.criteria', null, '验收条件'),

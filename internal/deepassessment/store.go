@@ -135,7 +135,7 @@ func (s *Store) change(id, step, kind, message string, version *int64, fn func(*
 		if err = syncGraph(tx, &t, step, kind, message, eventID); err != nil {
 			return err
 		}
-		if strings.HasPrefix(kind, "intent_") {
+		if strings.HasPrefix(kind, "intent_") || kind == "guidance" {
 			if err = Signal(tx, id); err != nil {
 				return err
 			}

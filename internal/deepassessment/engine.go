@@ -309,6 +309,7 @@ func (e *Engine) run(parent context.Context, id string) {
 	workers := map[string]bool{}
 	planning, reviewing, decomposing, needPlan := false, false, false, true
 	decomposer, hasDecomposer := e.Runtime.(GoalDecomposer)
+	assetSyncer, hasAssetSyncer := e.Runtime.(AssetSynchronizer)
 	lastChange, changeErr := e.Store.ChangeVersion(id)
 	if changeErr != nil {
 		return
@@ -321,8 +322,7 @@ func (e *Engine) run(parent context.Context, id string) {
 			}
 			t.Status = "waiting_progress"
 			t.Summary = Clip(message, 12000)
-			wake := time.Now().UTC().Add(2 * time.Minute)
-			t.NextWake = &wake
+			t.NextWake = nil
 			return nil
 		})
 	}
@@ -358,6 +358,12 @@ func (e *Engine) run(parent context.Context, id string) {
 		}
 		if ctx.Err() != nil || t.Status != "running" {
 			return
+		}
+		if hasAssetSyncer && !planning && !reviewing && !decomposing {
+			if err := assetSyncer.SyncAssets(t); err != nil {
+				stop("blocked", err.Error())
+				return
+			}
 		}
 		// A durable revision coalesces graph changes between ticks, including
 		// changes committed while a planner or worker is still running.
@@ -743,6 +749,9 @@ func (e *Engine) StartRecovery() {
 				if t.Status == "waiting_progress" {
 					version, err := e.Store.ChangeVersion(t.ID)
 					changed = err == nil && version > t.PlannedGraphVersion
+					if !changed {
+						continue
+					}
 				}
 				if !changed && t.NextWake != nil && time.Now().Before(*t.NextWake) {
 					continue

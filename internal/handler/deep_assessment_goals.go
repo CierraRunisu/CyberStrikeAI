@@ -176,8 +176,12 @@ func (r *deepAssessmentRuntime) runDecomposeOnce(ctx context.Context, cfg anyCon
    - 严禁把“信息收集、资产探测、端口扫描、目录枚举”等中间过程写成子目标；
    - 若对应明确风险类别，在 risk_class 标注标准编号或类别（如 CWE-89、WSTG-ATHZ-02、idor、sqli），综合/业务逻辑目标可留空；
    - 不改写、不扩充用户未声明的目标。`
+	scopeText := t.EffectiveScope()
+	if scopeText == "" {
+		scopeText = "无（未声明额外限制或排除项）"
+	}
 	contextBlock := fmt.Sprintf("目标:\n%s\n\n补充限制与排除项:\n%s\n\n原始验收条件（保持原样不改写）:\n%s\n\n已识别目标主机: %s",
-		t.Objective, t.Scope, t.Criteria, strings.Join(targets, ", "))
+		t.Objective, scopeText, t.Criteria, strings.Join(targets, ", "))
 
 	var metricsErr error
 	res, err := multiagent.RunNativeControl(callCtx, runCfg, t.ID+"/goals/"+uuid.NewString(),

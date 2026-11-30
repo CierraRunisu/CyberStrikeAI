@@ -125,6 +125,20 @@ type GoalDecomposer interface {
 	Decompose(context.Context, *Task) (question string, err error)
 }
 
+// AssetSynchronizer is an optional Runtime extension invoked before reading
+// ChangeVersion so declared/shared asset bindings settle ahead of planning.
+type AssetSynchronizer interface {
+	SyncAssets(*Task) error
+}
+
+func (t *Task) EffectiveScope() string {
+	scope := strings.TrimSpace(t.Scope)
+	if scope == "" || scope == strings.TrimSpace(t.Objective) {
+		return ""
+	}
+	return scope
+}
+
 func (t *Task) Validate() error {
 	criteriaLimit := 8000
 	// Inheriting the objective must not truncate or reject an otherwise valid goal.
@@ -132,13 +146,17 @@ func (t *Task) Validate() error {
 		criteriaLimit = 16000
 	}
 	for _, f := range []struct {
-		value string
-		max   int
-		name  string
+		value    string
+		max      int
+		name     string
+		required bool
 	}{
-		{t.Name, 200, "name"}, {t.Objective, 16000, "objective"}, {t.Scope, 16000, "scope"}, {t.Criteria, criteriaLimit, "criteria"},
+		{t.Name, 200, "name", true},
+		{t.Objective, 16000, "objective", true},
+		{t.Scope, 16000, "scope", false},
+		{t.Criteria, criteriaLimit, "criteria", true},
 	} {
-		if strings.TrimSpace(f.value) == "" || utf8.RuneCountInString(f.value) > f.max {
+		if (f.required && strings.TrimSpace(f.value) == "") || utf8.RuneCountInString(f.value) > f.max {
 			return fmt.Errorf("%s is required (maximum %d characters)", f.name, f.max)
 		}
 	}

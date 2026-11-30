@@ -216,7 +216,7 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
                         label={t('deepAssessments.scopeOptional', null, '补充限制与排除项（选填）')}
                         rows={2}
                         maxLength={16000}
-                        placeholder="例如：排除支付接口；不修改生产数据；不做压力测试。留空沿用目标。"
+                        placeholder="例如：排除支付接口；不修改生产数据；不做压力测试。留空表示无额外限制。"
                     />
                     <Form.TextArea
                         field="criteria"
