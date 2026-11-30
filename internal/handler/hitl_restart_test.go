@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cyberstrike-ai/internal/database"
 
@@ -247,5 +250,31 @@ func TestAuditAgentInterruptIsNotHumanPendingWork(t *testing.T) {
 	}
 	if len(items) != 1 || items[0]["id"] != human.InterruptID || items[0]["reviewer"] != "human" {
 		t.Fatalf("unexpected human pending result: %#v", items)
+	}
+}
+
+func TestWaitDecisionExitsWhenInterruptCancelledInDB(t *testing.T) {
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "hitl-wait-cancel.db"), zap.NewNop())
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	manager := NewHITLManager(db, zap.NewNop())
+	if err := manager.EnsureSchema(); err != nil {
+		t.Fatalf("ensure schema: %v", err)
+	}
+	p, err := manager.CreatePendingInterrupt("conv-1", "msg-1", "approval", "exec", "call-1", `{}`, "human")
+	if err != nil {
+		t.Fatalf("create interrupt: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE hitl_interrupts SET status='cancelled', decision='reject', decision_comment='process restarted' WHERE id=?`, p.InterruptID); err != nil {
+		t.Fatalf("cancel interrupt in db: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, waitErr := manager.waitDecision(ctx, p, 10*time.Minute)
+	if !errors.Is(waitErr, context.Canceled) {
+		t.Fatalf("expected waitDecision to return context.Canceled on external DB cancellation, got %v", waitErr)
 	}
 }

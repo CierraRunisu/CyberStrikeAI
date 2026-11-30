@@ -570,8 +570,13 @@ func (m *HITLManager) waitDecision(ctx context.Context, p *pendingInterrupt, tim
 		defer timer.Stop()
 		timeoutCh = timer.C
 	}
-	select {
-	case d := <-p.decideCh:
+	var dbPollCh <-chan time.Time
+	if m.db != nil && p.InterruptID != "" {
+		dbPoll := time.NewTicker(2 * time.Second)
+		defer dbPoll.Stop()
+		dbPollCh = dbPoll.C
+	}
+	applyDecision := func(d hitlDecision) (hitlDecision, error) {
 		// 只有 review_edit 模式允许改参；其他模式一律忽略 edited arguments
 		if p.Mode != "review_edit" && len(d.EditedArguments) > 0 {
 			d.EditedArguments = nil
@@ -579,15 +584,51 @@ func (m *HITLManager) waitDecision(ctx context.Context, p *pendingInterrupt, tim
 		_, _ = m.db.Exec(`UPDATE hitl_interrupts SET status='decided', decision=?, decision_comment=?, decided_at=?, decided_by='human' WHERE id=?`,
 			d.Decision, d.Comment, time.Now(), p.InterruptID)
 		return d, nil
-	case <-timeoutCh:
-		comment := "HITL timeout auto-reject for safety"
-		_, _ = m.db.Exec(`UPDATE hitl_interrupts SET status='timeout', decision='reject', decision_comment=?, decided_at=?, decided_by='system' WHERE id=?`,
-			comment, time.Now(), p.InterruptID)
-		return hitlDecision{Decision: "reject", Comment: comment}, nil
-	case <-ctx.Done():
-		_, _ = m.db.Exec(`UPDATE hitl_interrupts SET status='cancelled', decision='reject', decision_comment='task cancelled', decided_at=?, decided_by='system' WHERE id=?`,
-			time.Now(), p.InterruptID)
-		return hitlDecision{Decision: "reject", Comment: "task cancelled"}, ctx.Err()
+	}
+	for {
+		select {
+		case d := <-p.decideCh:
+			return applyDecision(d)
+		case <-dbPollCh:
+			select {
+			case d := <-p.decideCh:
+				return applyDecision(d)
+			default:
+			}
+			var status, decision, comment string
+			err := m.db.QueryRow(`SELECT status, COALESCE(decision,''), COALESCE(decision_comment,'') FROM hitl_interrupts WHERE id=?`, p.InterruptID).
+				Scan(&status, &decision, &comment)
+			if errors.Is(err, sql.ErrNoRows) {
+				return hitlDecision{Decision: "reject", Comment: "interrupt removed"}, context.Canceled
+			}
+			status = strings.ToLower(strings.TrimSpace(status))
+			if err != nil || status == "pending" {
+				continue
+			}
+			switch status {
+			case "decided":
+				if strings.EqualFold(strings.TrimSpace(decision), "approve") {
+					return hitlDecision{Decision: "approve", Comment: comment}, nil
+				}
+				return hitlDecision{Decision: "reject", Comment: comment}, nil
+			case "timeout":
+				return hitlDecision{Decision: "reject", Comment: comment}, nil
+			default:
+				if strings.EqualFold(strings.TrimSpace(comment), "dismissed by user") {
+					return hitlDecision{Decision: "reject", Comment: comment}, nil
+				}
+				return hitlDecision{Decision: "reject", Comment: comment}, context.Canceled
+			}
+		case <-timeoutCh:
+			comment := "HITL timeout auto-reject for safety"
+			_, _ = m.db.Exec(`UPDATE hitl_interrupts SET status='timeout', decision='reject', decision_comment=?, decided_at=?, decided_by='system' WHERE id=?`,
+				comment, time.Now(), p.InterruptID)
+			return hitlDecision{Decision: "reject", Comment: comment}, nil
+		case <-ctx.Done():
+			_, _ = m.db.Exec(`UPDATE hitl_interrupts SET status='cancelled', decision='reject', decision_comment='task cancelled', decided_at=?, decided_by='system' WHERE id=?`,
+				time.Now(), p.InterruptID)
+			return hitlDecision{Decision: "reject", Comment: "task cancelled"}, ctx.Err()
+		}
 	}
 }
 

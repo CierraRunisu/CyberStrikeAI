@@ -376,9 +376,11 @@ export default function Page() {
         if (lastActive.current === conversationId && !backgroundRunning) {
             loadDetail(conversationId, { silent: true, force: true });
             reloadConversations.current?.({ silent: true });
+            refreshHitl();
+            refreshPlan();
         }
         lastActive.current = backgroundRunning ? conversationId : null;
-    }, [backgroundRunning, conversationId, loadDetail]);
+    }, [backgroundRunning, conversationId, loadDetail, refreshHitl, refreshPlan]);
 
     const stopTask = useCallback(async (targetId = '') => {
         if (!canStop) return;
@@ -395,9 +397,13 @@ export default function Page() {
             await run.stop(requested);
             await reloadActiveTasks.current?.({ silent: true, force: true });
             reloadConversations.current?.({ silent: true });
+            refreshHitl();
+            refreshPlan();
             setTimeout(() => {
                 reloadActiveTasks.current?.({ silent: true, force: true });
                 reloadConversations.current?.({ silent: true });
+                refreshHitl();
+                refreshPlan();
             }, 950);
         } finally {
             if (effectiveId) {
@@ -409,7 +415,7 @@ export default function Page() {
                 });
             }
         }
-    }, [canStop, live?.conversationId, run]);
+    }, [canStop, live?.conversationId, refreshHitl, refreshPlan, run]);
 
     const selectConversation = useCallback(id => {
         if (!id) return;

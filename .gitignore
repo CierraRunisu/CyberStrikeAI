@@ -5,6 +5,7 @@ chat_uploads/
 *.db-shm
 *.db-wal
 *.db-journal
+*.instance.lock
 *.sqlite
 *.sqlite3
 

@@ -79,6 +79,7 @@ type App struct {
 	storageHandler     *handler.StorageHandler   // 运行空间占用统计与垃圾清理
 	auditSvc           *audit.Service
 	pluginHub          *pluginhub.Manager
+	instanceUnlock     func()
 }
 
 // New 创建新应用
@@ -104,16 +105,22 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	router.Use(corsMiddleware(cfg.Server.CORSAllowedOrigins))
 	router.Use(gzipMiddleware())
 
-	// 初始化数据库
+	// 初始化数据库前先申请排他实例锁，防止重复启动的新进程在端口绑定失败前提前执行
+	// HITL / MCP / 深度测评的重启恢复逻辑，篡改正在运行实例的活跃任务状态。
 	dbPath := cfg.Database.Path
 	if dbPath == "" {
 		dbPath = "data/conversations.db"
 	}
-
-	// 确保目录存在
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
-		return nil, fmt.Errorf("创建数据库目录失败: %w", err)
+	instanceUnlock, err := lockDatabaseInstance(dbPath)
+	if err != nil {
+		return nil, err
 	}
+	keepInstanceLock := false
+	defer func() {
+		if !keepInstanceLock {
+			instanceUnlock()
+		}
+	}()
 
 	db, err := database.NewDB(dbPath, log.Logger)
 	if err != nil {
@@ -155,9 +162,6 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	monitorRetention.PurgeExpired()
 	monitor.StartRetentionLoop(monitorRetention, log.Logger)
 
-	if err := handler.NewHITLManager(db, log.Logger).EnsureSchema(); err != nil {
-		log.Logger.Warn("初始化 HITL 表失败", zap.Error(err))
-	}
 	hitlRetention := hitl.NewService(db, cfg, log.Logger)
 	hitlRetention.PurgeExpired()
 	hitl.StartRetentionLoop(hitlRetention, log.Logger)
@@ -559,6 +563,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		c2Handler:          c2Handler,
 		storageHandler:     storageHandler,
 		auditSvc:           auditSvc,
+		instanceUnlock:     instanceUnlock,
 	}
 	// 飞书/钉钉长连接（无需公网），启用时在后台启动；后续前端应用配置时会通过 RestartRobotConnections 重启
 	app.startRobotConnections()
@@ -683,6 +688,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	)
 
 	agentHandler.StartDeepAssessmentRecovery()
+	keepInstanceLock = true
 	return app, nil
 
 }
@@ -910,6 +916,10 @@ func (a *App) shutdown() {
 		if err := a.db.Close(); err != nil {
 			a.logger.Logger.Warn("关闭主数据库连接失败", zap.Error(err))
 		}
+	}
+	if a.instanceUnlock != nil {
+		a.instanceUnlock()
+		a.instanceUnlock = nil
 	}
 }
 
