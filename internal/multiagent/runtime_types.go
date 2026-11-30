@@ -1,8 +1,10 @@
 package multiagent
 
 const (
-	ReasonModelOutputTruncated = "model_output_truncated"
-	ReasonUnfinishedPlan       = "unfinished_plan"
+	ReasonModelOutputTruncated   = "model_output_truncated"
+	ReasonUnfinishedPlan         = "unfinished_plan"
+	ReasonIterationLimit         = "iteration_limit"
+	ReasonPlanningIterationLimit = "planning_iteration_limit"
 )
 
 type PlanStep struct {

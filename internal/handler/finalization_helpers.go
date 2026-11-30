@@ -156,18 +156,21 @@ func finalizationCheckMessage(d agentfinalizer.Decision) string {
 	if d.Finalizable {
 		return "已交付本轮回复。"
 	}
-	if d.CompletionReason == multiagent.ReasonUnfinishedPlan {
+	switch d.CompletionReason {
+	case multiagent.ReasonUnfinishedPlan:
 		return unfinishedPlanNotice(d.UnfinishedPlanSteps)
+	case multiagent.ReasonIterationLimit, multiagent.ReasonPlanningIterationLimit:
+		return iterationLimitNotice(d.CompletionReason, d.UnfinishedPlanSteps)
+	default:
+		return finalizationBlockedMessage(d)
 	}
-	return finalizationBlockedMessage(d)
 }
 
-func unfinishedPlanNotice(steps []multiagent.PlanStep) string {
+func formatPlanStepBullets(steps []multiagent.PlanStep) string {
 	if len(steps) == 0 {
-		return "本轮任务未完成，计划中仍有待执行或进行中的步骤。"
+		return ""
 	}
-	var notice strings.Builder
-	fmt.Fprintf(&notice, "本轮任务未完成，还有 %d 个计划步骤未结束。\n", len(steps))
+	var b strings.Builder
 	escapeTitle := strings.NewReplacer(
 		"\\", "\\\\", "`", "\\`", "*", "\\*", "_", "\\_", "~", "\\~",
 		"[", "\\[", "]", "\\]", "<", "\\<", ">", "\\>", "&", "\\&",
@@ -181,9 +184,27 @@ func unfinishedPlanNotice(steps []multiagent.PlanStep) string {
 		if title == "" {
 			title = "步骤 #" + step.ID
 		}
-		fmt.Fprintf(&notice, "\n- %s · %s", status, escapeTitle.Replace(title))
+		fmt.Fprintf(&b, "\n- %s · %s", status, escapeTitle.Replace(title))
 	}
-	return notice.String()
+	return b.String()
+}
+
+func unfinishedPlanNotice(steps []multiagent.PlanStep) string {
+	if len(steps) == 0 {
+		return "本轮任务未完成，计划中仍有待执行或进行中的步骤。"
+	}
+	return fmt.Sprintf("本轮任务未完成，还有 %d 个计划步骤未结束。\n%s", len(steps), formatPlanStepBullets(steps))
+}
+
+func iterationLimitNotice(reason string, steps []multiagent.PlanStep) string {
+	base := "本轮代理已达到最大迭代轮次上限，任务尚未完成。可发送「继续」基于已有轨迹接着执行，或在配置中调大 agent.max_iterations。"
+	if reason == multiagent.ReasonPlanningIterationLimit {
+		base = "Plan-Execute 已达到计划执行步数预算上限，任务尚未完成。可发送「继续」基于已有轨迹接着执行，或在配置中调大 multi_agent.plan_execute_loop_max_iterations（设为 0 表示不单独限制）。"
+	}
+	if len(steps) == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s\n\n未结束的计划步骤（%d 项）：\n%s", base, len(steps), formatPlanStepBullets(steps))
 }
 
 func finalizationBlockedMessage(d agentfinalizer.Decision) string {
@@ -192,6 +213,13 @@ func finalizationBlockedMessage(d agentfinalizer.Decision) string {
 	}
 	if d.CompletionReason == multiagent.ReasonUnfinishedPlan {
 		notice := unfinishedPlanNotice(d.UnfinishedPlanSteps)
+		if text := strings.TrimSpace(d.FinalText); text != "" {
+			return notice + "\n\n**本轮已生成的内容（阶段性结果）**\n\n" + text
+		}
+		return notice
+	}
+	if d.CompletionReason == multiagent.ReasonIterationLimit || d.CompletionReason == multiagent.ReasonPlanningIterationLimit {
+		notice := iterationLimitNotice(d.CompletionReason, d.UnfinishedPlanSteps)
 		if text := strings.TrimSpace(d.FinalText); text != "" {
 			return notice + "\n\n**本轮已生成的内容（阶段性结果）**\n\n" + text
 		}

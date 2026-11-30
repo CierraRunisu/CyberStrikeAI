@@ -36,11 +36,12 @@ type FrontMatter struct {
 
 // OrchestratorMarkdown 从 agents 目录解析出的主代理（Deep 协调者）定义。
 type OrchestratorMarkdown struct {
-	Filename    string
-	AgentName   string // 写入 deep.Config.Name / 流式事件过滤
-	DisplayName string
-	Description string
-	Instruction string
+	Filename      string
+	AgentName     string // 写入 deep.Config.Name / 流式事件过滤
+	DisplayName   string
+	Description   string
+	Instruction   string
+	MaxIterations int
 }
 
 // MarkdownDirLoad 一次扫描 agents 目录的结果（子代理不含主代理文件）。
@@ -243,11 +244,12 @@ func orchestratorFromParsed(filename string, fm FrontMatter, body string) (*Orch
 	}
 	agentID := sanitizeAgentAgentID(rawID)
 	return &OrchestratorMarkdown{
-		Filename:    filepath.Base(strings.TrimSpace(filename)),
-		AgentName:   agentID,
-		DisplayName: display,
-		Description: strings.TrimSpace(fm.Description),
-		Instruction: strings.TrimSpace(body),
+		Filename:      filepath.Base(strings.TrimSpace(filename)),
+		AgentName:     agentID,
+		DisplayName:   display,
+		Description:   strings.TrimSpace(fm.Description),
+		Instruction:   strings.TrimSpace(body),
+		MaxIterations: fm.MaxIterations,
 	}, nil
 }
 
@@ -256,11 +258,12 @@ func orchestratorConfigFromOrchestrator(o *OrchestratorMarkdown) config.MultiAge
 		return config.MultiAgentSubConfig{}
 	}
 	return config.MultiAgentSubConfig{
-		ID:          o.AgentName,
-		Name:        o.DisplayName,
-		Description: o.Description,
-		Instruction: o.Instruction,
-		Kind:        "orchestrator",
+		ID:            o.AgentName,
+		Name:          o.DisplayName,
+		Description:   o.Description,
+		Instruction:   o.Instruction,
+		MaxIterations: o.MaxIterations,
+		Kind:          "orchestrator",
 	}
 }
 

@@ -85,3 +85,33 @@ func TestUnfinishedPlanWithoutDraftShowsOnlyNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestIterationLimitPreservesDraftAndUnfinishedStepsWithoutRawBlockedCheck(t *testing.T) {
+	for _, reason := range []string{multiagent.ReasonIterationLimit, multiagent.ReasonPlanningIterationLimit} {
+		result := &multiagent.RunResult{
+			Response:                "已确认入口服务开放 8080 端口。",
+			RuntimeStatus:           agentfinalizer.StatusBlocked,
+			RuntimeCompletionReason: reason,
+			UnfinishedPlanSteps: []multiagent.PlanStep{
+				{ID: "2", Subject: "验证后台弱口令", Status: "in_progress"},
+			},
+		}
+		decision := agentfinalizer.FromRunResult(nil, result, agentfinalizer.Input{})
+		if decision.Finalizable || decision.Status != agentfinalizer.StatusBlocked || decision.CompletionReason != reason {
+			t.Fatalf("unexpected decision for %s: %+v", reason, decision)
+		}
+		reply := finalizationBlockedMessage(decision)
+		for _, want := range []string{"继续", "进行中 · 验证后台弱口令", "阶段性结果", "已确认入口服务开放 8080 端口。"} {
+			if !strings.Contains(reply, want) {
+				t.Fatalf("reason=%s reply missing %q: %q", reason, want, reply)
+			}
+		}
+		if strings.Contains(reply, "agent run status is blocked") {
+			t.Fatalf("reason=%s reply leaked raw internal check: %q", reason, reply)
+		}
+		checkMsg := finalizationCheckMessage(decision)
+		if strings.Contains(checkMsg, "已确认入口服务开放 8080 端口。") || !strings.Contains(checkMsg, "验证后台弱口令") {
+			t.Fatalf("reason=%s expected concise check message, got %q", reason, checkMsg)
+		}
+	}
+}

@@ -73,8 +73,8 @@ func TestLoadMarkdownAgentsDir_ModeOrchestratorsCoexist(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(OrchestratorMarkdownFilename, "---\nname: Deep\n---\n\ndeep\n")
-	write(OrchestratorPlanExecuteMarkdownFilename, "---\nname: PE\n---\n\npe\n")
+	write(OrchestratorMarkdownFilename, "---\nname: Deep\nmax_iterations: 400\n---\n\ndeep\n")
+	write(OrchestratorPlanExecuteMarkdownFilename, "---\nname: PE\nmax_iterations: 600\n---\n\npe\n")
 	write(OrchestratorSupervisorMarkdownFilename, "---\nname: SV\n---\n\nsv\n")
 	write("worker.md", "---\nid: worker\nname: Worker\n---\n\nw\n")
 
@@ -82,10 +82,10 @@ func TestLoadMarkdownAgentsDir_ModeOrchestratorsCoexist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if load.Orchestrator == nil || load.Orchestrator.Instruction != "deep" {
+	if load.Orchestrator == nil || load.Orchestrator.Instruction != "deep" || load.Orchestrator.MaxIterations != 400 {
 		t.Fatalf("deep: %+v", load.Orchestrator)
 	}
-	if load.OrchestratorPlanExecute == nil || load.OrchestratorPlanExecute.Instruction != "pe" {
+	if load.OrchestratorPlanExecute == nil || load.OrchestratorPlanExecute.Instruction != "pe" || load.OrchestratorPlanExecute.MaxIterations != 600 {
 		t.Fatalf("pe: %+v", load.OrchestratorPlanExecute)
 	}
 	if load.OrchestratorSupervisor == nil || load.OrchestratorSupervisor.Instruction != "sv" {

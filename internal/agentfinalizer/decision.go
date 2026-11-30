@@ -77,7 +77,7 @@ func FromRunResult(db *database.DB, result *multiagent.RunResult, in Input) Deci
 	}
 	d := Decide(db, in)
 	if result != nil {
-		if d.CompletionReason == multiagent.ReasonUnfinishedPlan {
+		if !d.Finalizable && len(result.UnfinishedPlanSteps) > 0 {
 			d.UnfinishedPlanSteps = result.UnfinishedPlanSteps
 		}
 		result.Finalized = d.Finalized
@@ -127,7 +127,9 @@ func Decide(db *database.DB, in Input) Decision {
 		if d.CompletionReason == ReasonVerified {
 			d.CompletionReason = status
 		}
-		if d.CompletionReason == multiagent.ReasonUnfinishedPlan && isEmptyCandidate(text) {
+		if (d.CompletionReason == multiagent.ReasonUnfinishedPlan ||
+			d.CompletionReason == multiagent.ReasonIterationLimit ||
+			d.CompletionReason == multiagent.ReasonPlanningIterationLimit) && isEmptyCandidate(text) {
 			d.FinalText = ""
 			d.CandidateResponseLen = 0
 		}

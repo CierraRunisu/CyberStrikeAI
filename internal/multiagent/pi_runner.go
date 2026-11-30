@@ -122,13 +122,17 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		registry[id] = sub
 		catalog = append(catalog, id+": "+sub.Description)
 	}
-	instruction, _ := resolveMainOrchestratorInstruction(mode, ma, loaded)
+	instruction, meta := resolveMainOrchestratorInstruction(mode, ma, loaded)
 	prompt := project.AppendSystemPromptBlock(instruction, extra)
 	prompt += "\n\nAvailable specialists:\n" + strings.Join(catalog, "\n") + "\nUse task to delegate a concrete objective. Each child receives only the tools permitted for it and this conversation. Verify evidence before reporting completion."
 	if mode == "plan_execute" {
 		prompt += "\nCreate a concrete plan using the available task-board tools or a concise plan in text. Delegate one step at a time to executor using task, examine the result, update the plan, and replan when evidence requires it. Finish with the verified deliverable."
 	}
-	main := &piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt, systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent, sessionKey: mode}
+	var orchestratorMaxIterations int
+	if meta != nil {
+		orchestratorMaxIterations = meta.MaxIterations
+	}
+	main := &piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt, systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent, sessionKey: mode, maxTurns: resolveMaxIterations(cfg, orchestratorMaxIterations)}
 	str := map[string]any{"type": "string"}
 	main.extraTools = []agentruntime.Tool{
 		{Name: "task", Description: "Delegate a concrete task to a named specialist and return its evidence-backed result", Parameters: piToolSchema(map[string]any{"subagent_type": str, "description": str}, "subagent_type", "description")},
@@ -142,16 +146,8 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 	}
 	planLimitReached := false
 	planCalls := 0
+	// plan_execute_loop_max_iterations <= 0 表示不单独限制 executor 委派步数，统一受 agent.max_iterations（及主代理 max_iterations）约束。
 	planLimit := ma.PlanExecuteLoopMaxIterations
-	if planLimit <= 0 {
-		planLimit = 10
-	}
-	if mode == "plan_execute" {
-		main.maxTurns = planLimit*3 + 3
-		if cap := agentMaxIterations(cfg); cap < main.maxTurns {
-			main.maxTurns = cap
-		}
-	}
 	main.extraTools = append(main.extraTools, agentruntime.Tool{Name: "exit", Description: "Finish with the verified final deliverable", Parameters: piToolSchema(map[string]any{"final_result": str}, "final_result")})
 	if mode == "supervisor" {
 		main.extraTools = append(main.extraTools, agentruntime.Tool{Name: "transfer_to_agent", Description: "Delegate to a named specialist", Parameters: piToolSchema(map[string]any{"agent_name": str, "description": str}, "agent_name", "description")})
@@ -178,16 +174,6 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 			return agentruntime.ToolResult{Content: string(b)}, nil
 		}
 		id, _ := call.Arguments["subagent_type"].(string)
-		if mode == "plan_execute" {
-			idsMu.Lock()
-			if planCalls >= planLimit {
-				planLimitReached = true
-				idsMu.Unlock()
-				return agentruntime.ToolResult{Content: "Planning step budget reached. Existing results are preserved; further execution needs a new budget.", Terminate: true}, nil
-			}
-			planCalls++
-			idsMu.Unlock()
-		}
 		if call.Name == "transfer_to_agent" {
 			id, _ = call.Arguments["agent_name"].(string)
 		}
@@ -195,6 +181,19 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		sub, ok := registry[id]
 		if !ok || strings.TrimSpace(task) == "" {
 			return agentruntime.ToolResult{}, fmt.Errorf("unknown specialist or empty task")
+		}
+		if mode == "plan_execute" && planLimit > 0 {
+			idsMu.Lock()
+			if planCalls >= planLimit {
+				planLimitReached = true
+				idsMu.Unlock()
+				return agentruntime.ToolResult{
+					Content: fmt.Sprintf("Planning step budget (%d) reached. Stop delegating further task steps and summarize verified findings and remaining plan items via exit.", planLimit),
+					IsError: true,
+				}, nil
+			}
+			planCalls++
+			idsMu.Unlock()
 		}
 		tools := sub.RoleTools
 		if sub.BindRole != "" {
@@ -217,14 +216,23 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		idsMu.Lock()
 		childIDs = append(childIDs, res.MCPExecutionIDs...)
 		idsMu.Unlock()
-		return agentruntime.ToolResult{Content: res.Response, IsError: err != nil}, err
+		content := res.Response
+		if res.Status == ReasonIterationLimit {
+			note := "[Sub-agent reached its max_iterations limit before finishing this step; inspect recorded tool results/facts and split remaining work if needed.]"
+			if strings.TrimSpace(content) == "" {
+				content = note
+			} else {
+				content += "\n\n" + note
+			}
+		}
+		return agentruntime.ToolResult{Content: content, IsError: err != nil}, err
 	}
 	res, err := main.run(ctx, message)
 	if res != nil {
 		idsMu.Lock()
 		if planLimitReached {
 			res.RuntimeStatus = "blocked"
-			res.RuntimeCompletionReason = "planning_iteration_limit"
+			res.RuntimeCompletionReason = ReasonPlanningIterationLimit
 		}
 		if deliverable != "" {
 			res.Response = deliverable
@@ -719,7 +727,8 @@ func piResultFromRuntime(res *agentruntime.Result, ids []string, plan piRunPlan)
 		out.RuntimeCompletionReason = ReasonModelOutputTruncated
 	case "iteration_limit":
 		out.RuntimeStatus = "blocked"
-		out.RuntimeCompletionReason = "iteration_limit"
+		out.RuntimeCompletionReason = ReasonIterationLimit
+		out.UnfinishedPlanSteps = plan.unfinishedSteps()
 	case "canceled":
 		out.RuntimeStatus = "cancelled"
 	case "failed":

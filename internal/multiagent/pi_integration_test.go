@@ -834,3 +834,145 @@ func TestPiTransportFailureClassifiesTLSHandshakeReset(t *testing.T) {
 		t.Fatalf("expected proxied route hint, got %q", proxied)
 	}
 }
+
+func TestPiPlanExecuteUsesAgentMaxIterationsBeyondLegacy33TurnsAnd10Steps(t *testing.T) {
+	cfg := piTestConfig(t)
+	cfg.Agent.MaxIterations = 80
+	cfg.MultiAgent.PlanExecuteLoopMaxIterations = 0 // default 0 must not cap at 10 steps or 33 turns
+	const totalSteps = 12
+	var mainTurns atomic.Int32
+	var execCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		isMain := false
+		for _, tool := range body.Tools {
+			if tool.Function.Name == "exit" {
+				isMain = true
+				break
+			}
+		}
+		if !isMain {
+			n := execCalls.Add(1)
+			piReply(w, "", "", nil, fmt.Sprintf("step-%d-evidence", n))
+			return
+		}
+		// 12 steps * 3 main turns (in_progress -> task -> completed) + exit = 37 main turns (> 33) and 12 executor delegations (> 10).
+		turn := int(mainTurns.Add(1))
+		stepIdx := (turn - 1) / 3
+		phase := (turn - 1) % 3
+		if stepIdx < totalSteps {
+			todos := make([]map[string]any, 0, totalSteps)
+			for i := 0; i < totalSteps; i++ {
+				status := "pending"
+				if i < stepIdx {
+					status = "completed"
+				} else if i == stepIdx {
+					if phase == 2 {
+						status = "completed"
+					} else {
+						status = "in_progress"
+					}
+				}
+				todos = append(todos, map[string]any{
+					"content": fmt.Sprintf("Step %d", i+1),
+					"status":  status,
+				})
+			}
+			switch phase {
+			case 0, 2:
+				piReply(w, "write_todos", fmt.Sprintf("todos-%d", turn), map[string]any{"todos": todos}, "")
+			case 1:
+				piReply(w, "task", fmt.Sprintf("task-%d", stepIdx+1), map[string]any{
+					"subagent_type": "executor",
+					"description":   fmt.Sprintf("Run step %d", stepIdx+1),
+				}, "")
+			}
+			return
+		}
+		piReply(w, "exit", "finish", map[string]any{"final_result": "All 12 plan-execute steps verified."}, "")
+	}))
+	defer server.Close()
+	cfg.OpenAI.BaseURL = server.URL + "/v1"
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	ag := agent.NewAgent(&cfg.OpenAI, &cfg.Agent, mcp.NewServer(zap.NewNop()), nil, zap.NewNop(), 80)
+	res, err := RunMultiAgent(ctx, cfg, &cfg.MultiAgent, ag, nil, zap.NewNop(), "plan-execute-long", "", "Execute full 12-step plan.", nil, nil, nil, "", "plan_execute", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RuntimeStatus != "completed" || res.Response != "All 12 plan-execute steps verified." {
+		t.Fatalf("expected completed 12-step plan_execute run, got %+v (mainTurns=%d execCalls=%d)", res, mainTurns.Load(), execCalls.Load())
+	}
+	if execCalls.Load() != totalSteps || mainTurns.Load() <= 33 {
+		t.Fatalf("unexpected call counts: mainTurns=%d execCalls=%d", mainTurns.Load(), execCalls.Load())
+	}
+}
+
+func TestPiPlanExecuteExplicitStepBudgetAllowsSummaryAndKeepsBlockedReason(t *testing.T) {
+	cfg := piTestConfig(t)
+	cfg.Agent.MaxIterations = 20
+	cfg.MultiAgent.PlanExecuteLoopMaxIterations = 1
+	var mainTurns atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		isMain := false
+		for _, tool := range body.Tools {
+			if tool.Function.Name == "exit" {
+				isMain = true
+				break
+			}
+		}
+		if !isMain {
+			piReply(w, "", "", nil, "step-1-ok")
+			return
+		}
+		switch mainTurns.Add(1) {
+		case 1:
+			piReply(w, "write_todos", "plan-1", map[string]any{"todos": []map[string]any{
+				{"content": "Step 1", "status": "completed"},
+				{"content": "Step 2", "status": "in_progress"},
+			}}, "")
+		case 2:
+			piReply(w, "task", "task-1", map[string]any{"subagent_type": "executor", "description": "Run step 1"}, "")
+		case 3:
+			piReply(w, "task", "task-2", map[string]any{"subagent_type": "executor", "description": "Run step 2"}, "")
+		default:
+			piReply(w, "exit", "exit-partial", map[string]any{"final_result": "Completed step 1; step 2 awaits more budget."}, "")
+		}
+	}))
+	defer server.Close()
+	cfg.OpenAI.BaseURL = server.URL + "/v1"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ag := agent.NewAgent(&cfg.OpenAI, &cfg.Agent, mcp.NewServer(zap.NewNop()), nil, zap.NewNop(), 20)
+	res, err := RunMultiAgent(ctx, cfg, &cfg.MultiAgent, ag, nil, zap.NewNop(), "plan-execute-budget", "", "Run two steps.", nil, nil, nil, "", "plan_execute", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RuntimeStatus != "blocked" || res.RuntimeCompletionReason != ReasonPlanningIterationLimit {
+		t.Fatalf("expected blocked planning_iteration_limit, got %+v", res)
+	}
+	if res.Response != "Completed step 1; step 2 awaits more budget." {
+		t.Fatalf("expected summary response to be preserved, got %q", res.Response)
+	}
+	if len(res.UnfinishedPlanSteps) != 1 || res.UnfinishedPlanSteps[0].Subject != "Step 2" {
+		t.Fatalf("expected unfinished step 2 to be retained, got %+v", res.UnfinishedPlanSteps)
+	}
+}
