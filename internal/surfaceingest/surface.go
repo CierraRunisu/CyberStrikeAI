@@ -310,8 +310,9 @@ func (b *surfaceBuilder) hostsOnLine(line string) []*SurfaceHit {
 		}
 		remember(b.add(ip, domain, protocol, port))
 	}
-	for _, match := range surfaceDomainPattern.FindAllString(stripped, 20) {
-		if skippedEmail(stripped, match) {
+	withoutHostPorts := surfaceHostPattern.ReplaceAllString(stripped, " ")
+	for _, match := range surfaceDomainPattern.FindAllString(withoutHostPorts, 20) {
+		if skippedEmail(withoutHostPorts, match) {
 			continue
 		}
 		_, domain, ok := b.scope.allows(match)
@@ -320,7 +321,7 @@ func (b *surfaceBuilder) hostsOnLine(line string) []*SurfaceHit {
 		}
 		remember(b.add("", domain, "", 0))
 	}
-	for _, match := range surfaceIPPattern.FindAllString(stripped, 20) {
+	for _, match := range surfaceIPPattern.FindAllString(withoutHostPorts, 20) {
 		ip, _, ok := b.scope.allows(match)
 		if !ok {
 			continue
@@ -331,8 +332,7 @@ func (b *surfaceBuilder) hostsOnLine(line string) []*SurfaceHit {
 		if method, path, ok := loneSurfacePath(line); ok {
 			b.addEndpoint(hosts[0], method, path)
 		} else {
-			withoutHosts := surfaceHostPattern.ReplaceAllString(stripped, " ")
-			withoutHosts = surfaceDomainPattern.ReplaceAllString(withoutHosts, " ")
+			withoutHosts := surfaceDomainPattern.ReplaceAllString(withoutHostPorts, " ")
 			withoutHosts = surfaceIPPattern.ReplaceAllString(withoutHosts, " ")
 			for _, match := range surfaceInlinePathPattern.FindAllStringSubmatch(withoutHosts, 10) {
 				if len(match) > 1 && !localFilesystemPath(match[1]) {

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { isPreResponseConnectError } from "../dist/network.js";
 import { RecordReader } from "../dist/protocol.js";
 
 test("JSONL preserves Unicode separators and fragmented UTF-8", () => {
@@ -774,4 +775,42 @@ test("keepAlive worker serves sequential runs with isolated state and exits on s
   assert.equal(results[1].response, "second done");
   assert.deepEqual(hostCalls, ["echo", "shout"]);
   assert.equal(fixture.requests.length, 4);
+});
+
+test("pre-TLS connect classifier matches handshake ECONNRESET and excludes certificate errors", () => {
+  const tlsReset = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("Client network socket disconnected before secure TLS connection was established"), { code: "ECONNRESET" }),
+  });
+  assert.equal(isPreResponseConnectError(tlsReset), true);
+  assert.equal(isPreResponseConnectError(Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" })), true);
+  assert.equal(isPreResponseConnectError(Object.assign(new Error("self-signed certificate in certificate chain"), { code: "SELF_SIGNED_CERT_IN_CHAIN" })), false);
+});
+
+test("generateOnly retries transient socket resets and fails over to backup channel", { timeout: 30000 }, async t => {
+  let primaryHits = 0;
+  const primary = createServer((req, res) => {
+    primaryHits++;
+    req.socket.destroy();
+    void res;
+  });
+  primary.listen(0, "127.0.0.1");
+  await once(primary, "listening");
+  t.after(() => { primary.closeAllConnections(); primary.close(); });
+
+  const backup = await startFixture(t, (_body, res) => sse(res, { role: "assistant", content: "single-shot recovered" }, "stop"));
+  const req = {
+    ...request("http://127.0.0.1:" + primary.address().port + "/v1"),
+    generateOnly: true,
+    tools: [],
+    retryMax: 2,
+    retryMaxDelayMs: 500,
+    fallbackModels: [{ provider: "openai", id: "backup", baseUrl: backup.url, apiKey: "test-key", contextWindow: 32000, maxTokens: 1024, thinking: "off" }],
+  };
+  const { result, records } = await invoke(t, req);
+  assert.equal(result.status, "completed", result.error);
+  assert.equal(result.response, "single-shot recovered");
+  assert.ok(primaryHits >= 1);
+  assert.equal(backup.requests.length, 1);
+  assert.ok(records.some(r => r.event?.type === "auto_retry_start"));
+  assert.ok(records.some(r => r.event?.type === "model_failover"));
 });

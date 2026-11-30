@@ -381,14 +381,31 @@ func TestDeepAssessmentOptionalFieldsInheritObjective(t *testing.T) {
 }
 
 func TestDeepAssessmentModelRetryClassification(t *testing.T) {
-	for _, text := range []string{"429 rate limit", "502 upstream", "connection reset"} {
+	for _, text := range []string{
+		"429 rate limit",
+		"502 upstream",
+		"524 cloudflare timeout",
+		"connection reset",
+		"Pi runtime error: Connection error.: Client network socket disconnected before secure TLS connection was established (ECONNRESET)",
+		"Pi runtime error: TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)",
+		"Pi runtime error: other side closed (UND_ERR_SOCKET)",
+		"Pi runtime error: stream ended without finish_reason",
+	} {
 		if !transientDeepAssessmentModelError(fmt.Errorf("%s", text)) {
-			t.Fatal(text)
+			t.Fatalf("expected transient retryable error for %q", text)
 		}
 	}
-	for _, text := range []string{"401 invalid api key", "403 forbidden", "unknown model", "policy denied"} {
+	for _, text := range []string{
+		"401 invalid api key",
+		"403 forbidden",
+		"429 insufficient_quota: billing quota exceeded",
+		"context length exceeded maximum 128500 tokens",
+		"summary is required, maximum 16000 bytes",
+		"unknown model",
+		"policy denied",
+	} {
 		if transientDeepAssessmentModelError(fmt.Errorf("%s", text)) {
-			t.Fatal(text)
+			t.Fatalf("expected non-retryable error for %q", text)
 		}
 	}
 	var p deepassessment.Proposal

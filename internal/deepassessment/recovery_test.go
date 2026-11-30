@@ -354,3 +354,60 @@ func TestTransientFailureBeyondOldRetryCountWaitsForRecovery(t *testing.T) {
 		t.Fatal("retry was not scheduled")
 	}
 }
+
+func TestTransientPlannerFailureDoesNotAbortRunningWorkerOrCreateUncertainState(t *testing.T) {
+	s, task := fixture(t)
+	workerStarted := make(chan struct{})
+	allowWorkerFinish := make(chan struct{})
+	var planCalls atomic.Int32
+
+	e := NewEngine(s, fakeRuntime{
+		plan: func(_ context.Context, current *Task) (Proposal, error) {
+			n := planCalls.Add(1)
+			if n == 1 {
+				return Proposal{Steps: []Step{{ID: "one", Title: "active scan", Instruction: "run tool"}}}, nil
+			}
+			if n == 2 {
+				<-workerStarted
+				return Proposal{}, fmt.Errorf("%w: Pi runtime error: Connection error.: Client network socket disconnected before secure TLS connection was established (ECONNRESET)", ErrRetryable)
+			}
+			return Proposal{}, nil
+		},
+		run: func(ctx context.Context, _ *Task, step Step, _ func(string, string) error) (Outcome, error) {
+			call := agentruntime.ToolCall{ID: "inflight-tool", Name: "fixture_scan", Arguments: map[string]any{"target": "example"}}
+			if err := s.BeginCall(task.ID, step.ID, call); err != nil {
+				return Outcome{}, err
+			}
+			// Trigger a concurrent graph change so the planner runs while this tool call is in flight.
+			_ = s.Change(task.ID, step.ID, "guidance", "check extra header", func(v *Task) error {
+				v.Guidance = append(v.Guidance, "check extra header")
+				return nil
+			})
+			close(workerStarted)
+			select {
+			case <-ctx.Done():
+				return Outcome{}, ctx.Err()
+			case <-allowWorkerFinish:
+			}
+			if err := s.FinishCall(call, agentruntime.ToolResult{Content: "scan ok", ExecutionID: "exec-1"}, false); err != nil {
+				return Outcome{}, err
+			}
+			return Outcome{Status: "completed", Summary: "scan completed", ConversationID: "conv-1", Evidence: []string{"exec-1"}}, nil
+		},
+	})
+	start(t, e, task)
+	await(t, s, task.ID, func(v *Task) bool { return v.RetryCount == 1 })
+	during, _ := s.Get(task.ID)
+	if during.Status != "running" {
+		t.Fatalf("expected task to stay running while worker finishes, got %s", during.Status)
+	}
+	close(allowWorkerFinish)
+	settled := await(t, s, task.ID, func(v *Task) bool { return v.Status == "waiting_retry" })
+	if settled.Step("one").Status != "completed" {
+		t.Fatalf("expected running worker to finish cleanly instead of becoming uncertain, got %+v", settled.Step("one"))
+	}
+	unknown, err := s.UncertainSteps(task.ID)
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("unexpected uncertain steps: %v %v", unknown, err)
+	}
+}

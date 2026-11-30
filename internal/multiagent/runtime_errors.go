@@ -49,6 +49,19 @@ func piModelTransportFailure(raw string) (code, detail string) {
 		return "model_stream_timeout", "模型响应流长时间未收到新数据"
 	case strings.Contains(text, "stream ended without finish_reason"):
 		return "model_stream_incomplete", "模型响应流提前关闭，未收到结束标记"
+	case strings.Contains(text, "before secure tls connection was established") || strings.Contains(text, "tls handshake"):
+		return "model_tls_reset", "与模型服务的 TLS 握手中断，连接被重置"
+	case strings.Contains(text, "und_err_connect_timeout") || strings.Contains(text, "connecttimeouterror") || strings.Contains(text, "etimedout"):
+		return "model_connect_timeout", "连接模型服务超时"
+	case strings.Contains(text, "econnrefused") || strings.Contains(text, "connection refused"):
+		return "model_connection_refused", "模型服务拒绝连接"
+	case strings.Contains(text, "eai_again") || strings.Contains(text, "getaddrinfo"):
+		return "model_dns_failure", "模型服务域名解析暂时失败"
+	case strings.Contains(text, "econnreset") || strings.Contains(text, "econnaborted") ||
+		strings.Contains(text, "connection reset") || strings.Contains(text, "socket disconnected") ||
+		strings.Contains(text, "socket hang up") || strings.Contains(text, "other side closed") ||
+		strings.Contains(text, "und_err_socket") || strings.Contains(text, "connection error"):
+		return "model_connection_reset", "与模型服务的网络连接中断"
 	default:
 		return "", ""
 	}

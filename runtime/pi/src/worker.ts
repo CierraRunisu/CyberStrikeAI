@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { InMemoryCredentialStore, type Model, type Api, type AssistantMessage, type ImageContent, type Message } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, retryAssistantCall, type Model, type Api, type AssistantMessage, type ImageContent, type Message, type RetryPolicy } from "@earendil-works/pi-ai";
 import {
   createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
   type AgentSession, type ResourceLoader, type ToolDefinition,
@@ -360,6 +360,12 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     const systemPrompt = req.systemPrompt + skillsPrompt
       + (codemodeEnabled ? "\nUse codemode to batch, join, or filter multi-step tool calls in a single sandboxed JavaScript turn when raw tool outputs would be large." : "")
       + (req.systemPromptDynamic ?? "");
+    const retryPolicy: RetryPolicy = {
+      enabled: true,
+      baseDelayMs: 2_000,
+      maxRetries: req.retryMax && req.retryMax > 0 ? req.retryMax : Math.max(4, configs.length - 1),
+      maxAgentDelayMs: req.retryMaxDelayMs && req.retryMaxDelayMs > 0 ? req.retryMaxDelayMs : 30_000,
+    };
     if (req.generateOnly) {
       const input = SessionManager.inMemory(current.scratch);
       importHistory(input, req.history ?? [], req.model);
@@ -368,12 +374,42 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       } else if (req.message) {
         input.appendMessage({ role: "user", content: req.message, timestamp: Date.now() });
       }
-      const answer = await runtime.completeSimple(physical[0], {
-        systemPrompt,
-        messages: input.buildSessionContext().messages as Message[],
-        ...(req.tools.length ? { tools: req.tools } : {}),
-      }, { maxTokens: req.model.maxTokens, ...(typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {}), reasoning: (req.model.thinking && req.model.thinking !== "off" ? req.model.thinking : undefined) as any, signal: current.generationAbort.signal });
-      if (answer.stopReason === "error" || answer.stopReason === "aborted") throw new Error(answer.errorMessage || answer.stopReason);
+      let channelIndex = 0;
+      const answer = await retryAssistantCall(
+        () => {
+          const target = physical[channelIndex];
+          const targetCfg = configs[channelIndex];
+          return runtime.completeSimple(target, {
+            systemPrompt,
+            messages: input.buildSessionContext().messages as Message[],
+            ...(req.tools.length ? { tools: req.tools } : {}),
+          }, {
+            maxTokens: targetCfg.maxTokens || req.model.maxTokens,
+            ...(typeof targetCfg.temperature === "number" ? { temperature: targetCfg.temperature } : (typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {})),
+            reasoning: (targetCfg.thinking && targetCfg.thinking !== "off" ? targetCfg.thinking : undefined) as any,
+            signal: current.generationAbort.signal,
+          });
+        },
+        retryPolicy,
+        current.generationAbort.signal,
+        {
+          onRetryScheduled: async (attempt, maxAttempts, delayMs, errorMessage) => {
+            if (physical.length > 1 && !/context|token limit|401|403|unauthorized|forbidden|quota/i.test(errorMessage)) {
+              const next = Math.min(channelIndex + 1, physical.length - 1);
+              if (next !== channelIndex) {
+                channelIndex = next;
+                await send({ type: "event", event: { type: "model_failover", data: { model: physical[next].id, channel: next } } }).catch(() => {});
+              }
+            }
+            await send({ type: "event", event: { type: "auto_retry_start", data: { attempt, maxAttempts, delayMs, errorMessage } } }).catch(() => {});
+          },
+          onRetryFinished: async (success, attempt, finalError) => {
+            await send({ type: "event", event: { type: "auto_retry_end", data: { success, attempt, ...(finalError ? { finalError } : {}) } } }).catch(() => {});
+          },
+        },
+      );
+      if (answer.stopReason === "aborted") { status = "canceled"; return; }
+      if (answer.stopReason === "error") throw new Error(answer.errorMessage || "Model request failed");
       directResult = { response: answer.content.filter(b => b.type === "text").map(b => b.text).join(""), history: exportHistory([answer]), totalTokens: answer.usage.totalTokens };
       return;
     }
@@ -419,7 +455,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     const inputBudget = Math.max(1024, Math.min(req.model.inputBudget || model.contextWindow - model.maxTokens, model.contextWindow - model.maxTokens));
     ({ session: current.session } = await createAgentSession({ cwd: workingDir, agentDir: current.scratch, modelRuntime: runtime, model,
       thinkingLevel: (req.model.thinking || "off") as any, sessionManager: manager,
-      settingsManager: SettingsManager.inMemory({ retry: { enabled: true, maxRetries: req.retryMax ?? Math.max(2, configs.length - 1), ...(req.retryMaxDelayMs ? { maxAgentDelayMs: req.retryMaxDelayMs } : {}) }, compaction: { enabled: true, reserveTokens: model.contextWindow - inputBudget, keepRecentTokens: Math.min(20000, Math.floor(inputBudget / 2)) } }),
+      settingsManager: SettingsManager.inMemory({ retry: retryPolicy, compaction: { enabled: true, reserveTokens: model.contextWindow - inputBudget, keepRecentTokens: Math.min(20000, Math.floor(inputBudget / 2)) } }),
       noTools: "builtin", tools: searchEnabled ? (codemodeEnabled ? ["+tool_search", "+codemode"] : ["+tool_search"]) : (codemodeEnabled ? [...names, "codemode"] : names), customTools: req.tools.map(def => ({ ...hostTool(current, def, imageInput, workflow ? (name, reply) => {
         if (name === workflow?.completionTool) submitted = true;
         if (workflow && (name === workflow.checkpointTool || name === workflow.completionTool)) manager!.appendCustomEntry("assessment-checkpoint", { tool: name, content: reply.content.slice(0,16000), data: reply.structuredContent });

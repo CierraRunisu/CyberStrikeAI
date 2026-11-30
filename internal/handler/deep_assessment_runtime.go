@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,14 +251,56 @@ func decodeDeepAssessmentJSON(content string, out any) error {
 	value.Elem().Set(decoded.Elem())
 	return nil
 }
+var (
+	nonRetryableAssessmentStatusPattern = regexp.MustCompile(`(?:^|[^a-z0-9])(?:401|403)(?:$|[^a-z0-9])`)
+	retryableAssessmentStatusPattern    = regexp.MustCompile(`(?:^|[^a-z0-9])(?:408|425|429|500|502|503|504|520|524|525|529)(?:$|[^a-z0-9])`)
+)
+
 func transientDeepAssessmentModelError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
 	text := strings.ToLower(err.Error())
-	for _, s := range []string{"401", "403", "unauthorized", "forbidden", "api key", "authentication"} {
+	if nonRetryableAssessmentStatusPattern.MatchString(text) {
+		return false
+	}
+	for _, s := range []string{
+		"unauthorized", "forbidden", "api key", "authentication",
+		"insufficient_quota", "quota exceeded", "out of budget", "billing",
+		"monthly usage limit", "invalid_request_error",
+	} {
 		if strings.Contains(text, s) {
 			return false
 		}
 	}
-	for _, s := range []string{"429", "500", "502", "503", "504", "rate limit", "connection reset", "temporarily unavailable", "unexpected eof", "timeout", "deadline exceeded"} {
+	if strings.Contains(text, "context") && strings.Contains(text, "exceed") {
+		return false
+	}
+	if retryableAssessmentStatusPattern.MatchString(text) {
+		return true
+	}
+	for _, s := range []string{
+		"rate limit", "too many requests", "overloaded", "server_busy",
+		"temporarily unavailable", "server error", "internal error",
+		"provider returned error", "provider returned an error", `"type":"api_error"`, `"type": "api_error"`,
+		"connection error", "connection reset", "connection refused", "connection closed", "connection lost",
+		"connection to the provider was reset", "other side closed",
+		"socket disconnected", "socket hang up", "socket connection was closed",
+		"secure tls connection", "tls handshake", "reset before headers", "upstream connect", "proxy connection",
+		"econnreset", "econnaborted", "econnrefused", "etimedout", "epipe", "eai_again",
+		"fetch failed", "network error",
+		"und_err_headers_timeout", "und_err_body_timeout", "und_err_connect_timeout", "und_err_socket",
+		"unexpected eof", "timeout", "timed out", "deadline exceeded", "terminated",
+		"stream ended without", "stream ended before", "stream was interrupted", "stream disconnected",
+		"ended the response before it was complete", "stopped before completing the response",
+		"returned an empty response",
+	} {
 		if strings.Contains(text, s) {
 			return true
 		}

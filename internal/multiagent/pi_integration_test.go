@@ -818,3 +818,14 @@ func TestPiReportsIncompleteModelStreamRetries(t *testing.T) {
 		t.Fatalf("unexpected final error details: %+v", details)
 	}
 }
+
+func TestPiTransportFailureClassifiesTLSHandshakeReset(t *testing.T) {
+	err := fmt.Errorf("Pi runtime error: Connection error.: Client network socket disconnected before secure TLS connection was established (ECONNRESET)")
+	fields := ClientRunErrorFields(err)
+	if fields["errorKind"] != "model_transient" || fields["reasonCode"] != "model_tls_reset" {
+		t.Fatalf("unexpected error fields: %+v", fields)
+	}
+	if msg := ClientRunErrorMessage(err); !strings.Contains(msg, "TLS") {
+		t.Fatalf("expected localized TLS error message, got %q", msg)
+	}
+}
