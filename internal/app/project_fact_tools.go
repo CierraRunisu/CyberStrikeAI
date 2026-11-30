@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/mcp"
@@ -198,6 +199,15 @@ func registerProjectFactTools(mcpServer *mcp.Server, db *database.DB, cfg *confi
 		}
 		if warn := project.SparseBodyWarningIfNeeded(f.Category, f.FactKey, f.Body); warn != "" {
 			msg += warn
+		}
+		if principal, hasPrincipal := authctx.PrincipalFromContext(ctx); !hasPrincipal || principal.HasPermission("asset:write") {
+			ownerID := ""
+			allowGlobal := true
+			if hasPrincipal {
+				ownerID = principal.UserID
+				allowGlobal = principal.ScopeFor("asset:write") == database.RBACScopeAll
+			}
+			_, _ = db.SyncFactTargetsToAssets(projectID, created, ownerID, allowGlobal)
 		}
 		return textResult(msg, false), nil
 	})

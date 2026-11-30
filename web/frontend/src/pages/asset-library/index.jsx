@@ -77,7 +77,8 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
     const deepId = searchParams.get('id') || '';
     const scopeQuery = useMemo(() => ({
         project_id: projectId,
-        project_unassigned: scope === 'unassigned' ? true : undefined
+        project_unassigned: scope === 'unassigned' ? true : undefined,
+        sync_project_scope: projectId ? 1 : undefined
     }), [projectId, scope]);
 
     const [filters, setFilters] = useState(() => ({

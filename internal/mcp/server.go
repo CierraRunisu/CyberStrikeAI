@@ -1150,6 +1150,10 @@ func (s *Server) FinishToolExecution(ctx context.Context, executionID, toolName 
 		}
 	}
 
+	if !failed && s.executionService != nil && strings.TrimSpace(resultText) != "" {
+		s.executionService.IngestCompletedSurface(ctx, exec.ToolName, id, resultText)
+	}
+
 	s.updateStats(exec.ToolName, exec.Status)
 
 	if s.storage != nil {

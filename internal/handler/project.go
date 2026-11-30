@@ -721,5 +721,8 @@ func (h *ProjectHandler) PromoteAttackChain(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if security.SessionHasPermission(c, "asset:write") {
+		_, _ = h.db.SyncProjectPrecipitatedAssets(projectID, session.UserID, session.ScopeFor("asset:write") == database.RBACScopeAll)
+	}
 	c.JSON(http.StatusOK, result)
 }

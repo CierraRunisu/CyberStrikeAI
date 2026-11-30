@@ -150,6 +150,15 @@ func (h *ConversationHandler) SetConversationProject(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if projectID != "" {
+		if session, ok := security.CurrentSession(c); ok {
+			if security.SessionHasPermission(c, "asset:write") {
+				_, _ = h.db.SyncProjectPrecipitatedAssets(projectID, session.UserID, session.ScopeFor("asset:write") == database.RBACScopeAll)
+			}
+		} else {
+			_, _ = h.db.SyncProjectPrecipitatedAssets(projectID, "", true)
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "projectId": projectID})
 }
 

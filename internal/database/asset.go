@@ -380,12 +380,16 @@ func (db *DB) upsertAssets(assets []*Asset, ownerUserID string, global bool, pro
 			result.Skipped++
 			continue
 		}
-		if existingProject.String != asset.ProjectID {
-			result.Skipped++
-			result.ProjectConflicts++
-			continue
+		existingProj := strings.TrimSpace(existingProject.String)
+		if existingProj != asset.ProjectID {
+			if existingProj != "" || asset.ProjectID == "" {
+				result.Skipped++
+				result.ProjectConflicts++
+				continue
+			}
 		}
 		_, err = tx.Exec(`UPDATE assets SET
+			project_id=CASE WHEN COALESCE(project_id, '')='' AND ?<>'' THEN ? ELSE project_id END,
 			host=CASE WHEN ?<>'' THEN ? ELSE host END, ip=CASE WHEN ?<>'' THEN ? ELSE ip END,
 			domain=CASE WHEN ?<>'' THEN ? ELSE domain END, protocol=CASE WHEN ?<>'' THEN ? ELSE protocol END,
 			title=CASE WHEN ?<>'' THEN ? ELSE title END, server=CASE WHEN ?<>'' THEN ? ELSE server END,
@@ -399,6 +403,7 @@ func (db *DB) upsertAssets(assets []*Asset, ownerUserID string, global bool, pro
 			criticality=CASE WHEN ?<>'' THEN ? ELSE criticality END,
 			tags_json=CASE WHEN ?<>'[]' THEN ? ELSE tags_json END,
 			last_seen_at=?, updated_at=? WHERE id=?`,
+			asset.ProjectID, asset.ProjectID,
 			asset.Host, asset.Host, asset.IP, asset.IP, asset.Domain, asset.Domain, asset.Protocol, asset.Protocol,
 			asset.Title, asset.Title, asset.Server, asset.Server, asset.Country, asset.Country, asset.Province, asset.Province,
 			asset.City, asset.City, asset.Source, asset.Source, asset.SourceQuery, asset.SourceQuery,

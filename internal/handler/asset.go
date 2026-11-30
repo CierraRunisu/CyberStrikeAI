@@ -248,6 +248,27 @@ func (h *AssetHandler) List(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	syncRequested := strings.TrimSpace(c.Query("sync_project_scope")) == "1" && filter.ProjectID != ""
+	syncedAssets := 0
+	projectFactCount := 0
+	if syncRequested {
+		if session, ok := security.CurrentSession(c); ok {
+			if security.SessionHasPermission(c, "project:read") &&
+				h.db.UserCanAccessResource(session.UserID, session.ScopeFor("project:read"), "project", filter.ProjectID) {
+				if security.SessionHasPermission(c, "asset:write") {
+					syncedAssets, _ = h.db.SyncProjectPrecipitatedAssets(
+						filter.ProjectID,
+						session.UserID,
+						session.ScopeFor("asset:write") == database.RBACScopeAll,
+					)
+				}
+				projectFactCount, _ = h.db.CountSharedProjectFacts(filter.ProjectID)
+			}
+		} else {
+			syncedAssets, _ = h.db.SyncProjectPrecipitatedAssets(filter.ProjectID, "", true)
+			projectFactCount, _ = h.db.CountSharedProjectFacts(filter.ProjectID)
+		}
+	}
 	assets, total, err := h.db.ListAssets(pageSize, (page-1)*pageSize, filter, assetAccess(c))
 	if err != nil {
 		h.logger.Error("加载资产失败", zap.Error(err))
@@ -258,7 +279,12 @@ func (h *AssetHandler) List(c *gin.Context) {
 	if totalPages < 1 {
 		totalPages = 1
 	}
-	c.JSON(http.StatusOK, gin.H{"assets": assets, "total": total, "page": page, "page_size": pageSize, "total_pages": totalPages})
+	resp := gin.H{"assets": assets, "total": total, "page": page, "page_size": pageSize, "total_pages": totalPages}
+	if syncRequested {
+		resp["synced_assets"] = syncedAssets
+		resp["project_fact_count"] = projectFactCount
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 func assetListFilterFromQuery(c *gin.Context) (database.AssetListFilter, error) {

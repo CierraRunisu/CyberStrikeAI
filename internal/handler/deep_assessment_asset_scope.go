@@ -60,6 +60,9 @@ func (h *AgentHandler) syncAssessmentAssets(actor assessmentAssetActor, t *deepa
 	}
 	var ids []string
 	if strings.TrimSpace(t.ProjectID) != "" {
+		if strings.TrimSpace(t.CollectionID) == "" && actor.can("asset:write") {
+			_, _ = h.db.SyncProjectPrecipitatedAssets(t.ProjectID, actor.userID, actor.scope("asset:write") == database.RBACScopeAll)
+		}
 		scoped, err := h.assessmentScopeIDs(actor, t)
 		if err != nil {
 			return err
@@ -155,29 +158,54 @@ func (h *AgentHandler) assessmentSurfaceSeeds(actor assessmentAssetActor, t *dee
 	return seeds, nil
 }
 
-// IngestMCPSurface is the execution-service entry for a successful MCP result.
-// It claims the execution ID before writing. Deep assessment AfterTool uses the
-// same claim, so one receipt is parsed once. Conversations that are not a
-// single assessment task are left unclaimed for a later chat or batch writer.
-// Local tool output never reaches this hook and is still ingested by AfterTool,
-// which also keeps the asset-library Signal wake.
+// IngestMCPSurface is the execution-service entry for a successful MCP or local
+// tool result. It claims the execution ID before writing so each receipt is
+// parsed at most once across MCP hooks and Deep Assessment AfterTool.
 func (h *AgentHandler) IngestMCPSurface(ctx context.Context, tool, executionID, content string) {
-	if h == nil || h.db == nil || h.deepAssessments == nil || h.deepAssessmentRuntime == nil {
+	if h == nil || h.db == nil {
 		return
 	}
-	taskID, ok, err := h.db.AssessmentIDForConversation(mcp.MCPConversationIDFromContext(ctx))
-	if err != nil || !ok {
+	convID := strings.TrimSpace(mcp.MCPConversationIDFromContext(ctx))
+	if convID == "" {
 		return
 	}
-	task, err := h.deepAssessments.Store.Get(taskID)
-	if err != nil || task == nil {
+	if h.deepAssessments != nil && h.deepAssessmentRuntime != nil {
+		taskID, ok, err := h.db.AssessmentIDForConversation(convID)
+		if err == nil && ok {
+			task, getErr := h.deepAssessments.Store.Get(taskID)
+			if getErr != nil || task == nil {
+				return
+			}
+			if !surfaceingest.Claim(executionID) {
+				return
+			}
+			if ingestErr := h.deepAssessmentRuntime.ingestToolSurface(task, tool, agentruntime.ToolResult{Content: content, ExecutionID: executionID}); ingestErr != nil && h.logger != nil {
+				h.logger.Warn("自动写入资产库失败", zap.String("task", task.ID), zap.String("tool", tool), zap.Error(ingestErr))
+			}
+			return
+		}
+	}
+	if tool == "create_asset" || tool == "update_asset" || tool == "delete_asset" || tool == "query_assets" || tool == "get_asset" {
+		return
+	}
+	ownerID := ""
+	allowGlobal := true
+	if principal, hasPrincipal := authctx.PrincipalFromContext(ctx); hasPrincipal {
+		if !principal.HasPermission("asset:write") {
+			return
+		}
+		ownerID = principal.UserID
+		allowGlobal = principal.ScopeFor("asset:write") == database.RBACScopeAll
+	}
+	projectID, err := h.db.GetConversationProjectID(convID)
+	if err != nil || strings.TrimSpace(projectID) == "" {
 		return
 	}
 	if !surfaceingest.Claim(executionID) {
 		return
 	}
-	if err = h.deepAssessmentRuntime.ingestToolSurface(task, tool, agentruntime.ToolResult{Content: content, ExecutionID: executionID}); err != nil && h.logger != nil {
-		h.logger.Warn("自动写入资产库失败", zap.String("task", task.ID), zap.String("tool", tool), zap.Error(err))
+	if _, err := h.db.IngestBoundConversationSurface(convID, tool, content, ownerID, allowGlobal); err != nil && h.logger != nil {
+		h.logger.Warn("对话工具输出写入项目资产库失败", zap.String("conversation", convID), zap.String("tool", tool), zap.Error(err))
 	}
 }
 

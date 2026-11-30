@@ -201,7 +201,7 @@ func BuildAssetLibraryBlock(db *database.DB, projectID string, access database.R
 		b.WriteString("该项目目前没有可读资产。新发现的目标用 create_asset 写入这个项目。\n")
 		return b.String(), nil
 	}
-	fmt.Fprintf(&b, "当前可读资产 %d 个。下面最多列出 12 个，其余用 query_assets 按该项目分页读取。\n", total)
+	fmt.Fprintf(&b, "当前可读资产 %d 个。下面最多列出 12 个，其余用 query_assets 按该项目分页读取；新发现的目标用 create_asset 写入这个项目。\n", total)
 	for _, asset := range assets {
 		fmt.Fprintf(&b, "- %s\n", assetLibraryLine(asset))
 	}

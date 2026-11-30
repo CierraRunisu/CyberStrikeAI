@@ -1542,10 +1542,12 @@ test('deep assessment: create and select a new project without losing the draft'
     const emptyScope = '这个项目的资产库还是空的。测评中新发现的目标会写进资产库，对话和批量任务也能看到。';
     mockApi.respond('GET', '/api/assets', (_, url) => ({
         json: {
-            assets: [],
+            assets: url.searchParams.get('project_id') === PROJECT.id
+                ? [{ id: 'a1', domain: 'portal.example.com', port: 443 }, { id: 'a2', domain: 'api.example.com', port: 8443 }]
+                : [],
             total: url.searchParams.get('project_id') === PROJECT.id ? 3 : 0,
             page: 1,
-            page_size: 1
+            page_size: 6
         }
     }));
     const main = await visit(page, 'deep-assessments');
@@ -1566,7 +1568,13 @@ test('deep assessment: create and select a new project without losing the draft'
     await page.getByRole('option').filter({ hasText: PROJECT.name }).click();
     await expect(collectionSelect).toHaveCount(0);
     await expect(drawer.getByRole('status')).toHaveText(sharedScope);
-    expect(mockApi.calls('GET', '/api/assets').some(call => new URLSearchParams(call.query).get('project_id') === PROJECT.id)).toBe(true);
+    await expect(drawer.locator('.assessment-scope-preview')).toContainText('portal.example.com:443');
+    await expect(drawer.locator('.assessment-scope-preview')).toContainText('api.example.com:8443');
+    await expect(drawer.locator('.assessment-scope-preview')).toContainText('+1');
+    expect(mockApi.calls('GET', '/api/assets').some(call => {
+        const q = new URLSearchParams(call.query);
+        return q.get('project_id') === PROJECT.id && q.get('sync_project_scope') === '1';
+    })).toBe(true);
     expect(mockApi.calls('GET', '/api/assets/collections')).toEqual([]);
     await createProject.click();
     await expect(projectDrawer).toBeVisible();

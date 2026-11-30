@@ -195,6 +195,7 @@ func TestDeepAssessmentUnassociatedProjectExtractsDeclaredTargetsAndNormalizesAs
 func assessmentAssetRouter(h *AgentHandler, user string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	assetHandler := NewAssetHandler(h.db, h.logger)
 	router.Use(func(c *gin.Context) {
 		c.Set(security.ContextSessionKey, security.Session{
 			UserID: user,
@@ -206,8 +207,102 @@ func assessmentAssetRouter(h *AgentHandler, user string) *gin.Engine {
 		})
 	})
 	router.Use(security.RBACMiddleware(h.db))
+	router.GET("/api/assets", assetHandler.List)
 	router.POST("/api/deep-assessments", h.CreateDeepAssessment)
 	return router
+}
+
+func TestClassicChatPrecipitatedAssetsSyncIntoProjectScopeAndAssessment(t *testing.T) {
+	h, task := deepAssessmentFixture(t)
+	project, err := h.db.CreateProject(&database.Project{Name: "货讯通科技"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Simulate an unassigned asset created before the conversation was bound to the project.
+	unassigned := &database.Asset{Host: "https://portal.hxt-example.com"}
+	if _, err = h.db.UpsertAssets([]*database.Asset{unassigned}, task.OwnerID, true); err != nil {
+		t.Fatal(err)
+	}
+	// 2. Simulate classic chat conversation bound to the project with target facts, attack-chain nodes, vulns, and tool output.
+	conv, err := h.db.CreateConversation("货讯通渗透", database.ConversationCreateMeta{ProjectID: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.db.SetResourceOwner("conversation", conv.ID, task.OwnerID)
+	if _, err = h.db.UpsertProjectFact(&database.ProjectFact{
+		ProjectID:            project.ID,
+		FactKey:              "target/primary",
+		Category:             "target",
+		Summary:              "主域 hxt-example.com，发现 portal.hxt-example.com 与 api.hxt-example.com:8443",
+		Body:                 "使用 exploit.py 读取 config.json，参考 https://github.com/projectdiscovery/httpx",
+		Confidence:           "tentative",
+		SourceConversationID: conv.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.db.SaveAttackChainNode(conv.ID, "node_1", "target", "edi.hxt-example.com", "", `{"target":"https://edi.hxt-example.com/ws"}`, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.db.CreateVulnerability(&database.Vulnerability{
+		ConversationID: conv.ID,
+		ProjectID:      project.ID,
+		Title:          "订单接口越权",
+		Severity:       "high",
+		Target:         "https://tms.hxt-example.com/api/orders",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Selecting the project in CreateDrawer queries GET /api/assets?project_id=...&sync_project_scope=1.
+	router := assessmentAssetRouter(h, task.OwnerID)
+	req := httptest.NewRequest("GET", "/api/assets?project_id="+project.ID+"&page=1&page_size=6&sync_project_scope=1", nil)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("sync_project_scope status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	var listed struct {
+		Assets []*database.Asset `json:"assets"`
+		Total  int               `json:"total"`
+	}
+	if err = json.Unmarshal(resp.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if listed.Total < 5 {
+		t.Fatalf("expected >=5 synced project assets, got total=%d assets=%+v", listed.Total, listed.Assets)
+	}
+	for _, want := range []string{"hxt-example.com", "portal.hxt-example.com", "api.hxt-example.com", "edi.hxt-example.com", "tms.hxt-example.com"} {
+		if !assetInProject(t, h.db, project.ID, want) {
+			t.Fatalf("expected classic chat target %s in project asset library", want)
+		}
+	}
+	for _, noise := range []string{"exploit.py", "config.json", "github.com"} {
+		if assetInProject(t, h.db, project.ID, noise) {
+			t.Fatalf("noise host %s leaked into project asset library", noise)
+		}
+	}
+
+	// 4. Creating the deep assessment automatically links all synced project assets.
+	createBody := `{"name":"货讯通深度测评","objective":"全面评估认证与越权风险","project_id":"` + project.ID + `"}`
+	createReq := httptest.NewRequest("POST", "/api/deep-assessments", strings.NewReader(createBody))
+	createReq.Header.Set("Content-Type", "application/json")
+	createResp := httptest.NewRecorder()
+	router.ServeHTTP(createResp, createReq)
+	if createResp.Code != http.StatusCreated {
+		t.Fatalf("create deep assessment failed: %d %s", createResp.Code, createResp.Body.String())
+	}
+	var created struct {
+		Task deepassessment.Task `json:"task"`
+	}
+	if err = json.Unmarshal(createResp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	linked := linkedAssetNames(t, h.db, created.Task.ID)
+	for _, want := range []string{"portal.hxt-example.com", "api.hxt-example.com", "edi.hxt-example.com", "tms.hxt-example.com"} {
+		if !linked[want] {
+			t.Fatalf("expected %s linked to deep assessment, got %v", want, linked)
+		}
+	}
 }
 
 func linkedAssetNames(t *testing.T, db *database.DB, taskID string) map[string]bool {

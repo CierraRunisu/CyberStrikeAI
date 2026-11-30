@@ -456,6 +456,12 @@ func (db *DB) SetConversationProjectID(conversationID, projectID string) error {
 		return fmt.Errorf("设置对话项目失败: %w", err)
 	}
 	if oldProjectID != projectID {
+		if oldProjectID == "" && projectID != "" {
+			_, _ = tx.Exec(
+				`UPDATE assets SET project_id = ?, updated_at = ? WHERE last_scan_conversation_id = ? AND COALESCE(project_id, '') = ''`,
+				projectID, time.Now(), conversationID,
+			)
+		}
 		rows, err := tx.Query(`SELECT id FROM vulnerabilities WHERE conversation_id = ? AND COALESCE(project_id, '') = ?`, conversationID, oldProjectID)
 		if err != nil {
 			return fmt.Errorf("查询对话关联漏洞失败: %w", err)

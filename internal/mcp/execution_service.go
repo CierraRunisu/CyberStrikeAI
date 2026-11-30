@@ -104,6 +104,23 @@ func (s *ExecutionService) SetSurfaceIngest(fn SurfaceIngestFunc) {
 	s.mu.Unlock()
 }
 
+// IngestCompletedSurface dispatches completed tool text (including local host tools)
+// to the registered surface ingest callback when present.
+func (s *ExecutionService) IngestCompletedSurface(ctx context.Context, toolName, executionID, plainText string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	ingest := s.surfaceIngest
+	s.mu.Unlock()
+	if ingest == nil {
+		return
+	}
+	if text := strings.TrimSpace(plainText); text != "" {
+		ingest(ctx, toolName, executionID, text)
+	}
+}
+
 func NewExecutionService(storage MonitorStorage, logger *zap.Logger) *ExecutionService {
 	if logger == nil {
 		logger = zap.NewNop()

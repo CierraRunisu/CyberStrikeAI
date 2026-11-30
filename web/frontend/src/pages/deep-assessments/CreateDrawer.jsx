@@ -1,6 +1,6 @@
 /** 新建深度测评表单：字段与 internal/handler/deep_assessment.go 的创建结构体一致。 */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Banner, Button, Form, Spin, Typography } from '@douyinfe/semi-ui';
+import { Banner, Button, Form, Spin, Tag, Typography } from '@douyinfe/semi-ui';
 import { IconPlus } from '@douyinfe/semi-icons';
 import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/http';
@@ -59,13 +59,29 @@ function assessmentRoleOptions(raw) {
     ];
 }
 
+function formatScopeAssetLabel(asset) {
+    if (!asset || typeof asset !== 'object') return '';
+    const base = String(asset.domain || asset.ip || asset.host || '').trim();
+    if (!base) return '';
+    const port = Number(asset.port);
+    const hasPortInBase = base.includes(':') && !base.startsWith('[');
+    if (Number.isFinite(port) && port > 0 && !hasPortInBase) {
+        return `${base}:${port}`;
+    }
+    return base;
+}
+
 function ProjectAssetScope({ projectId }) {
     const t = useT();
     const assets = useResource(
-        () => api.get('/assets', { project_id: projectId, page: 1, page_size: 1 }),
+        () => api.get('/assets', { project_id: projectId, page: 1, page_size: 6, sync_project_scope: 1 }),
         [projectId]
     );
     const total = Number.isFinite(Number(assets.data?.total)) ? Number(assets.data.total) : null;
+    const factCount = Number(assets.data?.project_fact_count) || 0;
+    const previewLabels = (Array.isArray(assets.data?.assets) ? assets.data.assets : [])
+        .map(formatScopeAssetLabel)
+        .filter(Boolean);
     let message = t('common.loading', null, '加载中…');
     if (!assets.loading && assets.error) {
         message = '资产库暂时读不到。保存后仍使用该项目在资产库中的资产。';
@@ -77,6 +93,23 @@ function ProjectAssetScope({ projectId }) {
     return (
         <Form.Slot label={t('deepAssessments.assetScope', null, '资产范围')}>
             <Typography.Text type="tertiary" role="status">{message}</Typography.Text>
+            {!assets.loading && !assets.error && previewLabels.length > 0 ? (
+                <div className="assessment-scope-preview">
+                    {previewLabels.map(label => (
+                        <Tag key={label} size="small" color="light-blue">{label}</Tag>
+                    ))}
+                    {total > previewLabels.length ? (
+                        <Tag size="small" color="grey">{`+${total - previewLabels.length}`}</Tag>
+                    ) : null}
+                </div>
+            ) : null}
+            {!assets.loading && !assets.error && total === 0 && factCount > 0 ? (
+                <div className="assessment-scope-hint">
+                    <Typography.Text type="tertiary" size="small">
+                        {`该项目已有 ${factCount} 条对话沉淀事实，测评启动时会自动带入上下文。`}
+                    </Typography.Text>
+                </div>
+            ) : null}
         </Form.Slot>
     );
 }

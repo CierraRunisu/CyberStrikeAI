@@ -206,6 +206,17 @@
     padding-bottom: 0;
 }
 
+.assessment-scope-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.assessment-scope-hint {
+    margin-top: 6px;
+}
+
 .assessment-form-note {
     margin-top: 8px;
 }
