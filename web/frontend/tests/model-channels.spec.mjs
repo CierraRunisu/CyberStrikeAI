@@ -16,6 +16,62 @@ function modelConfig() {
 test.describe('model channel editing', () => {
     test.use({ appPermissions: [...UI_PERMISSIONS, 'config:write'] });
 
+    test('confirms the exact channel before deleting it and returns to the default', async ({ page, mockApi }) => {
+        const config = modelConfig();
+        const id = 'qwen-max';
+        config.ai.channels.primary.name = '同名模型';
+        config.ai.channels[id].name = '同名模型';
+        mockApi.respond('GET', '/api/config', () => ({ json: config }));
+        await page.goto('/static/app/#/settings?section=models');
+        const panel = (await ready(page)).locator('.settings-channel-panel');
+        const remove = panel.getByRole('button', { name: '删除通道', exact: true });
+        const channel = panel.getByRole('combobox', { name: '通道', exact: true });
+        const model = panel.locator('.settings-probe-form').getByLabel('模型', { exact: true });
+        const dialog = page.getByRole('dialog');
+        const confirm = dialog.getByRole('button', { name: '删除', exact: true });
+
+        await expect(remove).toBeDisabled();
+        await channel.click();
+        await page.getByRole('option', { name: '同名模型 · ID qwen-max' }).click();
+        await expect(model).toHaveValue('deepseek-flash');
+        await model.fill('unsaved-model');
+        await expect(panel.getByRole('button', { name: '保存通道' })).toBeEnabled();
+        await remove.click();
+        await expect(dialog.getByText('确定删除 AI 通道「同名模型 · ID qwen-max」吗？')).toBeVisible();
+        await dialog.getByRole('button', { name: '取消' }).click();
+        await expect(model).toHaveValue('unsaved-model');
+        expect(mockApi.writes()).toEqual([]);
+
+        mockApi.fail('PUT', '/api/config', '写入配置失败');
+        await remove.click();
+        await confirm.click();
+        await expect(panel.getByText('写入配置失败', { exact: true })).toBeVisible();
+        await expect(model).toHaveValue('unsaved-model');
+        expect(mockApi.calls('POST', '/api/config/apply')).toHaveLength(0);
+
+        mockApi.respond('PUT', '/api/config', ({ body }) => {
+            delete config.ai.channels[body.ai_channel.channel_id];
+            return { json: {} };
+        });
+        mockApi.fail('POST', '/api/config/apply', '应用失败');
+        await remove.click();
+        await confirm.click();
+        await expect(model).toHaveValue('primary-model');
+        await expect(remove).toBeDisabled();
+        expect(mockApi.calls('PUT', '/api/config').map(call => call.body)).toEqual([
+            { ai_channel: { channel_id: id, delete: true } },
+            { ai_channel: { channel_id: id, delete: true } }
+        ]);
+        mockApi.respond('POST', '/api/config/apply', { json: {} });
+        await panel.getByRole('button', { name: '重试应用' }).click();
+        await expect(panel.getByRole('button', { name: '重试应用' })).toHaveCount(0);
+        expect(mockApi.calls('PUT', '/api/config')).toHaveLength(2);
+        await page.reload();
+        await expect(remove).toBeDisabled();
+        await channel.click();
+        await expect(page.getByRole('option')).toHaveCount(1);
+    });
+
     test('creates and selects a separate channel while preserving the original draft and default', async ({ page, mockApi }) => {
         const config = modelConfig();
         mockApi.respond('GET', '/api/config', () => ({ json: config }));
@@ -39,6 +95,7 @@ test.describe('model channel editing', () => {
 
         await model.fill('original-draft');
         await create.click();
+        await expect(panel.getByRole('button', { name: '删除通道' })).toHaveCount(0);
         await expect(model).toHaveValue('');
         await expect(key).toHaveValue('');
         await name.fill('discard this');
@@ -355,6 +412,7 @@ test('model configuration remains readable with view permission', async ({ page,
     await expect(model).not.toBeEditable();
     await expect(panel.getByRole('button', { name: '保存通道' })).toHaveCount(0);
     await expect(panel.getByRole('button', { name: '新建通道' })).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: '删除通道' })).toHaveCount(0);
     expect(mockApi.writes()).toEqual([]);
 });
 

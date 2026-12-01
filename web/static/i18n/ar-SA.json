@@ -3072,7 +3072,7 @@
     "aiChannelLimitsSection": "الحدود",
     "aiChannelLimitsHint": "تتحكّم حدود الرموز (Tokens) في نافذة السياق ومخرجات الاستجابة الواحدة.",
     "aiChannelUntitled": "قناة جديدة",
-    "aiChannelDeleteConfirm": "هل تريد حذف قناة الذكاء الاصطناعي \"{name}\"؟",
+    "aiChannelDeleteConfirm": "هل تريد حذف قناة الذكاء الاصطناعي \"{{name}}\"؟",
     "aiChannelSaved": "تم حفظ القناة",
     "aiChannelDefaultSaved": "تم حفظ القناة الافتراضية",
     "aiChannelCount": "تم حفظ {count} قناة",
@@ -4824,6 +4824,9 @@
     "branchCreated": "تم إنشاء فرع إعادة الاختبار. تابع التحقّق في ذلك الفرع."
   },
   "settingsProbe": {
+    "deleteChannel": "حذف القناة",
+    "keepOneChannel": "يجب الاحتفاظ بقناة نموذج واحدة على الأقل.",
+    "changeDefaultFirst": "عيّن قناة أخرى كقناة افتراضية قبل حذف هذه القناة.",
     "newChannel": "إنشاء قناة",
     "channelId": "معرّف القناة",
     "invalidChannelId": "استخدم أحرفًا لاتينية صغيرة وأرقامًا، مع شرطة واحدة للفصل بين الأجزاء.",

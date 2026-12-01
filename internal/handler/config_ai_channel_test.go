@@ -90,6 +90,10 @@ func TestUpdateConfigEditsOneAIChannel(t *testing.T) {
 	}
 
 	h.configPath = filepath.Join(t.TempDir(), "missing.yaml")
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup"}}`, http.StatusInternalServerError)
+	if _, ok := cfg.AI.Channels["backup"]; !ok {
+		t.Fatal("a failed delete removed the channel from memory")
+	}
 	update(`{"ai_channel":{"channel_id":"secondary","model":"unsaved-model"}}`, http.StatusInternalServerError)
 	update(`{"ai_channel":{"create":true,"channel_id":"unsaved","model":"unsaved-model"}}`, http.StatusInternalServerError)
 	if _, ok := cfg.AI.Channels["unsaved"]; ok {
@@ -97,6 +101,28 @@ func TestUpdateConfigEditsOneAIChannel(t *testing.T) {
 	}
 	if cfg.OpenAI.Model != "manual-model" || cfg.AI.Channels["secondary"].Model != "manual-model" {
 		t.Fatal("a failed save left the edited model in memory")
+	}
+
+	h.configPath = path
+	cfg.MultiAgent.Runtime.ModelFailoverChannels = []string{"BACKUP"}
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup"}}`, http.StatusBadRequest)
+	cfg.MultiAgent.Runtime.ModelFailoverChannels = nil
+	update(`{"ai_channel":{"delete":true,"channel_id":"secondary"}}`, http.StatusBadRequest)
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup","make_default":true}}`, http.StatusBadRequest)
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup","create":true}}`, http.StatusBadRequest)
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup","model":"edited"}}`, http.StatusBadRequest)
+	update(`{"ai_channel":{"delete":true}}`, http.StatusBadRequest)
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup"}}`, http.StatusOK)
+	update(`{"ai_channel":{"delete":true,"channel_id":"backup"}}`, http.StatusBadRequest)
+	update(`{"ai_channel":{"delete":true,"channel_id":"primary"}}`, http.StatusOK)
+	update(`{"ai_channel":{"delete":true,"channel_id":"secondary"}}`, http.StatusBadRequest)
+	saved, err = config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.AI.DefaultChannel != "secondary" || len(saved.AI.Channels) != 1 ||
+		saved.AI.Channels["secondary"].Headers["X-Gateway-Token"] != "fixture-header" || saved.OpenAI.APIKey != "fixture-secondary" {
+		t.Fatal("deletions did not preserve the remaining default channel on reload")
 	}
 }
 

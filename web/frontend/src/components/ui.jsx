@@ -232,12 +232,12 @@ export function KeyValueList({ items, columns = 2 }) {
     );
 }
 
-export function confirmAction({ title, content, okText, danger = true, onOk }) {
+export function confirmAction({ title, content, okText, cancelText = '取消', danger = true, onOk }) {
     Modal.confirm({
         title,
         content,
         okText: okText || '确定',
-        cancelText: '取消',
+        cancelText,
         okButtonProps: danger ? { type: 'danger' } : undefined,
         onOk
     });

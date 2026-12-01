@@ -3205,6 +3205,9 @@
     "cleanupDuration": "Cleanup duration"
   },
   "settingsProbe": {
+    "deleteChannel": "Delete channel",
+    "keepOneChannel": "Keep at least one model channel.",
+    "changeDefaultFirst": "Set another channel as the default before deleting this one.",
     "newChannel": "New channel",
     "channelId": "Channel ID",
     "invalidChannelId": "Use lowercase letters or numbers, separated by single hyphens.",
@@ -3232,7 +3235,7 @@
     "saveChannel": "Save Channel",
     "channelReadOnly": "Read-only",
     "invalidLimit": "Enter a non-negative integer for {{field}}.",
-    "savedApplyFailed": "The channel was saved, but applying the configuration failed.",
+    "savedApplyFailed": "Channel configuration changes were saved. Applying them failed.",
     "retryApply": "Retry Apply",
     "result": "Test result",
     "latency": "Response latency",
@@ -3366,7 +3369,7 @@
     "aiChannelLimitsSection": "Limits",
     "aiChannelLimitsHint": "Token limits control the context window and single-response output.",
     "aiChannelUntitled": "New Channel",
-    "aiChannelDeleteConfirm": "Delete AI channel \"{name}\"?",
+    "aiChannelDeleteConfirm": "Delete AI channel \"{{name}}\"?",
     "aiChannelSaved": "Channel saved",
     "aiChannelDefaultSaved": "Default channel saved",
     "aiChannelCount": "{count} channel(s) saved",

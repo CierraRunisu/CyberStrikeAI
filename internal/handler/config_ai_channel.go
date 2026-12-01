@@ -8,11 +8,12 @@ import (
 	"cyberstrike-ai/internal/config"
 )
 
-// AIChannelUpdate creates or edits one channel without replacing other channels.
+// AIChannelUpdate creates, edits, or deletes one channel without replacing other channels.
 // An empty ID selects the legacy openai configuration when there are no channels.
 type AIChannelUpdate struct {
 	ChannelID           string  `json:"channel_id"`
 	Create              bool    `json:"create,omitempty"`
+	Delete              bool    `json:"delete,omitempty"`
 	MakeDefault         bool    `json:"make_default,omitempty"`
 	Name                *string `json:"name,omitempty"`
 	Provider            *string `json:"provider,omitempty"`
@@ -30,6 +31,27 @@ func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
 	ai := cfg.AI
 	ai.Channels = maps.Clone(ai.Channels)
 	id := strings.TrimSpace(u.ChannelID)
+	if u.Delete {
+		if u != (AIChannelUpdate{ChannelID: u.ChannelID, Delete: true}) {
+			return nil, fmt.Errorf("删除通道不能与新建、编辑或设为默认同时提交")
+		}
+		if _, ok := ai.Channels[id]; id == "" || !ok {
+			return nil, fmt.Errorf("通道已不存在，请刷新配置后重试")
+		}
+		if len(ai.Channels) == 1 {
+			return nil, fmt.Errorf("至少需要保留一个模型通道")
+		}
+		if config.NormalizeAIChannelID(id) == config.NormalizeAIChannelID(ai.DefaultChannel) {
+			return nil, fmt.Errorf("请先将其他通道设为默认，再删除此通道")
+		}
+		for _, fallback := range cfg.MultiAgent.Runtime.ModelFailoverChannels {
+			if strings.TrimSpace(fallback) != "" && config.NormalizeAIChannelID(fallback) == config.NormalizeAIChannelID(id) {
+				return nil, fmt.Errorf("此通道已用于模型故障切换，请先将它从 model_failover_channels 中移除")
+			}
+		}
+		delete(ai.Channels, id)
+		return &ai, nil
+	}
 	if u.Create {
 		if id == "" || id != config.NormalizeAIChannelID(id) {
 			return nil, fmt.Errorf("通道 ID 仅支持小写字母、数字和分隔用的单个连字符")

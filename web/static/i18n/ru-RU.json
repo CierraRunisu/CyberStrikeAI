@@ -3230,7 +3230,7 @@
     "aiChannelLimitsSection": "Лимиты",
     "aiChannelLimitsHint": "Лимиты токенов ограничивают окно контекста и один ответ.",
     "aiChannelUntitled": "Новый канал",
-    "aiChannelDeleteConfirm": "Удалить канал ИИ «{name}»?",
+    "aiChannelDeleteConfirm": "Удалить канал ИИ «{{name}}»?",
     "aiChannelSaved": "Канал сохранён",
     "aiChannelDefaultSaved": "Канал по умолчанию сохранён",
     "aiChannelCount": "Сохранено каналов: {count}",
@@ -5859,6 +5859,9 @@
     "reviewEvidence": "Намерение проверки и результаты"
   },
   "settingsProbe": {
+    "deleteChannel": "Удалить канал",
+    "keepOneChannel": "Должен остаться хотя бы один канал модели.",
+    "changeDefaultFirst": "Перед удалением назначьте другой канал по умолчанию.",
     "newChannel": "Создать канал",
     "channelId": "ID канала",
     "invalidChannelId": "Используйте строчные латинские буквы и цифры. Разделяйте части ID одним дефисом.",

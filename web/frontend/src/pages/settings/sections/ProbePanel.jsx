@@ -6,7 +6,7 @@ import { Banner, Button, Collapse, Input, Select, Space, Tag, Typography } from 
 import { api } from '../../../lib/http';
 import { useT } from '../../../lib/i18n';
 import { modelChannelOptions, selectedModelChannelName } from '../../../lib/model-channel';
-import { ErrorBanner, KeyValueList, SectionCard, toastSuccess } from '../../../components/ui';
+import { ErrorBanner, KeyValueList, SectionCard, confirmAction, toastSuccess } from '../../../components/ui';
 import { Hint } from './common';
 
 const { Text } = Typography;
@@ -249,7 +249,9 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
     const [saving, setSaving] = useState(false);
     const [saveError, setSaveError] = useState(null);
     const [applyPending, setApplyPending] = useState(false);
-    const locked = !canWrite || saving || busy === 'list';
+    const locked = !canWrite || saving || busy === 'list' || busy === 'delete';
+    const deleteHint = channelIds.length <= 1 || legacy ? t('settingsProbe.keepOneChannel')
+        : channelId === defaultId ? t('settingsProbe.changeDefaultFirst') : '';
     const channelOptions = legacy
         ? [{ value: MAIN_CHANNEL, label: t('settingsProbe.mainChannel', null, '主模型通道') }]
         : modelChannelOptions(Object.entries(channels));
@@ -380,6 +382,33 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
         } finally {
             setSaving(false);
         }
+    };
+
+    const requestDelete = () => {
+        if (creating || locked || busy || deleteHint) return;
+        const name = savedChannel.name?.trim();
+        const label = name && name !== channelId ? `${name} · ID ${channelId}` : channelId;
+        confirmAction({
+            title: t('settingsProbe.deleteChannel'),
+            content: t('settingsBasic.aiChannelDeleteConfirm', { name: label }),
+            okText: t('common.delete'),
+            cancelText: t('common.cancel'),
+            onOk: async () => {
+                setBusy('delete');
+                setSaveError(null);
+                try {
+                    await api.put('/config', { ai_channel: { channel_id: channelId, delete: true } });
+                    clearDraft();
+                    selectChannel('');
+                    await apply(t('settingsBasic.aiChannelDeleted'));
+                    await reloadConfig({ silent: true, force: true });
+                } catch (error) {
+                    setSaveError(error);
+                } finally {
+                    setBusy('');
+                }
+            }
+        });
     };
 
     const run = async (key, path, body) => {
@@ -584,6 +613,13 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                             {t('settingsBasic.aiChannelSetDefault', null, '设为默认')}
                         </Button>
                     )}
+                    {!creating && (
+                        <span title={deleteHint || undefined}>
+                            <Button type="danger" disabled={Boolean(deleteHint) || saving || !!busy} onClick={requestDelete}>
+                                {t('settingsProbe.deleteChannel')}
+                            </Button>
+                        </span>
+                    )}
                     <Button theme="solid" type="primary" loading={saving} disabled={!dirty || !!busy} onClick={() => save()}>
                         {t('settingsProbe.saveChannel', null, '保存通道')}
                     </Button>
@@ -704,7 +740,7 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                     {applyPending && (
                         <Banner type="warning" bordered closeIcon={null} description={(
                             <Space wrap>
-                                {t('settingsProbe.savedApplyFailed', null, '通道已写入配置，应用失败。')}
+                                {t('settingsProbe.savedApplyFailed', null, '通道配置修改已保存，应用失败。')}
                                 <Button size="small" disabled={locked || !!busy} onClick={retryApply}>
                                     {t('settingsProbe.retryApply', null, '重试应用')}
                                 </Button>

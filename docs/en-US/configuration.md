@@ -38,6 +38,8 @@ Valid Chromium `chrome-extension://<32-character-extension-id>` origins are reco
 
 Under **Model Channels and Connection Tests** in System Settings, click **New channel**. Keep the suggested channel ID or enter a unique ID. Enter the model and connection details, then click **Save Channel** to add it to `ai.channels` and the channel picker. To use it by default for new conversations, click **Set default** to update `ai.default_channel`. On load, CyberStrikeAI synchronizes the default channel to the legacy `openai` runtime field.
 
+To remove a channel, select it, click **Delete channel**, and check the ID before confirming. To delete the default channel, first set another channel as the default. If the channel appears in `model_failover_channels`, remove it from that list first.
+
 ```yaml
 ai:
   default_channel: openai-main
