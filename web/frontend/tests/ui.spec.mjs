@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import {
     test, expect, visit, ready, screenshot, label, conversationListFixture,
-    READ_PERMISSIONS, UI_PERMISSIONS, PROJECT, FACT, VULNERABILITY, ASSESSMENT,
+    READ_PERMISSIONS, UI_PERMISSIONS, PROJECT, FACT, VULNERABILITY, ASSESSMENT, EMPTY_COVERAGE,
     CONVERSATION, STREAM_REPLY, APP_VERSION
 } from './fixtures.mjs';
 
@@ -14,6 +14,7 @@ const PAGE_READS = {
     dashboard: ['/api/vulnerabilities/stats', '/api/monitor/stats', '/api/usage/tokens', '/api/projects/dashboard-summary'],
     chat: ['/api/conversations', '/api/projects', '/api/roles'],
     'deep-assessments': ['/api/deep-assessments', `/api/deep-assessments/${ASSESSMENT.id}`],
+    'plugin-hub': ['/api/plugins/installs', '/api/plugins/catalog', '/api/plugins/llm/channels'],
     hitl: ['/api/hitl/pending'],
     'tool-guard': ['/api/tool-guard'],
     projects: ['/api/projects', `/api/projects/${PROJECT.id}`, `/api/projects/${PROJECT.id}/facts`],
@@ -654,7 +655,12 @@ for (const width of [1440, 390]) {
             await expect(composer.locator('.chat-composer-effort')).toHaveText(label('chat.reasoningEffortLabels.high'));
             await expect(popover).toBeInViewport({ ratio: 1 });
             const bounds = await popover.boundingBox();
-            expect(bounds.height).toBeLessThanOrEqual(110);
+            const vision = popover.locator('.chat-vision-entry');
+            await expect(vision.getByRole('button', { name: '配置视觉模型' })).toBeInViewport({ ratio: 1 });
+            // The original 110px budget covers the reasoning controls. The vision shortcut gets one extra row.
+            const visionHeight = await vision.evaluate(el => el.offsetHeight + parseFloat(getComputedStyle(el).marginTop));
+            expect(visionHeight).toBeLessThanOrEqual(40);
+            expect(await popover.evaluate(el => el.offsetHeight) - visionHeight).toBeLessThanOrEqual(110);
             expect(bounds.width).toBeLessThanOrEqual(234);
             expect(bounds.x).toBeGreaterThanOrEqual(0);
             expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
@@ -1186,6 +1192,7 @@ test('deep assessment: auto-generated names do not repeat the objective in the h
         const name = objective.length > 80 ? `${objective.slice(0, 80)}…` : objective;
         mockApi.respond('GET', path, { json: { task: { ...ASSESSMENT, id, name, objective } } });
         mockApi.respond('GET', `${path}/events`, { json: { events: [] } });
+        mockApi.respond('GET', `${path}/coverage`, { json: EMPTY_COVERAGE });
         await page.goto(`/static/app/#/deep-assessments?id=${id}`);
         const main = await ready(page);
         await expect(main.locator('.cs-page-title')).toHaveText(name);

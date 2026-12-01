@@ -12,7 +12,7 @@ export const READ_PERMISSIONS = [
     'tasks:read', 'project:read', 'vulnerability:read', 'asset:read', 'webshell:read',
     'c2:read', 'mcp:read', 'knowledge:read', 'skills:read', 'agents:read', 'roles:read',
     'workflow:read', 'config:read', 'storage:read', 'audit:read', 'rbac:read',
-    'notification:read', 'files:read', 'openapi:read', 'update:read', 'monitor:read'
+    'notification:read', 'files:read', 'openapi:read', 'update:read', 'monitor:read', 'plugins:read'
 ];
 export const UI_PERMISSIONS = [
     ...READ_PERMISSIONS, 'fofa:execute', 'chat:write', 'agent:execute',
@@ -56,6 +56,7 @@ export const ASSESSMENT = {
     objective: '仅评估 localhost 示例目标', summary: '匿名草稿，不自动执行',
     rounds: 0, steps: [], created_at: STAMP, updated_at: STAMP
 };
+export const EMPTY_COVERAGE = { records: [], gaps: [], counts: {}, goals: [], constraints: [] };
 export const CONVERSATION = {
     id: 'fixture-conversation', title: '示例会话', createdAt: STAMP, updatedAt: STAMP,
     messages: [
@@ -149,9 +150,12 @@ function makeReads(session) {
         [`/api/conversations/${CONVERSATION.id}/plan-tasks`]: { tasks: [], total: 0, completed: 0, running: false },
         '/api/deep-assessments': { tasks: [ASSESSMENT], has_more: false },
         [`/api/deep-assessments/${ASSESSMENT.id}`]: { task: ASSESSMENT, intent_counts: {}, step_total: 0 },
-        [`/api/deep-assessments/${ASSESSMENT.id}/coverage`]: { records: [], gaps: [], counts: {}, goals: [], constraints: [] },
+        [`/api/deep-assessments/${ASSESSMENT.id}/coverage`]: EMPTY_COVERAGE,
         [`/api/deep-assessments/${ASSESSMENT.id}/surface-items`]: { items: [], has_more: false },
         '/api/deep-assessments/options': { models: [], roles: [], projects: [PROJECT] },
+        '/api/plugins/catalog': { items: [], hidden_builtins: 0 },
+        '/api/plugins/installs': { items: [] },
+        '/api/plugins/llm/channels': { channels: [], default_channel: '' },
         '/api/assets': { assets: [], total: 0, page: 1, page_size: 20 },
         '/api/assets/stats': { total: 0, ips: 0, domains: 0, ports: 0, recent: 0, protocols: [], coverage: { scanned: 0, scanned_30d: 0, never_scanned: 0, stale: 0 }, observation: { total: 0, observed: 0, rate: 0 } },
         '/api/assets/collections': { collections: [] },

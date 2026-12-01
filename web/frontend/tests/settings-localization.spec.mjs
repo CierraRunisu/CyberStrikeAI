@@ -4,10 +4,14 @@ const currentRepo = 'https://example.test/team/current.git';
 const newRepo = 'https://example.test/team/mirror.git';
 const defaultRepo = 'https://example.test/default/project.git';
 
+function updateSource(repo) {
+    return { repo, configured: Boolean(repo), branch: '', branchConfigured: false, defaultRepo };
+}
+
 function mockUpdateStatus(mockApi) {
     mockApi.respond('GET', '/api/system/update', { json: {
         status: { installed: true, buildPending: false, localChanges: [], blockingChanges: [] },
-        source: { repo: currentRepo, configured: true, defaultRepo }
+        source: updateSource(currentRepo)
     } });
 }
 
@@ -26,7 +30,8 @@ test.describe('model probe localization', () => {
         } });
         mockApi.respond('POST', '/api/config/test-openai', { json: {
             success: true, model: 'fixture-model', latency_ms: 961,
-            context_backend: 'openai_compatible', context_warnings: ['context_window_unknown']
+            context_backend: 'openai_compatible', context_window: 65536,
+            context_warnings: ['configured_budget_exceeds_context_window']
         } });
         mockApi.respond('POST', '/api/config/test-vision', { json: {
             success: true, model: 'fixture-vision', latency_ms: 994
@@ -44,8 +49,8 @@ test.describe('model probe localization', () => {
         await expect(vision.getByText('连接成功', { exact: true })).toHaveCount(1);
         await expect(probe.getByText('961 毫秒', { exact: true })).toBeVisible();
         await expect(vision.getByText('994 毫秒', { exact: true })).toBeVisible();
-        await expect(probe.getByText('未检测到上下文窗口，请手动填写', { exact: true })).toBeVisible();
-        await expect(probe.getByText(/context_warnings|context_window_unknown|latency_ms/)).toHaveCount(0);
+        await expect(probe.getByText('填写的预算超过模型窗口，运行时会自动收紧', { exact: true })).toBeVisible();
+        await expect(probe.getByText(/context_warnings|configured_budget_exceeds_context_window|latency_ms/)).toHaveCount(0);
         expect(mockApi.calls('POST', '/api/config/test-openai')[0].body).toMatchObject({
             provider: 'openai_compatible', base_url: 'https://example.test/models',
             model: 'fixture-model', api_key: '********', max_total_tokens: 100000
@@ -56,6 +61,7 @@ test.describe('model probe localization', () => {
         await expect(probe.getByRole('cell', { name: /Response latency.*961 ms/ })).toBeVisible();
         await expect(probe.getByText('961 ms', { exact: true })).toBeVisible();
         await expect(probe.getByText('Context notices', { exact: true })).toBeVisible();
+        await expect(probe.getByText('Configured budget exceeds the model window; it will be clamped at runtime', { exact: true })).toBeVisible();
     });
 });
 
@@ -79,7 +85,7 @@ test.describe('update source management', () => {
         await expect(address).toHaveValue(' ' + newRepo + ' ');
 
         mockApi.respond('POST', '/api/system/update/source', { json: {
-            source: { repo: newRepo, configured: true, defaultRepo }
+            source: updateSource(newRepo)
         } });
         await save.click();
         await expect(address).toHaveValue(newRepo);
@@ -87,15 +93,15 @@ test.describe('update source management', () => {
 
         await address.clear();
         mockApi.respond('POST', '/api/system/update/source', { json: {
-            source: { repo: '', configured: false, defaultRepo }
+            source: updateSource('')
         } });
         await save.click();
         await expect(main.getByText(defaultRepo, { exact: true })).toBeVisible();
         await expect(save).toBeDisabled();
         expect(mockApi.writes().map(({ path, body }) => [path, body])).toEqual([
-            ['/api/system/update/source', { repo: newRepo }],
-            ['/api/system/update/source', { repo: newRepo }],
-            ['/api/system/update/source', { repo: '' }]
+            ['/api/system/update/source', { repo: newRepo, branch: '' }],
+            ['/api/system/update/source', { repo: newRepo, branch: '' }],
+            ['/api/system/update/source', { repo: '', branch: '' }]
         ]);
     });
 });
