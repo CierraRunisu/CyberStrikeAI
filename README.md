@@ -81,7 +81,7 @@ Without `--http`, `run.sh` starts with HTTPS + HTTP/2 and generates a reusable l
 ### 3. Complete the initial setup
 
 1. Sign in with the initial `admin` password printed under `ADMIN SETUP REQUIRED` in the terminal, then change it.
-2. Go to **System settings → Basic → AI channel config**, enter your provider, Base URL, API key, and model, then save it as the default channel (values in `config.example.yaml` are placeholders).
+2. In System Settings, open **Model Channels and Connection Tests** and click **New channel**. Enter your provider, base URL, API key, and model. Click **Save Channel**, then **Set default**. The credentials in `config.example.yaml` are placeholders.
 3. Install the local tools needed for your engagement or connect external MCP servers, and verify each tool before assigning it to an agent role.
 4. For multi-user deployments, create separate member accounts, roles, and project scopes under **Platform Access → Add Member**.
 

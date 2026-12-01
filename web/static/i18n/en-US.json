@@ -3205,6 +3205,11 @@
     "cleanupDuration": "Cleanup duration"
   },
   "settingsProbe": {
+    "newChannel": "New channel",
+    "channelId": "Channel ID",
+    "invalidChannelId": "Use lowercase letters or numbers, separated by single hyphens.",
+    "duplicateChannelId": "This channel ID is already in use. Choose another ID.",
+    "modelRequired": "Enter a model name.",
     "auditModelTitle": "Audit model",
     "auditInherit": "Inherits primary model",
     "imageInputSupported": "Image input",

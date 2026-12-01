@@ -5859,6 +5859,11 @@
     "reviewEvidence": "Намерение проверки и результаты"
   },
   "settingsProbe": {
+    "newChannel": "Создать канал",
+    "channelId": "ID канала",
+    "invalidChannelId": "Используйте строчные латинские буквы и цифры. Разделяйте части ID одним дефисом.",
+    "duplicateChannelId": "Этот ID канала уже используется. Выберите другой.",
+    "modelRequired": "Введите название модели.",
     "auditModelTitle": "Модель аудита",
     "auditInherit": "Наследует основную модель",
     "imageInputSupported": "Поддержка изображений",

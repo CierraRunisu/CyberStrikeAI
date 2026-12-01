@@ -3193,6 +3193,11 @@
     "cleanupDuration": "清理耗时"
   },
   "settingsProbe": {
+    "newChannel": "新建通道",
+    "channelId": "通道 ID",
+    "invalidChannelId": "通道 ID 仅支持小写字母、数字和分隔用的单个连字符",
+    "duplicateChannelId": "这个通道 ID 已被使用，请换一个",
+    "modelRequired": "请填写模型名称",
     "auditModelTitle": "审计模型",
     "auditInherit": "继承主模型",
     "imageInputSupported": "支持图片",

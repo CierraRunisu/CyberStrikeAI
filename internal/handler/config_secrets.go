@@ -144,6 +144,9 @@ func (h *ConfigHandler) resolveProbeSecret(key, channelID, baseURL, scope string
 	if key != maskedSecret {
 		return key, nil
 	}
+	if scope == "new_channel" {
+		return "", fmt.Errorf("新通道没有已保存凭据，请填写 API Key")
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	if channelID != "" {

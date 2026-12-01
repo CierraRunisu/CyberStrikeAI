@@ -16,6 +16,72 @@ function modelConfig() {
 test.describe('model channel editing', () => {
     test.use({ appPermissions: [...UI_PERMISSIONS, 'config:write'] });
 
+    test('creates and selects a separate channel while preserving the original draft and default', async ({ page, mockApi }) => {
+        const config = modelConfig();
+        mockApi.respond('GET', '/api/config', () => ({ json: config }));
+        mockApi.respond('PUT', '/api/config', ({ body }) => {
+            const { create, channel_id, make_default, ...channel } = body.ai_channel;
+            config.ai.channels[channel_id] = channel;
+            return { json: {} };
+        });
+        mockApi.respond('POST', '/api/config/apply', { json: {} });
+        mockApi.respond('POST', '/api/config/test-openai', { json: { success: true, model: 'new-model' } });
+        await page.goto('/static/app/#/settings?section=models');
+        const panel = (await ready(page)).locator('.settings-channel-panel');
+        const form = panel.locator('.settings-probe-form');
+        const model = form.getByLabel('模型', { exact: true });
+        const id = form.getByLabel('通道 ID', { exact: true });
+        const name = form.getByLabel('通道名称', { exact: true });
+        const key = form.getByLabel('API 密钥', { exact: true });
+        const channel = form.getByRole('combobox', { name: '通道', exact: true });
+        const create = panel.getByRole('button', { name: '新建通道' });
+        const save = panel.getByRole('button', { name: '保存通道' });
+
+        await model.fill('original-draft');
+        await create.click();
+        await expect(model).toHaveValue('');
+        await expect(key).toHaveValue('');
+        await name.fill('discard this');
+        await panel.getByRole('button', { name: '取消', exact: true }).click();
+        await expect(model).toHaveValue('original-draft');
+        expect(mockApi.writes()).toEqual([]);
+
+        await create.click();
+        await expect(name).toHaveValue('');
+        await expect(id).toHaveValue('channel-1');
+        await name.fill('备用通道');
+        await id.fill('primary');
+        await save.click();
+        await expect(panel.getByText('这个通道 ID 已被使用，请换一个')).toBeVisible();
+        await id.fill('backup');
+        await save.click();
+        await expect(panel.getByText('请填写模型名称')).toBeVisible();
+        expect(mockApi.writes()).toEqual([]);
+        await model.fill('new-model');
+        await form.getByLabel('API 地址').fill('https://backup.example.test/v1');
+        await key.fill('fixture-new');
+        await panel.getByRole('button', { name: '测试连接', exact: true }).click();
+        await expect(panel.getByText('连接成功', { exact: true })).toBeVisible();
+        const probe = mockApi.calls('POST', '/api/config/test-openai')[0].body;
+        expect(probe).toMatchObject({ api_key: 'fixture-new', model: 'new-model', credential_scope: 'new_channel' });
+        expect(probe.channel_id).toBeUndefined();
+        await save.click();
+        await expect(channel).toHaveText('备用通道');
+        await expect(model).toHaveValue('new-model');
+        expect(mockApi.calls('PUT', '/api/config')[0].body.ai_channel).toMatchObject({
+            create: true, channel_id: 'backup', make_default: false, name: '备用通道', provider: 'openai_compatible'
+        });
+        expect(mockApi.calls('POST', '/api/config/apply')).toHaveLength(1);
+        await channel.click();
+        await page.getByRole('option', { name: 'primary' }).click();
+        await expect(model).toHaveValue('original-draft');
+        await page.reload();
+        await expect(model).toHaveValue('primary-model');
+        await channel.click();
+        await page.getByRole('option', { name: '备用通道' }).click();
+        await expect(model).toHaveValue('new-model');
+    });
+
     test('selects a fetched model beyond the first 120 and saves it on the active channel', async ({ page, mockApi }) => {
         const config = modelConfig();
         config.ai.default_channel = 'qwen-max';
@@ -288,6 +354,7 @@ test('model configuration remains readable with view permission', async ({ page,
     await expect(model).toHaveValue('primary-model');
     await expect(model).not.toBeEditable();
     await expect(panel.getByRole('button', { name: '保存通道' })).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: '新建通道' })).toHaveCount(0);
     expect(mockApi.writes()).toEqual([]);
 });
 

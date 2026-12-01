@@ -4824,6 +4824,11 @@
     "branchCreated": "تم إنشاء فرع إعادة الاختبار. تابع التحقّق في ذلك الفرع."
   },
   "settingsProbe": {
+    "newChannel": "إنشاء قناة",
+    "channelId": "معرّف القناة",
+    "invalidChannelId": "استخدم أحرفًا لاتينية صغيرة وأرقامًا، مع شرطة واحدة للفصل بين الأجزاء.",
+    "duplicateChannelId": "معرّف القناة مستخدم بالفعل. اختر معرّفًا آخر.",
+    "modelRequired": "أدخل اسم النموذج.",
     "auditModelTitle": "نموذج التدقيق",
     "auditInherit": "يرث النموذج الأساسي",
     "imageInputSupported": "يدعم الصور",

@@ -8,10 +8,11 @@ import (
 	"cyberstrike-ai/internal/config"
 )
 
-// AIChannelUpdate edits an existing channel without replacing the channel map.
+// AIChannelUpdate creates or edits one channel without replacing other channels.
 // An empty ID selects the legacy openai configuration when there are no channels.
 type AIChannelUpdate struct {
 	ChannelID           string  `json:"channel_id"`
+	Create              bool    `json:"create,omitempty"`
 	MakeDefault         bool    `json:"make_default,omitempty"`
 	Name                *string `json:"name,omitempty"`
 	Provider            *string `json:"provider,omitempty"`
@@ -29,12 +30,26 @@ func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
 	ai := cfg.AI
 	ai.Channels = maps.Clone(ai.Channels)
 	id := strings.TrimSpace(u.ChannelID)
-	if id == "" && len(ai.Channels) == 0 {
+	if u.Create {
+		if id == "" || id != config.NormalizeAIChannelID(id) {
+			return nil, fmt.Errorf("通道 ID 仅支持小写字母、数字和分隔用的单个连字符")
+		}
+		if u.Model == nil || strings.TrimSpace(*u.Model) == "" {
+			return nil, fmt.Errorf("请填写模型名称")
+		}
+		// Keep the legacy main model addressable when adding its first sibling.
+		ai.EnsureDefaultFromOpenAI(cfg.OpenAI)
+		for existing := range ai.Channels {
+			if config.NormalizeAIChannelID(existing) == id {
+				return nil, fmt.Errorf("通道 ID %s 已存在", id)
+			}
+		}
+	} else if id == "" && len(ai.Channels) == 0 {
 		ai.EnsureDefaultFromOpenAI(cfg.OpenAI)
 		id = ai.DefaultChannel
 	}
 	ch, ok := ai.Channels[id]
-	if !ok || id == "" {
+	if !u.Create && (!ok || id == "") {
 		return nil, fmt.Errorf("通道已不存在，请刷新配置后重试")
 	}
 	if u.ImageInput != nil {
