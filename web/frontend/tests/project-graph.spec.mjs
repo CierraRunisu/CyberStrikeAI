@@ -37,6 +37,7 @@ test('project graph: readable fit, full overview previews and search work with a
     mockApi.respond('GET', `/api/projects/${PROJECT.id}/facts`, { json: detail });
     await page.goto(`/static/app/#/projects?id=${PROJECT.id}&tab=graph`);
     const main = await ready(page);
+    await main.getByRole('combobox', {name:'关系范围'}).selectOption('canvas');
     const canvas = main.getByRole('group', { name: '攻击路径画布' });
     const labels = canvas.getByRole('button');
     await expect(labels.first()).toBeVisible();
@@ -160,6 +161,7 @@ test.describe('project graph on a phone', () => {
         await page.goto(`/static/app/#/projects?id=${PROJECT.id}&tab=graph`);
         const main = await ready(page);
         const card = main.locator('.project-graph-card');
+        await main.getByRole('combobox', {name:'关系范围'}).selectOption('canvas');
         const canvas = card.getByRole('group', { name: '攻击路径画布' });
         await expect(canvas.getByRole('button', { name: target.label })).toBeVisible();
         await card.getByRole('button', { name: '放大', exact: true }).click();
@@ -175,8 +177,7 @@ test.describe('project graph on a phone', () => {
         expect(await card.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(await card.evaluate(node => node.clientWidth) + 1);
         await card.screenshot({ path: testInfo.outputPath('project-graph-mobile-dark.png') });
 
-        await card.locator('.semi-select').click();
-        await page.getByRole('option', { name: '完整关系' }).click();
+        await card.getByRole('combobox', {name:'关系范围'}).selectOption('full');
         await card.getByText('隐藏废弃', { exact: true }).click();
         await expect(card.getByText('节点: 3 | 边: 1', { exact: true })).toBeVisible();
         await expect(side).toHaveCount(0);

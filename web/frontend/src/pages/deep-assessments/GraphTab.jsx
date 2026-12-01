@@ -8,6 +8,8 @@ import { SectionCard, ErrorBanner, JsonViewer, KeyValueList, toastError } from '
 import { formatDateTime } from '../../lib/format';
 import { GraphNodeIcon } from '../../components/graph-card';
 import { GRAPH_KIND_COLOR, kindText, stateText, truncateText } from './labels';
+import LineageReader from '../graph/LineageReader';
+import { makeLineage } from '../graph/lineage';
 import GraphCanvas from './GraphCanvas';
 import GraphBrief from './GraphBrief';
 import { prepareGraph } from './graphLayout';
@@ -18,7 +20,7 @@ export default function GraphTab({
     id, task, reloadToken, onGoIntents, autoRefresh, onAutoRefreshChange, onRefreshTask, refreshPaused
 }) {
     const t = useT();
-    const [view, setView] = useState('summary');
+    const [view, setView] = useState('lineage');
     const [scope, setScope] = useState('');
     const [offset, setOffset] = useState(0);
     const [selectedId, setSelectedId] = useState('');
@@ -51,9 +53,11 @@ export default function GraphTab({
         },
         [id, view, scope, offset, reloadToken]
     );
-    const graph = resource.data?.graph;
-    const model = useMemo(() => prepareGraph(graph), [graph]);
-    const nodes = [...model.nodes.values()];
+    const graph = resource.data?.key === graphKey ? resource.data.graph : null;
+    const reading = view === 'lineage';
+    const lineage = useMemo(() => reading ? makeLineage(graph?.nodes || [], graph?.edges || []) : null, [reading, graph]);
+    const model = useMemo(() => prepareGraph(reading ? null : graph), [reading, graph]);
+    const nodes = graph?.nodes || [];
     const collapsedNodes = model.overview.size ? model.nodes.size - model.overview.size : 0;
     const canExpand = model.dense && (collapsedNodes > 0 || model.edges.length > model.backbone.size);
 
@@ -133,12 +137,13 @@ export default function GraphTab({
                 type="button"
                 value={view}
                 options={[
+                    { value: 'lineage', label: '结果溯源' },
                     { value: 'summary', label: t('deepAssessments.graphView.summary', null, '主链路') },
                     { value: 'full', label: t('deepAssessments.graphView.full', null, '执行记录') }
                 ]}
-                onChange={event => { setView(event.target.value); setOffset(0); }}
+                onChange={event => { selectNode(''); setLocate(null); setView(event.target.value); setScope(''); setOffset(0); }}
             />
-            <Button size="small" onClick={() => { setScope(''); setOffset(0); }} disabled={!scope && offset === 0}>全图概览</Button>
+            {!reading && <Button size="small" onClick={() => { setScope(''); setOffset(0); }} disabled={!scope && offset === 0}>全图概览</Button>}
             <Button size="small" onClick={() => refresh()} loading={resource.loading}>刷新</Button>
         </Space>
     );
@@ -153,7 +158,7 @@ export default function GraphTab({
         <div className="assessment-tab">
             <SectionCard
                 title={t('deepAssessments.graph', null, '探索图')}
-                description="点击节点查看原文与直接关联，放大可查看更多卡片内容。"
+                description={reading ? undefined : "点击节点查看原文与直接关联，放大可查看更多卡片内容。"}
                 extra={headExtra}
             >
                 <ErrorBanner error={resource.error} onRetry={() => refresh()} />
@@ -164,12 +169,12 @@ export default function GraphTab({
                     onGoIntents={onGoIntents}
                 />
                 <div className="assessment-graph-meta">
-                    <Text type="tertiary">
+                    {reading ? <Text type="tertiary">当前可见 {nodes.length} 个节点</Text> : <Text type="tertiary">
                         当前页节点 {graph?.primary_count ?? Math.max(0, nodes.length - 1)} / {graph?.total ?? 0}
                         {' · '}已折叠 {graph?.folded ?? 0}
                         {' · '}隐藏明细 {graph?.details_hidden ?? 0}
                         {' · '}跨页引用 {graph?.boundary_total ?? 0}
-                    </Text>
+                    </Text>}
                     {scope ? (
                         <Space>
                             <Tag size="small" color="blue">已聚焦 {scope}</Tag>
@@ -185,7 +190,7 @@ export default function GraphTab({
                 <div className="assessment-graph-toolbar">
                     <Select
                         aria-label="搜索图谱节点"
-                        value={model.nodes.has(selectedId) ? selectedId : undefined}
+                        value={nodes.some(n => n.id === selectedId) ? selectedId : undefined}
                         onChange={value => selectNode(value ? String(value) : '', { center: Boolean(value) })}
                         optionList={nodeOptions}
                         placeholder="搜索并定位节点"
@@ -193,7 +198,7 @@ export default function GraphTab({
                         filter={(input, option) => `${option.label} ${option.title} ${option.value}`.toLowerCase().includes(input.toLowerCase().trim())}
                         showClear
                     />
-                    <Space>
+                    {!reading && <Space>
                         <Button size="small" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - 80))}>
                             {t('deepAssessments.previous', null, '上一页')}
                         </Button>
@@ -201,7 +206,7 @@ export default function GraphTab({
                         <Button size="small" disabled={!graph?.has_more} onClick={() => setOffset(value => value + 80)}>
                             {t('deepAssessments.next', null, '下一页')}
                         </Button>
-                    </Space>
+                    </Space>}
                 </div>
                 {graph && nodes.length === 0 && !selectedId ? (
                     <Empty
@@ -211,8 +216,9 @@ export default function GraphTab({
                     />
                 ) : (
                     <>
-                        <div className={`assessment-graph-layout${selectedId ? ' with-details' : ''}`}>
-                            <GraphCanvas model={model} graphKey={resource.data?.key} selectedId={selectedId} showAll={showAll} locate={locate} onSelect={selectNode} chartRef={chartRef} />
+                        <div className={`assessment-graph-layout${selectedId && !reading ? ' with-details' : ''}`}>
+                            {reading ? (graph && <LineageReader key={id} graph={lineage} secondaryKind="step" secondaryLabel="探索意图"
+                                kindLabel={kind => kindText(t, kind)} selectedId={selectedId} onSelect={selectNode} locate={locate} />) : <GraphCanvas model={model} graphKey={resource.data?.key} selectedId={selectedId} showAll={showAll} locate={locate} onSelect={selectNode} chartRef={chartRef} />}
                             {selectedId ? (
                                 <div className="assessment-node-panel" aria-live="polite">
                                     <div className="assessment-node-body">
@@ -271,7 +277,7 @@ export default function GraphTab({
                                                     <Button size="small" onClick={loadPath} loading={pathLoading}>查看证据路径</Button>
                                                 ) : null}
                                                 {node.step_id ? (
-                                                    <Button size="small" theme="borderless" onClick={() => { setScope(node.id); setOffset(0); }}>
+                                                    <Button size="small" theme="borderless" onClick={() => { if (reading) setView('full'); setScope(node.id); setOffset(0); }}>
                                                         展开此节点分支
                                                     </Button>
                                                 ) : null}
@@ -299,7 +305,7 @@ export default function GraphTab({
                                 </div>
                             ) : null}
                         </div>
-                        <div className="assessment-graph-tools">
+                        {!reading && <div className="assessment-graph-tools">
                             <Space wrap>
                                 <Button size="small" aria-label="缩小图谱" disabled={!nodes.length} onClick={() => chartRef.current?.zoom(0.8)}>−</Button>
                                 <Button size="small" aria-label="放大图谱" disabled={!nodes.length} onClick={() => chartRef.current?.zoom(1.25)}>+</Button>
@@ -315,8 +321,8 @@ export default function GraphTab({
                                     <Button size="small" onClick={() => setShowAll(value => !value)}>{showAll ? '仅看主干' : '显示全部节点与连线'}</Button>
                                 </Space>
                             ) : null}
-                        </div>
-                        {nodes.length ? (
+                        </div>}
+                        {!reading && nodes.length ? (
                             <div className="assessment-graph-legend" role="group" aria-label="节点图例">
                                 {[...new Set(nodes.map(node => node.kind))].map(kind => (
                                     <span key={kind} style={{ '--graph-node-color': GRAPH_KIND_COLOR[kind] || '#86909c' }}>

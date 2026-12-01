@@ -19,9 +19,19 @@ func (h *AgentHandler) DeepAssessmentGraph(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "80"))
 	offset, _ := strconv.Atoi(c.Query("offset"))
 	session, _ := security.CurrentSession(c)
-	graph, err := h.deepAssessments.Store.GraphViewVisible(c.Param("id"), c.Query("scope"), c.Query("view"), limit, offset, func(n deepassessment.Node) bool {
+	allow := func(n deepassessment.Node) bool {
 		return n.Kind != "finding" || security.SessionHasPermission(c, "vulnerability:read") && h.db.UserCanAccessResource(session.UserID, session.ScopeFor("vulnerability:read"), "vulnerability", findingNodeID(n.ID))
-	})
+	}
+	if c.Query("view") == "lineage" {
+		graph, err := h.deepAssessments.Store.LineageVisible(c.Param("id"), allow)
+		if err != nil {
+			deepAssessmentError(c, err)
+			return
+		}
+		c.JSON(200, graph)
+		return
+	}
+	graph, err := h.deepAssessments.Store.GraphViewVisible(c.Param("id"), c.Query("scope"), c.Query("view"), limit, offset, allow)
 	if err != nil {
 		deepAssessmentError(c, err)
 		return

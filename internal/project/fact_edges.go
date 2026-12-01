@@ -12,10 +12,10 @@ import (
 var PathGraphCategories = map[string]struct{}{
 	FactCategoryTarget:  {},
 	FactCategoryFinding: {},
-	FactCategoryChain:            {},
-	FactCategoryExploit:          {},
-	FactCategoryPOC:              {},
-	"vuln":                       {},
+	FactCategoryChain:   {},
+	FactCategoryExploit: {},
+	FactCategoryPOC:     {},
+	"vuln":              {},
 }
 
 // GraphNodeType 将 fact category 映射为图节点类型（供前端样式与 ELK 分层）。
@@ -99,11 +99,13 @@ func BuildProjectFactGraph(db *database.DB, projectID string, view string, exclu
 		view = "path"
 	}
 
-	filter := database.ProjectFactListFilter{}
-	if excludeDeprecated {
-		filter.ExcludeDeprecated = true
+	var facts []*database.ProjectFact
+	var err error
+	if view == "lineage" {
+		facts, err = db.ListProjectGraphFacts(projectID)
+	} else {
+		facts, err = db.ListProjectFacts(projectID, database.ProjectFactListFilter{ExcludeDeprecated: excludeDeprecated}, 1000, 0)
 	}
-	facts, err := db.ListProjectFacts(projectID, filter, 1000, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +116,26 @@ func BuildProjectFactGraph(db *database.DB, projectID string, view string, exclu
 	}
 	if excludeDeprecated {
 		edges = filterDeprecatedEdges(edges)
+		if view == "lineage" {
+			// Otherwise a live relation can reintroduce its retired endpoint as "missing".
+			hidden := map[string]bool{}
+			kept := facts[:0]
+			for _, f := range facts {
+				if f.Confidence == "deprecated" {
+					hidden[f.FactKey] = true
+				} else {
+					kept = append(kept, f)
+				}
+			}
+			facts = kept
+			keptEdges := edges[:0]
+			for _, edge := range edges {
+				if !hidden[edge.SourceFactKey] && !hidden[edge.TargetFactKey] {
+					keptEdges = append(keptEdges, edge)
+				}
+			}
+			edges = keptEdges
+		}
 	}
 
 	factByKey := make(map[string]*database.ProjectFact, len(facts))

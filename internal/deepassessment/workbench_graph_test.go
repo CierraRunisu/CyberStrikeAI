@@ -63,6 +63,20 @@ func TestArchiveKeepsFindingsAndProjectsBranchLineage(t *testing.T) {
 	if !proof {
 		t.Fatal("folding disconnected finding evidence", g.Edges)
 	}
+	lineage, err := s.LineageVisible(task.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := false
+	for _, e := range lineage.Edges {
+		if e.Relation == "contains" || e.Relation == "archives" || e.Projection != "" {
+			t.Fatal("archive index leaked into result lineage", e)
+		}
+		original = original || e.Source == "fact:b" && e.Target == "finding:kept"
+	}
+	if !original {
+		t.Fatal("archived evidence missing from the original lineage")
+	}
 	if _, err = s.Node(task.ID, "fact:b", 0); err != nil {
 		t.Fatal("original evidence was removed", err)
 	}
@@ -122,6 +136,15 @@ func TestGraphPaginationRetainsBoundariesAndCompleteRelationPaging(t *testing.T)
 	}
 	if len(seen) != 111 {
 		t.Fatal("cross-page relations were lost", len(seen))
+	}
+	lineage, err := s.LineageVisible(task.ID, func(n Node) bool { return n.ID != "fact:001" })
+	if err != nil || len(lineage.Nodes) != 111 || len(lineage.Edges) != 110 {
+		t.Fatal("result reader truncated visible sources", len(lineage.Nodes), len(lineage.Edges), err)
+	}
+	for _, e := range lineage.Edges {
+		if e.Source == "fact:001" || e.Target == "fact:001" {
+			t.Fatal("hidden endpoint leaked", e)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -50,14 +51,15 @@ type ProjectFactEdgeFromInput struct {
 
 // ProjectFactGraphNode 图 API 节点。
 type ProjectFactGraphNode struct {
-	ID         string `json:"id"`
-	FactKey    string `json:"fact_key"`
-	Category   string `json:"category"`
-	Label      string `json:"label"`   // 图节点短标签（截断）
-	Summary    string `json:"summary"` // 完整摘要（侧栏等详情用）
-	Confidence string `json:"confidence"`
-	Type       string `json:"type"`
-	Pinned     bool   `json:"pinned"`
+	VulnerabilityStatus string `json:"vulnerability_status,omitempty"`
+	ID                  string `json:"id"`
+	FactKey             string `json:"fact_key"`
+	Category            string `json:"category"`
+	Label               string `json:"label"`   // 图节点短标签（截断）
+	Summary             string `json:"summary"` // 完整摘要（侧栏等详情用）
+	Confidence          string `json:"confidence"`
+	Type                string `json:"type"`
+	Pinned              bool   `json:"pinned"`
 }
 
 // ProjectFactGraphEdge 图 API 边。
@@ -73,6 +75,82 @@ type ProjectFactGraphEdge struct {
 type ProjectFactGraph struct {
 	Nodes []ProjectFactGraphNode `json:"nodes"`
 	Edges []ProjectFactGraphEdge `json:"edges"`
+}
+
+// ResolveGraphVulnerabilities hydrates only readable vulnerability records and
+// removes inaccessible endpoints and incident links from the browser response.
+func (db *DB) ResolveGraphVulnerabilities(g *ProjectFactGraph, access RBACListAccess, canRead bool) error {
+	ids := []string{}
+	for _, n := range g.Nodes {
+		if id, ok := strings.CutPrefix(n.ID, "vuln:"); ok && canRead && db.UserCanAccessResource(access.UserID, access.Scope, "vulnerability", id) {
+			ids = append(ids, id)
+		}
+	}
+	type record struct{ title, status string }
+	records := make(map[string]record)
+	if len(ids) > 0 {
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		rows, err := db.Query("SELECT id,title,status FROM vulnerabilities WHERE id IN (SELECT value FROM json_each(?))", string(raw))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var r record
+			if err := rows.Scan(&id, &r.title, &r.status); err != nil {
+				return err
+			}
+			records["vuln:"+id] = r
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	visible := make(map[string]bool, len(g.Nodes))
+	nodes := g.Nodes[:0]
+	for _, n := range g.Nodes {
+		if strings.HasPrefix(n.ID, "vuln:") {
+			r, ok := records[n.ID]
+			if !ok {
+				continue
+			}
+			n.Label, n.Summary, n.VulnerabilityStatus = r.title, r.title, r.status
+			n.Confidence = ""
+		}
+		nodes = append(nodes, n)
+		visible[n.ID] = true
+	}
+	g.Nodes = nodes
+	edges := g.Edges[:0]
+	for _, e := range g.Edges {
+		if visible[e.Source] && visible[e.Target] {
+			edges = append(edges, e)
+		}
+	}
+	g.Edges = edges
+	return nil
+}
+
+// ListProjectGraphFacts reads graph headers across the project without loading fact bodies.
+func (db *DB) ListProjectGraphFacts(projectID string) ([]*ProjectFact, error) {
+	rows, err := db.Query("SELECT fact_key, category, summary, confidence, pinned, COALESCE(related_vulnerability_id,'') FROM project_facts WHERE project_id=? ORDER BY pinned DESC,updated_at DESC,fact_key", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var facts []*ProjectFact
+	for rows.Next() {
+		var fact ProjectFact
+		if err := rows.Scan(&fact.FactKey, &fact.Category, &fact.Summary, &fact.Confidence, &fact.Pinned, &fact.RelatedVulnerabilityID); err != nil {
+			return nil, err
+		}
+		facts = append(facts, &fact)
+	}
+	return facts, rows.Err()
 }
 
 // ValidateProjectFactEdgeType 校验边类型。

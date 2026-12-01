@@ -1204,6 +1204,7 @@ test('deep assessment: graph label color follows the theme with the graph open',
     } });
     await page.goto(`/static/app/#/deep-assessments?id=${ASSESSMENT.id}&tab=graph`);
     const main = await ready(page);
+    await main.getByRole('radiogroup', {name: '图谱视图'}).getByText('主链路', {exact: true}).click();
     const nodeLabel = main.getByRole('group', { name: '探索图' }).getByRole('button', { name: title });
     await expect(nodeLabel).toHaveCSS('color', 'rgb(25, 36, 56)');
     const reads = mockApi.calls('GET', `${path}/graph`).length;
@@ -1251,6 +1252,7 @@ test('deep assessment: dense graph keeps labels readable and locates a cross-pag
     await page.addInitScript(() => localStorage.setItem('cyberstrike-theme', 'dark'));
     await page.goto(`/static/app/#/deep-assessments?id=${ASSESSMENT.id}&tab=graph`);
     const main = await ready(page);
+    await main.getByRole('radiogroup', {name: '图谱视图'}).getByText('主链路', {exact: true}).click();
     const graph = main.getByRole('group', { name: '探索图' });
     const labels = graph.getByRole('button');
     await expect(graph.getByRole('button', { name: goal.title, exact: true })).toBeVisible();
@@ -1361,6 +1363,7 @@ test('deep assessment: graph polls saved progress without moving the selection o
     mockApi.respond('GET', `${path}/graph/node`, { json: { node } });
     await page.goto(`/static/app/#/deep-assessments?id=${ASSESSMENT.id}&tab=graph`);
     const main = await ready(page);
+    await main.getByRole('radiogroup', {name: '图谱视图'}).getByText('主链路', {exact: true}).click();
     const graph = main.getByRole('group', { name: '探索图' });
     const brief = main.locator('.assessment-graph-brief');
     await brief.locator('summary').click();
@@ -1425,6 +1428,7 @@ test('deep assessment: graph switches views and resets pagination on a narrow sc
     } });
     await page.goto(`/static/app/#/deep-assessments?id=${ASSESSMENT.id}&tab=graph`);
     const main = await ready(page);
+    await main.getByRole('radiogroup', {name: '图谱视图'}).getByText('主链路', {exact: true}).click();
     const filter = main.getByRole('radiogroup', { name: '图谱视图' });
     const summary = filter.getByRole('radio', { name: '主链路' });
     const full = filter.getByRole('radio', { name: '执行记录' });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Empty, Input, Select, Space, Spin, Tag, Typography } from '@douyinfe/semi-ui';
+import { Button, Checkbox, Empty, Input, Space, Spin, Tag, Typography } from '@douyinfe/semi-ui';
 import { IconMinus, IconPlus, IconRefresh, IconSearch } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
@@ -7,6 +7,8 @@ import { useResource } from '../../components/hooks';
 import { ErrorBanner, SectionCard, confirmAction, toastError, toastSuccess } from '../../components/ui';
 import { CONFIDENCE_META, NODE_COLORS, NODE_TYPE_LABEL, errorProp, errText } from './helpers';
 import { GraphNodeIcon } from '../../components/graph-card';
+import LineageReader from '../graph/LineageReader';
+import { makeLineage } from '../graph/lineage';
 import FactGraphCanvas from './fact-graph-canvas';
 
 const { Text } = Typography;
@@ -85,17 +87,19 @@ export default function FactGraphPanel({
 }) {
     const t = useT();
     const [view, setView] = useState('path');
+    const reading = view !== 'canvas';
+    const [locate, setLocate] = useState(null);
     const [hideDeprecated, setHideDeprecated] = useState(true);
     const [selectedId, setSelectedId] = useState('');
     const [showEdges, setShowEdges] = useState(false);
     const [fitView, setFitView] = useState('fitted');
     const chartRef = useRef(null);
     const sideRef = useRef(null);
-    const scope = `${view}:${hideDeprecated}`;
+    const scope = `${projectId}:${view}:${hideDeprecated}`;
     const graph = useResource(async () => ({
         scope,
         data: await api.get(`/projects/${projectId}/fact-graph`, {
-            view, exclude_deprecated: hideDeprecated ? '1' : '0'
+            view: reading ? view : 'path', reader: reading ? '1' : '0', exclude_deprecated: hideDeprecated ? '1' : '0'
         })
     }), [projectId, scope, revision]);
 
@@ -105,6 +109,7 @@ export default function FactGraphPanel({
     const edges = useMemo(() => (currentGraph?.edges || EMPTY)
         .filter(edge => byId.has(edge.source) && byId.has(edge.target)), [currentGraph, byId]);
 
+    const lineage = useMemo(() => reading ? makeLineage(nodes, edges, true) : null, [reading, nodes, edges]);
     const selected = byId.get(selectedId);
     useEffect(() => {
         if (sideRef.current) sideRef.current.scrollTop = 0;
@@ -183,17 +188,16 @@ export default function FactGraphPanel({
         >
             <ErrorBanner error={errorProp(graph.error)} onRetry={graph.reload} />
             <div className="project-toolbar project-graph-toolbar">
-                <Select
-                    value={view}
-                    aria-label={t('projects.graphScope', null, '关系范围')}
-                    onChange={next => { setSelectedId(''); setView(next); }}
-                    style={{ width: 134 }}
-                    optionList={[
-                        { value: 'path', label: t('projects.graphViewPath', null, '攻击路径') },
-                        { value: 'full', label: t('projects.graphViewFull', null, '完整关系') }
-                    ]}
-                />
-                <GraphSearch nodes={nodes} onSelect={openNode} t={t} />
+                <select className="lineage-select" value={view} aria-label={t('projects.graphScope', null, '关系范围')}
+                    onChange={event => { setSelectedId(''); setLocate(null); setView(event.target.value); }}>
+                    <option value="path">{t('projects.graphViewPath', null, '攻击路径')}</option>
+                    <option value="full">{t('projects.graphViewFull', null, '完整关系')}</option>
+                    <option value="canvas">自由画布</option>
+                </select>
+                {view !== 'full' && <GraphSearch nodes={nodes} onSelect={id => {
+                    openNode(id);
+                    if (reading) setLocate({id});
+                }} t={t} />}
                 <Checkbox checked={hideDeprecated} onChange={event => {
                     setSelectedId('');
                     setHideDeprecated(event.target.checked);
@@ -206,7 +210,7 @@ export default function FactGraphPanel({
             </div>
             {nodes.length > 0 ? (
                 <>
-                    <div className="project-graph-status">
+                    {!reading && <div className="project-graph-status">
                         {selected ? (
                             <>
                                 <Button size="small" theme="light" type="primary" onClick={() => setSelectedId('')}>
@@ -222,9 +226,10 @@ export default function FactGraphPanel({
                                 {viewHint || t('projects.graphOverviewHint', null, '点选节点查看直接关系和摘要。')}
                             </Text>
                         )}
-                    </div>
-                    <div className={`project-graph-layout${selected && shownNodes.length <= 6 ? ' is-compact' : ''}`}>
-                        <div className="project-graph-viewport">
+                    </div>}
+                    <div className={reading ? 'project-lineage-layout' : `project-graph-layout${selected && shownNodes.length <= 6 ? ' is-compact' : ''}`}>
+                        {reading ? <LineageReader key={scope} graph={lineage} index={view === 'full'} secondaryKind="finding" secondaryLabel="项目发现"
+                            kindLabel={typeLabel} selectedId={selectedId} onSelect={openNode} locate={locate} /> : <div className="project-graph-viewport">
                             <FactGraphCanvas
                                 nodes={shownNodes}
                                 edges={shownEdges}
@@ -267,20 +272,21 @@ export default function FactGraphPanel({
                                     </Button>
                                 </Space>
                             </div>
-                        </div>
+                        </div>}
                         {selected && (
                             <aside ref={sideRef} className="project-graph-side" aria-label={t('projects.graphNodeDetails', null, '节点详情')}>
                                 <div className="project-detail-stack">
                                     <div>
                                         <Text strong>{nodeTitle(selected)}</Text>
+                                        {reading && <Button size="small" theme="borderless" onClick={() => openNode('')}>关闭详情</Button>}
                                         <code className="project-graph-node-key" dir="auto">{selected.fact_key || selected.id}</code>
                                         <div className="project-graph-side-tags">
                                             <Tag size="small" color="blue" type="light">{typeLabel(selected.type)}</Tag>
-                                            <Tag size="small" color={CONFIDENCE_META[selected.confidence]?.color || 'grey'}>
+                                            {selected.confidence ? <Tag size="small" color={CONFIDENCE_META[selected.confidence]?.color || 'grey'}>
                                                 {CONFIDENCE_META[selected.confidence]
                                                     ? t(`projects.graphConfidence.${selected.confidence}`, null, CONFIDENCE_META[selected.confidence].label)
                                                     : selected.confidence || '—'}
-                                            </Tag>
+                                            </Tag> : lineage?.byId.get(selected.id)?.status || selected.vulnerability_status || null}
                                         </div>
                                     </div>
                                     {factSelected && (
@@ -305,7 +311,7 @@ export default function FactGraphPanel({
                                                                 <code>{edge.type}</code>
                                                                 {edge.confidence === 'tentative' && <span>{t('projects.graphConfidence.tentative', null, '待确认')}</span>}
                                                             </div>
-                                                            <button type="button" className="project-graph-peer project-link-button" onClick={() => openNode(peer.id)} title={peer.fact_key}>
+                                                            <button type="button" className="project-graph-peer project-link-button" onClick={() => {openNode(peer.id); if (reading) setLocate({id:peer.id});}} title={peer.fact_key}>
                                                                 {nodeTitle(peer)}
                                                             </button>
                                                         </li>

@@ -89,6 +89,34 @@ func visibleGraph(nodes []Node, edges []Edge, allow func(Node) bool) ([]Node, []
 	return kept, links
 }
 
+// LineageVisible returns the original, visible topology for the results reader.
+// Archive membership is a presentation index, not a source of evidence.
+func (s *Store) LineageVisible(id string, allow func(Node) bool) (Graph, error) {
+	if err := s.PrepareGraph(id); err != nil {
+		return Graph{}, err
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Graph{}, err
+	}
+	defer tx.Rollback()
+	nodes, edges, err := readGraph(tx, id)
+	if err != nil {
+		return Graph{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Graph{}, err
+	}
+	nodes, edges = visibleGraph(nodes, edges, func(n Node) bool {
+		return n.Kind != "digest" && (allow == nil || allow(n))
+	})
+	for i := range nodes {
+		nodes[i].Body = ""
+		nodes[i].Source = nil
+	}
+	return Graph{View: "lineage", Nodes: nodes, Edges: edges, Total: len(nodes), PrimaryCount: len(nodes)}, nil
+}
+
 func projectGraph(nodes []Node, edges []Edge, scope, view string, coldEligible map[string]bool) ([]Node, []Edge, map[string]Node, int, int, error) {
 	byID := map[string]Node{}
 	for _, n := range nodes {

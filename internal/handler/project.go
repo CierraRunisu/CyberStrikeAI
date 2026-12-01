@@ -440,7 +440,18 @@ func (h *ProjectHandler) GetFactGraph(c *gin.Context) {
 	if v := c.Query("exclude_deprecated"); v == "0" || v == "false" {
 		excludeDeprecated = false
 	}
+	if c.Query("reader") == "1" {
+		view = "lineage"
+	}
 	graph, err := project.BuildProjectFactGraph(h.db, projectID, view, excludeDeprecated)
+	if err == nil {
+		session, ok := security.CurrentSession(c)
+		var access database.RBACListAccess
+		if ok {
+			access = database.RBACListAccess{UserID: session.UserID, Scope: session.ScopeFor("vulnerability:read")}
+		}
+		err = h.db.ResolveGraphVulnerabilities(graph, access, ok && security.SessionHasPermission(c, "vulnerability:read"))
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

@@ -116,6 +116,34 @@ func TestGraphNodeType(t *testing.T) {
 	}
 }
 
+func TestLineageGraphReadsBeyondFirstThousandAndHidesRetiredEndpoints(t *testing.T) {
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "graph.db"), zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := db.CreateProject(&database.Project{Name: "archive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1003)
+		INSERT INTO project_facts(id,project_id,fact_key,category,summary,confidence,created_at,updated_at)
+		SELECT 'id'||i,?,'note/n'||i,'note','note '||i,CASE WHEN i=1 THEN 'deprecated' ELSE 'confirmed' END,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM n`, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceOutgoingProjectFactEdges(p.ID, "note/n2", "", []database.ProjectFactEdgeInput{{To: "note/n1", Type: "supports"}}); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := BuildProjectFactGraph(db, p.ID, "lineage", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Nodes) != 1002 || len(graph.Edges) != 0 {
+		t.Fatalf("got %d nodes and %d edges", len(graph.Nodes), len(graph.Edges))
+	}
+}
+
 func TestBuildProjectFactGraphPreservesStoredEdgeDirection(t *testing.T) {
 	dir := t.TempDir()
 	db, err := database.NewDB(filepath.Join(dir, "test.db"), zap.NewNop())
@@ -167,9 +195,9 @@ func TestBuildProjectFactGraphPreservesStoredEdgeDirection(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]struct{}{
-		"target/primary_domain|discovered_on|finding/mysql_public":       {},
-		"exploit/mysql_creds_extract|exploits|finding/mysql_public":    {},
-		"target/primary_domain|discovered_on|chain/full_attack_path":   {},
+		"target/primary_domain|discovered_on|finding/mysql_public":    {},
+		"exploit/mysql_creds_extract|exploits|finding/mysql_public":   {},
+		"target/primary_domain|discovered_on|chain/full_attack_path":  {},
 		"chain/full_attack_path|leads_to|exploit/mysql_creds_extract": {},
 	}
 	for _, e := range graph.Edges {
