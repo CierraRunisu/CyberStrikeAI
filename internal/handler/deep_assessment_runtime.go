@@ -287,6 +287,7 @@ func decodeDeepAssessmentJSON(content string, out any) error {
 	value.Elem().Set(decoded.Elem())
 	return nil
 }
+
 var (
 	nonRetryableAssessmentStatusPattern = regexp.MustCompile(`(?:^|[^a-z0-9])(?:401|403)(?:$|[^a-z0-9])`)
 	retryableAssessmentStatusPattern    = regexp.MustCompile(`(?:^|[^a-z0-9])(?:408|425|429|500|502|503|504|520|524|525|529)(?:$|[^a-z0-9])`)
@@ -369,18 +370,28 @@ func assessmentAutoLinkSchema() map[string]any {
 	}, "acceptance")
 }
 
-func (r *deepAssessmentRuntime) AutoLinkAcceptance(ctx context.Context, t *deepassessment.Task) (int, error) {
+func (r *deepAssessmentRuntime) AutoLinkAcceptance(ctx context.Context, t *deepassessment.Task) (int, int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
 	store := r.h.deepAssessments.Store
-	if len(deepassessment.AcceptanceCriteria(t)) == 1 {
+	// The bulk inherited sync only fits the legacy "objective is the single
+	// criterion" shape: it binds every trusted observed fact without checking
+	// relevance. An explicit per-item criterion must go through the matcher and
+	// stay reviewable instead of being auto-satisfied by unrelated evidence.
+	if len(deepassessment.AcceptanceCriteria(t)) == 1 && t.AcceptanceMode != deepassessment.AcceptanceModePerItem {
 		updated, err := store.SyncSingleCriterionEvidence(t, nil)
-		if updated {
-			return 1, err
+		if err != nil {
+			return 0, 0, err
 		}
-		return 0, err
+		if updated {
+			return 1, 0, nil
+		}
+		return 0, 0, nil
 	}
 	before, err := store.AcceptanceMatrix(t)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	hasUnlocked := false
 	for _, row := range before {
@@ -390,18 +401,22 @@ func (r *deepAssessmentRuntime) AutoLinkAcceptance(ctx context.Context, t *deepa
 		}
 	}
 	if !hasUnlocked {
-		return 0, nil
+		return 0, 0, nil
 	}
 	evidence, evErr := r.reviewEvidence(t)
 	if evErr == nil && r.snapshot != nil {
-		if cfg, cfgErr := r.configuration(t); cfgErr == nil && strings.TrimSpace(cfg.OpenAI.APIKey) != "" {
+		if cfg, cfgErr := r.configuration(t); cfgErr == nil && (strings.TrimSpace(cfg.OpenAI.Model) != "" || strings.TrimSpace(cfg.OpenAI.BaseURL) != "") {
 			var decision acceptanceAutoLinkDecision
-			if llmErr := r.runAutoLinkControl(ctx, cfg, t, evidence, &decision); llmErr == nil {
-				linked := 0
+			llmErr := r.runAutoLinkControl(ctx, cfg, t, evidence, &decision)
+			if llmErr == nil {
+				if err := ctx.Err(); err != nil {
+					return 0, 0, err
+				}
 				current, getErr := store.Get(t.ID)
 				if getErr != nil {
-					return 0, getErr
+					return 0, 0, getErr
 				}
+				linked, skipped := 0, 0
 				for _, item := range decision.Acceptance {
 					ok, bindErr := store.UpsertAgentAcceptanceMapping(current, item.Criterion, deepassessment.AcceptanceMapping{
 						FactIDs:     item.FactIDs,
@@ -409,15 +424,41 @@ func (r *deepAssessmentRuntime) AutoLinkAcceptance(ctx context.Context, t *deepa
 						NeedsReview: item.NeedsReview,
 						ReviewNote:  item.ReviewNote,
 					})
-					if bindErr == nil && ok {
+					if bindErr != nil {
+						skipped++
+						continue
+					}
+					if ok {
 						linked++
 					}
 				}
-				return linked, nil
+				return linked, skipped, nil
+			}
+			// A cancelled request must not fall through to the heuristic and
+			// write rows after the client has already given up.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return 0, 0, ctxErr
 			}
 		}
 	}
-	return heuristicAutoLinkAcceptance(store, t)
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	return heuristicAutoLinkAcceptance(ctx, store, t)
+}
+
+const acceptanceAutoLinkTool = "submit_acceptance_links"
+
+// autoLinkControlTools is deliberately read-only apart from the completion tool.
+// Evidence bindings are written by AutoLinkAcceptance after the model submits a
+// decision, so the model cannot persist rows it never submitted.
+func autoLinkControlTools() []agentruntime.Tool {
+	defs := []agentruntime.Tool{
+		{Name: acceptanceAutoLinkTool, Description: "Submit matched acceptance evidence bindings.", Parameters: assessmentAutoLinkSchema(), Exposure: "direct"},
+		{Name: "assessment_memory", Description: "Search task results and original evidence; readonly.", Parameters: assessmentMemorySchema(), Exposure: "direct"},
+		{Name: "assessment_trace", Description: "Read a full evidence record by task-local trace_id and character offset.", Parameters: assessmentTraceSchema(), Exposure: "direct"},
+	}
+	return append(defs, assessmentGraphTools()...)
 }
 
 func (r *deepAssessmentRuntime) runAutoLinkControl(ctx context.Context, cfg *config.Config, t *deepassessment.Task, evidence string, out *acceptanceAutoLinkDecision) error {
@@ -427,21 +468,12 @@ func (r *deepAssessmentRuntime) runAutoLinkControl(ctx context.Context, cfg *con
 	if err != nil {
 		return err
 	}
-	toolName := "submit_acceptance_links"
-	defs := []agentruntime.Tool{
-		{Name: toolName, Description: "Submit matched acceptance evidence bindings.", Parameters: assessmentAutoLinkSchema(), Exposure: "direct"},
-		{Name: "assessment_memory", Description: "Search task results and original evidence; readonly.", Parameters: assessmentMemorySchema(), Exposure: "direct"},
-		{Name: "assessment_trace", Description: "Read a full evidence record by task-local trace_id and character offset.", Parameters: assessmentTraceSchema(), Exposure: "direct"},
-	}
-	defs = append(defs, assessmentGraphTools()...)
-	defs = append(defs, assessmentPhaseTools("reviewer")...)
+	toolName := acceptanceAutoLinkTool
+	defs := autoLinkControlTools()
 	submitted := false
 	execute := func(_ context.Context, call agentruntime.ToolCall) (agentruntime.ToolResult, error) {
 		if call.Name == "assessment_memory" {
 			return r.memory(t.ID, call.Arguments)
-		}
-		if assessmentIntentTool(call.Name) {
-			return r.intentTool(t, "reviewer", call)
 		}
 		if call.Name == "assessment_graph" || call.Name == "assessment_node" {
 			return r.graphTool(t.ID, call)
@@ -510,18 +542,28 @@ func extractAcceptanceTokens(text string) []string {
 	return out
 }
 
-func heuristicAutoLinkAcceptance(store *deepassessment.Store, t *deepassessment.Task) (int, error) {
+// heuristicAutoLinkAcceptance proposes keyword matches when no model is
+// available. Keyword matches are not verification, so every proposal is marked
+// needs_review: the row stays blocking until a human confirms it. Otherwise a
+// generic phrase such as "接口未授权访问" would clear an unrelated criterion.
+func heuristicAutoLinkAcceptance(ctx context.Context, store *deepassessment.Store, t *deepassessment.Task) (int, int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
 	matrix, err := store.AcceptanceMatrix(t)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	facts, err := store.Facts(t.ID, "observed", 0)
+	facts, err := store.FactsLimit(t.ID, "observed", 100)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	linked := 0
+	linked, skipped := 0, 0
 	for _, row := range matrix {
-		if row.Source == deepassessment.AcceptanceSourceManual {
+		if err := ctx.Err(); err != nil {
+			return linked, skipped, err
+		}
+		if row.Source == deepassessment.AcceptanceSourceManual || row.Status == "has_evidence" {
 			continue
 		}
 		tokens := extractAcceptanceTokens(row.Text)
@@ -563,14 +605,20 @@ func heuristicAutoLinkAcceptance(store *deepassessment.Store, t *deepassessment.
 			continue
 		}
 		ok, bindErr := store.UpsertAgentAcceptanceMapping(t, row.Number, deepassessment.AcceptanceMapping{
-			FactIDs:    matchedFacts,
-			ReceiptIDs: matchedReceipts,
+			FactIDs:     matchedFacts,
+			ReceiptIDs:  matchedReceipts,
+			NeedsReview: true,
+			ReviewNote:  "关键词匹配自动建议，需人工确认",
 		})
-		if bindErr == nil && ok {
+		if bindErr != nil {
+			skipped++
+			continue
+		}
+		if ok {
 			linked++
 		}
 	}
-	return linked, nil
+	return linked, skipped, nil
 }
 
 func (r *deepAssessmentRuntime) Review(ctx context.Context, t *deepassessment.Task) (deepassessment.Verdict, error) {
@@ -1148,7 +1196,7 @@ func (r *deepAssessmentRuntime) reviewEvidence(t *deepassessment.Task) (string, 
 		b.WriteString(env.Wrap("acceptance_matrix", "当前逐项验收证据矩阵状态：\n"+mb.String()))
 		b.WriteString("\n")
 	}
-	if observedFacts, factErr := r.h.deepAssessments.Store.Facts(t.ID, "observed", 0); factErr == nil && len(observedFacts) > 0 {
+	if observedFacts, factErr := r.h.deepAssessments.Store.FactsLimit(t.ID, "observed", 100); factErr == nil && len(observedFacts) > 0 {
 		var fb strings.Builder
 		for _, f := range observedFacts {
 			fmt.Fprintf(&fb, "fact_id=%s | step_id=%s | receipts=%v | 摘要=%s\n", f.ID, f.StepID, f.Evidence, deepassessment.Clip(f.Summary, 300))

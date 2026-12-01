@@ -20,6 +20,27 @@ const (
 
 const AcceptanceSourcePageSize = 20
 
+// AcceptanceLinkError reports that a fact was persisted but its acceptance
+// binding could not be saved. Callers can surface a warning without asking the
+// agent to retry the fact write.
+type AcceptanceLinkError struct {
+	Err error
+}
+
+func (e *AcceptanceLinkError) Error() string {
+	if e == nil || e.Err == nil {
+		return "事实已保存，但验收项关联失败"
+	}
+	return "事实已保存，但验收项关联失败: " + e.Err.Error()
+}
+
+func (e *AcceptanceLinkError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
 type AcceptanceMapping struct {
 	FactIDs     []string `json:"fact_ids"`
 	ReceiptIDs  []string `json:"receipt_ids"`
@@ -402,9 +423,9 @@ func resolveOriginalReceiptIDs(db acceptanceQueryer, taskID string, refs []strin
 			continue
 		}
 		var id string
-		err := db.QueryRow(`SELECT id FROM deep_assessment_calls WHERE task_id=? AND (id=? OR execution_id=?) AND `+originalEvidenceTool+` LIMIT 1`, taskID, ref, ref).Scan(&id)
+		err := db.QueryRow(`SELECT id FROM deep_assessment_calls WHERE task_id=? AND (id=? OR execution_id=?) AND status='completed' AND `+originalEvidenceTool+` LIMIT 1`, taskID, ref, ref).Scan(&id)
 		if err != nil {
-			return nil, fmt.Errorf("证据不存在、不是原始回执或不属于本次测评: %s", ref)
+			return nil, fmt.Errorf("证据不存在、不是成功原始回执或不属于本次测评: %s", ref)
 		}
 		if !seen[id] {
 			seen[id] = true

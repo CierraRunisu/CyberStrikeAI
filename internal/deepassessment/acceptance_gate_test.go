@@ -189,3 +189,29 @@ func mustGate(t *testing.T, s *Store, id string) AcceptanceGate {
 	}
 	return gate
 }
+
+func TestAgentAcceptanceRejectsFailedReceipt(t *testing.T) {
+	s, task := perItemTask(t)
+	call := agentruntime.ToolCall{ID: "failed-receipt", Name: "httpx"}
+	if err := s.BeginCall(task.ID, "s", call); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishCall(call, agentruntime.ToolResult{Content: "connection refused", IsError: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	current := mustTask(t, s, task.ID)
+	if _, err := s.UpsertAgentAcceptanceMapping(current, 1, AcceptanceMapping{ReceiptIDs: []string{"failed-receipt"}}); err == nil {
+		t.Fatal("agent bound a failed receipt as acceptance evidence")
+	}
+	rows, err := s.AcceptanceMatrix(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Status != "missing" {
+		t.Fatalf("failed receipt changed the acceptance state: %+v", rows[0])
+	}
+	// Manual review may still attach a failed receipt for inspection; it stays needs_review.
+	if err := s.SaveAcceptanceMapping(current, 1, AcceptanceMapping{ReceiptIDs: []string{"failed-receipt"}, NeedsReview: true}); err != nil {
+		t.Fatalf("manual reviewer could not attach failed receipt: %v", err)
+	}
+}

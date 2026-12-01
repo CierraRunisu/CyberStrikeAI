@@ -5,9 +5,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"cyberstrike-ai/internal/deepassessment"
-	"cyberstrike-ai/internal/security"
 	"github.com/gin-gonic/gin"
 )
 
@@ -18,9 +18,8 @@ func (h *AgentHandler) DeepAssessmentAcceptance(c *gin.Context) {
 		deepAssessmentError(c, err)
 		return
 	}
-	if !task.Archived && security.SessionHasPermission(c, "assessments:write") {
-		_, _ = store.SyncInheritedAcceptance(task)
-	}
+	// Read endpoints stay pure. Legacy tasks that completed before evidence
+	// inheritance existed are backfilled by the explicit auto-link action.
 	matrix, err := store.AcceptanceMatrix(task)
 	if err != nil {
 		deepAssessmentError(c, err)
@@ -40,11 +39,15 @@ func (h *AgentHandler) AutoLinkDeepAssessmentAcceptance(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "请先恢复归档，再自动关联验收证据"})
 		return
 	}
-	var linked int
+	if !h.allowAcceptanceAutoLink(task.ID) {
+		c.JSON(429, gin.H{"error": "自动关联过于频繁，请稍后再试"})
+		return
+	}
+	var linked, skipped int
 	if h.deepAssessmentRuntime != nil {
-		linked, err = h.deepAssessmentRuntime.AutoLinkAcceptance(c.Request.Context(), task)
+		linked, skipped, err = h.deepAssessmentRuntime.AutoLinkAcceptance(c.Request.Context(), task)
 	} else {
-		linked, err = heuristicAutoLinkAcceptance(store, task)
+		linked, skipped, err = heuristicAutoLinkAcceptance(c.Request.Context(), store, task)
 	}
 	if err != nil {
 		deepAssessmentError(c, err)
@@ -56,9 +59,35 @@ func (h *AgentHandler) AutoLinkDeepAssessmentAcceptance(c *gin.Context) {
 		return
 	}
 	if h.audit != nil {
-		h.audit.RecordOK(c, "task", "deep_assessment_acceptance_auto", "自动关联验收证据", "deep_assessment", task.ID, gin.H{"linked": linked})
+		h.audit.RecordOK(c, "task", "deep_assessment_acceptance_auto", "自动关联验收证据", "deep_assessment", task.ID, gin.H{"linked": linked, "skipped": skipped})
 	}
-	c.JSON(200, gin.H{"rows": matrix, "linked": linked})
+	c.JSON(200, gin.H{"rows": matrix, "linked": linked, "skipped": skipped})
+}
+
+const acceptanceAutoLinkCooldown = 30 * time.Second
+
+// allowAcceptanceAutoLink prevents repeated manual clicks from launching
+// overlapping model-backed matching runs for the same task.
+func (h *AgentHandler) allowAcceptanceAutoLink(taskID string) bool {
+	h.acceptanceAutoLinkMu.Lock()
+	defer h.acceptanceAutoLinkMu.Unlock()
+	if h.acceptanceAutoLinkLast == nil {
+		h.acceptanceAutoLinkLast = map[string]time.Time{}
+	}
+	now := time.Now()
+	if last, ok := h.acceptanceAutoLinkLast[taskID]; ok && now.Sub(last) < acceptanceAutoLinkCooldown {
+		return false
+	}
+	if len(h.acceptanceAutoLinkLast) > 256 {
+		cutoff := now.Add(-10 * time.Minute)
+		for id, at := range h.acceptanceAutoLinkLast {
+			if at.Before(cutoff) {
+				delete(h.acceptanceAutoLinkLast, id)
+			}
+		}
+	}
+	h.acceptanceAutoLinkLast[taskID] = now
+	return true
 }
 
 func (h *AgentHandler) DeepAssessmentAcceptanceSources(c *gin.Context) {
@@ -97,9 +126,6 @@ func (h *AgentHandler) SaveDeepAssessmentAcceptance(c *gin.Context) {
 }
 
 func (h *AgentHandler) appendAcceptanceReport(c *gin.Context, task *deepassessment.Task, b *strings.Builder) error {
-	if !task.Archived && security.SessionHasPermission(c, "assessments:write") {
-		_, _ = h.deepAssessments.Store.SyncInheritedAcceptance(task)
-	}
 	matrix, err := h.deepAssessments.Store.AcceptanceMatrix(task)
 	if err != nil {
 		return err

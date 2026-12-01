@@ -205,6 +205,9 @@ type AgentHandler struct {
 	hitlStrategySaver        HitlAuditStrategySaver
 	hitlDefaultReviewerSaver HitlDefaultReviewerSaver
 	audit                    *audit.Service
+
+	acceptanceAutoLinkMu   sync.Mutex
+	acceptanceAutoLinkLast map[string]time.Time
 }
 
 // SetAudit wires platform audit logging.

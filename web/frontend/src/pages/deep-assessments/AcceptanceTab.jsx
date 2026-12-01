@@ -6,7 +6,7 @@ import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { useDebounced, useResource } from '../../components/hooks';
 import {
-    SectionCard, StatGrid, DataTable, ErrorBanner, KeyValueList, JsonViewer, Drawer, toastError, toastSuccess
+    SectionCard, StatGrid, DataTable, ErrorBanner, KeyValueList, JsonViewer, Drawer, toastError, toastSuccess, toastWarning
 } from '../../components/ui';
 import { formatDateTime } from '../../lib/format';
 import { ACCEPTANCE_COLOR, acceptanceText, stateText, truncateText } from './labels';
@@ -249,8 +249,16 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
         if (!canWrite || autoLinking) return;
         setAutoLinking(true);
         try {
-            const res = await api.post(`/deep-assessments/${encodeURIComponent(id)}/acceptance/auto-link`, {});
-            toastSuccess(res?.linked > 0 ? `已自动关联 ${res.linked} 项验收证据` : '当前暂无可新增自动关联的证据');
+            // The model-backed matcher can run up to two minutes server-side.
+            const res = await api.post(`/deep-assessments/${encodeURIComponent(id)}/acceptance/auto-link`, {}, { timeout: 180000 });
+            const suggested = (res?.rows || []).filter(row => row.source === 'agent' && row.status === 'needs_review').length;
+            const direct = Math.max(0, (res?.linked || 0) - suggested);
+            toastSuccess(res?.linked > 0
+                ? (suggested > 0
+                    ? (direct > 0 ? `已关联 ${direct} 项证据，${suggested} 项建议待人工复核` : `已生成 ${suggested} 项验收证据建议，待人工复核`)
+                    : `已自动关联 ${res.linked} 项验收证据`)
+                : '当前暂无可新增自动关联的证据');
+            if (res?.skipped > 0) toastWarning(`${res.skipped} 项验收证据未能自动关联，请手动核对`);
             await resource.reload();
         } catch (error) {
             toastError(error, '自动关联验收证据失败');
@@ -327,7 +335,7 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
             <StatGrid metrics={metrics} columns={4} />
             <SectionCard
                 title={t('deepAssessments.acceptance', null, '验收证据')}
-                description="Agent 执行与验收阶段会自动关联观察事实与原始成功回执；审阅人也可随时核对或调整（人工保存后不再被自动覆盖）。"
+                description="Agent 执行与验收阶段会自动关联观察事实与原始成功回执；审阅人也可随时核对或调整（人工保存后不再被自动覆盖）。未配置可用模型时退回关键词建议，建议项需人工复核。"
                 extra={(
                     <Space>
                         {canWrite ? (

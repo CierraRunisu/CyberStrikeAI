@@ -87,13 +87,15 @@ func (s *Store) AddFact(task string, f *Fact) error {
 	if len(f.Criteria) > 0 {
 		for _, num := range f.Criteria {
 			if _, linkErr := s.UpsertAgentAcceptanceMapping(t, num, AcceptanceMapping{FactIDs: []string{f.ID}}); linkErr != nil {
-				return linkErr
+				return &AcceptanceLinkError{Err: linkErr}
 			}
 		}
 		return nil
 	}
 	if f.Confidence == "observed" && t.AcceptanceMode != AcceptanceModePerItem && len(acceptanceCriteria(t)) == 1 {
-		_, _ = s.UpsertAgentAcceptanceMapping(t, 1, AcceptanceMapping{FactIDs: []string{f.ID}})
+		if _, linkErr := s.UpsertAgentAcceptanceMapping(t, 1, AcceptanceMapping{FactIDs: []string{f.ID}}); linkErr != nil {
+			return &AcceptanceLinkError{Err: linkErr}
+		}
 	}
 	return nil
 }
@@ -253,12 +255,28 @@ func (s *Store) insertFact(task string, f *Fact) (*Task, error) {
 	return &t, nil
 }
 func (s *Store) Facts(task, confidence string, offset int) ([]Fact, error) {
-	return s.FactsForAsset(task, confidence, "", offset)
+	return s.facts(task, confidence, "", offset, 20)
+}
+
+// FactsLimit returns up to limit facts. Auto-link and review need a wider window
+// than the 20-row planner view without changing that view's behavior.
+func (s *Store) FactsLimit(task, confidence string, limit int) ([]Fact, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 20
+	}
+	return s.facts(task, confidence, "", 0, limit)
 }
 
 func (s *Store) FactsForAsset(task, confidence, asset string, offset int) ([]Fact, error) {
+	return s.facts(task, confidence, asset, offset, 20)
+}
+
+func (s *Store) facts(task, confidence, asset string, offset, limit int) ([]Fact, error) {
 	if offset < 0 {
 		offset = 0
+	}
+	if limit <= 0 {
+		limit = 20
 	}
 	query := "SELECT id,step_id,confidence,summary,body,evidence_json,assets_json,sources_json,created_at FROM deep_assessment_facts WHERE task_id=? AND (?='' OR confidence=?)"
 	args := []any{task, confidence, confidence}
@@ -266,7 +284,7 @@ func (s *Store) FactsForAsset(task, confidence, asset string, offset int) ([]Fac
 		query += " AND EXISTS(SELECT 1 FROM json_each(assets_json) j WHERE j.value=?)"
 		args = append(args, asset)
 	}
-	rows, err := s.DB.Query(query+" ORDER BY created_at DESC,id DESC LIMIT 20 OFFSET ?", append(args, offset)...)
+	rows, err := s.DB.Query(query+" ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}

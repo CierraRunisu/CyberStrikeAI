@@ -9,6 +9,7 @@ import (
 	"cyberstrike-ai/internal/promptguard"
 	"cyberstrike-ai/internal/security"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"strconv"
@@ -239,7 +240,7 @@ func intentPage(t *deepassessment.Task, status string, offset int) map[string]an
 	return map[string]any{"intents": all[offset:end], "counts": counts, "total": len(all), "next_offset": end, "has_more": end < len(all)}
 }
 func assessmentIntentTools(worker bool) []agentruntime.Tool {
-	return assessmentPhaseTools( map[bool]string{true: "worker", false: "planner"}[worker] )
+	return assessmentPhaseTools(map[bool]string{true: "worker", false: "planner"}[worker])
 }
 
 func assessmentPhaseTools(phase string) []agentruntime.Tool {
@@ -468,7 +469,14 @@ func (r *deepAssessmentRuntime) intentOperation(t *deepassessment.Task, step str
 		if call.ID != "" {
 			f.ID = fmt.Sprintf("fact:%x", sha256.Sum256([]byte(t.ID+"\n"+step+"\n"+call.ID)))
 		}
-		return f, store.AddFact(t.ID, f)
+		if err := store.AddFact(t.ID, f); err != nil {
+			var linkErr *deepassessment.AcceptanceLinkError
+			if errors.As(err, &linkErr) {
+				return map[string]any{"fact": f, "warning": linkErr.Error()}, nil
+			}
+			return nil, err
+		}
+		return f, nil
 	case "assessment_findings", "assessment_review_finding":
 		if !p.HasPermission("vulnerability:read") {
 			return nil, fmt.Errorf("缺少漏洞读取权限")
