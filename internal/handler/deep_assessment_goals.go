@@ -41,9 +41,15 @@ func (r *deepAssessmentRuntime) Decompose(ctx context.Context, t *deepassessment
 	targets := r.declaredTargetNames(t)
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
+		if abort := decompositionAbortErr(ctx, nil); abort != nil {
+			return "", abort
+		}
 		question, called, runErr := r.runDecomposeOnce(ctx, cfg, t, targets)
 		if runErr == nil && called {
 			return question, nil
+		}
+		if abort := decompositionAbortErr(ctx, runErr); abort != nil {
+			return "", abort
 		}
 		if runErr != nil && errors.Is(runErr, deepassessment.ErrRetryable) {
 			return "", runErr
@@ -54,6 +60,12 @@ func (r *deepAssessmentRuntime) Decompose(ctx context.Context, t *deepassessment
 			lastErr = fmt.Errorf("未调用 set_goals 结构化工具")
 		}
 	}
+	// A canceled decompose must not be recorded as a successful fallback. The
+	// process is stopping or the call was aborted; skipping goal creation here
+	// would drop the risk-class gate and run the same decompose again on resume.
+	if abort := decompositionAbortErr(ctx, lastErr); abort != nil {
+		return "", abort
+	}
 	// Graceful fallback: when the user already wrote a concrete objective, keep
 	// the raw objective/criteria and proceed to planning without blocking the task.
 	if strings.TrimSpace(t.Objective) != "" {
@@ -63,6 +75,18 @@ func (r *deepAssessmentRuntime) Decompose(ctx context.Context, t *deepassessment
 		return "", nil
 	}
 	return "请补充明确的可核验测评目标与范围后再继续。", nil
+}
+
+// decompositionAbortErr reports that this attempt was canceled. Cancellation is
+// not a model failure and must not fall through to the no-goals fallback.
+func decompositionAbortErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
 }
 
 func (r *deepAssessmentRuntime) runDecomposeOnce(ctx context.Context, cfg anyConfig, t *deepassessment.Task, targets []string) (string, bool, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -177,4 +178,57 @@ func TestEngineRunsDecomposeOnceBeforeFirstPlan(t *testing.T) {
 	}
 	got, _ := s.Get(cur.ID)
 	t.Fatalf("engine did not complete: %+v", got)
+}
+
+type cancelingDecomposer struct {
+	calls atomic.Int32
+}
+
+func (d *cancelingDecomposer) Decompose(context.Context, *Task) (string, error) {
+	d.calls.Add(1)
+	return "", context.Canceled
+}
+
+func (d *cancelingDecomposer) Plan(context.Context, *Task) (Proposal, error) {
+	return Proposal{}, errors.New("plan must not run after a canceled decompose")
+}
+
+func (d *cancelingDecomposer) Run(context.Context, *Task, Step, func(string, string) error) (Outcome, error) {
+	return Outcome{}, errors.New("run must not start after a canceled decompose")
+}
+
+func (d *cancelingDecomposer) Review(context.Context, *Task) (Verdict, error) {
+	return Verdict{}, errors.New("review must not start after a canceled decompose")
+}
+
+func TestEnginePauseWhenDecompositionIsCanceled(t *testing.T) {
+	s, task := fixture(t)
+	if err := s.Change(task.ID, "", "opt_in", "", func(cur *Task) error {
+		cur.DecomposeGoals = true
+		cur.Objective = "Verify the fixture control"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := s.Get(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &cancelingDecomposer{}
+	eng := NewEngine(s, rt)
+	defer eng.Close()
+	if err := eng.Start(cur.ID, cur.ExecutorID, cur.Revision); err != nil {
+		t.Fatal(err)
+	}
+	got := await(t, s, cur.ID, func(v *Task) bool { return v.Status == "paused" })
+	if rt.calls.Load() != 1 || got.GoalsDecomposed || got.Rounds != 0 || got.Status != "paused" {
+		t.Fatalf("canceled decompose was treated as progress: calls=%d task=%+v", rt.calls.Load(), got)
+	}
+	var blocked int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM deep_assessment_events WHERE task_id=? AND kind IN ('goals_decomposed','blocked','goals_fallback')`, cur.ID).Scan(&blocked); err != nil {
+		t.Fatal(err)
+	}
+	if blocked != 0 {
+		t.Fatalf("canceled decompose wrote %d completion or failure events", blocked)
+	}
 }

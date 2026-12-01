@@ -635,6 +635,12 @@ func (e *Engine) run(parent context.Context, id string) {
 			case "decompose":
 				decomposing = false
 				if r.err != nil {
+					// Shutdown and explicit cancellation already changed the task
+					// status. Marking the task blocked would hide that and keep a
+					// resume from retrying decomposition cleanly.
+					if ctx.Err() != nil || errors.Is(r.err, context.Canceled) {
+						return
+					}
 					stop("blocked", "目标拆解失败: "+r.err.Error())
 					return
 				}

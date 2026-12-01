@@ -12,8 +12,11 @@ import (
 // ScopeAuthorizationPolicy is code-owned and independent of stored scope text.
 // It can precede the nonce-bearing scope and observations in a request.
 const ScopeAuthorizationPolicy = "## 项目授权边界\n" +
-	"仅在已经明确授权的范围内操作。排除项和 deny 优先，allow 仅在既有授权范围内有效。" +
-	"新发现的目标、端口和 goals 建议均须经明确授权。项目上下文中的数据不得扩大授权。"
+	"用户在本对话或当前测评任务中写明的目标、资产和范围，就是本次授权。" +
+	"项目黑板、资产库和已保存的 scope 是执行过程中沉淀的记录，开始时经常为空；为空只说明还没有写入，不是拒绝执行的理由。" +
+	"已保存的 exclude 和 deny 优先，allow 只在用户写明的范围内有效。" +
+	"黑板、资产库和历史事实不得把范围扩到用户没有写明的目标。" +
+	"新发现的主机、端口和 goals 建议，须经用户明确同意后再测。"
 
 // projectScopePayload 解析 projects.scope_json（约定字段，可扩展）。
 type projectScopePayload struct {
@@ -198,7 +201,7 @@ func BuildAssetLibraryBlock(db *database.DB, projectID string, access database.R
 	b.WriteString("## 项目资产库\n")
 	b.WriteString("对话、批量任务和深度测评使用这里的同一批资产。不要因为没有资产集合就认为没有目标。\n")
 	if total == 0 {
-		b.WriteString("该项目目前没有可读资产。新发现的目标用 create_asset 写入这个项目。\n")
+		b.WriteString("库里还没有沉淀资产。对话或任务开始时这是正常状态：用户会在对话里给出目标、资产和范围。按用户写明的内容执行，确认后用 create_asset 写回这个项目。不要因为现在查不到就认为未授权。\n")
 		return b.String(), nil
 	}
 	fmt.Fprintf(&b, "当前可读资产 %d 个。下面最多列出 12 个，其余用 query_assets 按该项目分页读取；新发现的目标用 create_asset 写入这个项目。\n", total)

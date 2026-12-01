@@ -1,10 +1,13 @@
 package project
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"go.uber.org/zap"
 )
 
 func TestBuildScopeBlock_targetsExcludeNotes(t *testing.T) {
@@ -28,6 +31,38 @@ func TestBuildScopeBlock_targetsExcludeNotes(t *testing.T) {
 func TestBuildScopeBlock_empty(t *testing.T) {
 	if BuildScopeBlock(&database.Project{Name: "X"}) != "" {
 		t.Fatal("expected empty")
+	}
+}
+
+func TestEmptyProjectLedgerIsNotMissingAuthorization(t *testing.T) {
+	if !strings.Contains(ScopeAuthorizationPolicy, "开始时经常为空") || !strings.Contains(ScopeAuthorizationPolicy, "不是拒绝执行的理由") {
+		t.Fatalf("policy: %s", ScopeAuthorizationPolicy)
+	}
+	if !strings.Contains(ScopeAuthorizationPolicy, "不得把范围扩到用户没有写明的目标") || !strings.Contains(ScopeAuthorizationPolicy, "明确同意后再测") {
+		t.Fatalf("policy dropped the stored-scope boundary: %s", ScopeAuthorizationPolicy)
+	}
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "empty-project.db"), zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	proj, err := db.CreateProject(&database.Project{Name: "新对话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := BuildAssetLibraryBlock(db, proj.ID, database.RBACListAccess{Scope: database.RBACScopeAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(library, "还没有沉淀资产") || !strings.Contains(library, "不要因为现在查不到就认为未授权") {
+		t.Fatalf("empty library: %s", library)
+	}
+	index, err := BuildFactIndexBlock(db, proj.ID, config.ProjectConfig{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(index, "黑板通常是空的") || !strings.Contains(index, "以用户在本对话中的说明为准") {
+		t.Fatalf("empty blackboard: %s", index)
 	}
 }
 
