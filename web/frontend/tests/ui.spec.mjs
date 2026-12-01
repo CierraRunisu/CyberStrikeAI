@@ -1812,11 +1812,20 @@ test('project: list height follows the active detail tab', async ({ page, mockAp
     mockApi.respond('GET', `/api/projects/${PROJECT.id}/conversations`, { json: { conversations: [] } });
     const main = await visit(page, 'projects');
     for (const name of [label('projects.tabSettings', '设置'), label('projects.tabConversations', '关联对话'), label('projects.tabFacts', '事实黑板')]) {
-        await main.getByRole('tab', { name, exact: true }).click();
+        const tab = main.getByRole('tab', { name, exact: true });
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
         await ready(page);
-        const listBox = await main.locator('.project-list-card').boundingBox();
-        const detailBottom = await main.locator('.project-detail .cs-section-card').last().boundingBox();
-        expect(Math.abs(listBox.y + listBox.height - detailBottom.y - detailBottom.height)).toBeLessThanOrEqual(1);
+        if (name === label('projects.tabFacts', '事实黑板')) {
+            await expect(main.getByRole('button', { name: FACT.summary, exact: true })).toBeVisible();
+        }
+        // Tab content can finish loading between separate boundingBox calls.
+        const difference = await main.evaluate(el => {
+            const list = el.querySelector('.project-list-card');
+            const detail = [...el.querySelectorAll('.project-detail .cs-section-card')].at(-1);
+            return Math.abs(list.getBoundingClientRect().bottom - detail.getBoundingClientRect().bottom);
+        });
+        expect(difference).toBeLessThanOrEqual(1);
     }
     expect(mockApi.writes()).toEqual([]);
 });

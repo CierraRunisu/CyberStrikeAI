@@ -194,10 +194,10 @@ export default function FactGraphPanel({
                     <option value="full">{t('projects.graphViewFull', null, '完整关系')}</option>
                     <option value="canvas">自由画布</option>
                 </select>
-                {view !== 'full' && <GraphSearch nodes={nodes} onSelect={id => {
+                <GraphSearch nodes={nodes} onSelect={id => {
                     openNode(id);
                     if (reading) setLocate({id});
-                }} t={t} />}
+                }} t={t} />
                 <Checkbox checked={hideDeprecated} onChange={event => {
                     setSelectedId('');
                     setHideDeprecated(event.target.checked);
@@ -228,7 +228,7 @@ export default function FactGraphPanel({
                         )}
                     </div>}
                     <div className={reading ? 'project-lineage-layout' : `project-graph-layout${selected && shownNodes.length <= 6 ? ' is-compact' : ''}`}>
-                        {reading ? <LineageReader key={scope} graph={lineage} index={view === 'full'} secondaryKind="finding" secondaryLabel="项目发现"
+                        {reading ? <LineageReader key={scope} graph={lineage} overview={view === 'full'} secondaryKind="finding" secondaryLabel="项目发现"
                             kindLabel={typeLabel} selectedId={selectedId} onSelect={openNode} locate={locate} /> : <div className="project-graph-viewport">
                             <FactGraphCanvas
                                 nodes={shownNodes}

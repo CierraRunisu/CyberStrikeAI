@@ -137,7 +137,7 @@ export default function GraphTab({
                 type="button"
                 value={view}
                 options={[
-                    { value: 'lineage', label: '结果溯源' },
+                    { value: 'lineage', label: '关系图' },
                     { value: 'summary', label: t('deepAssessments.graphView.summary', null, '主链路') },
                     { value: 'full', label: t('deepAssessments.graphView.full', null, '执行记录') }
                 ]}
@@ -217,7 +217,7 @@ export default function GraphTab({
                 ) : (
                     <>
                         <div className={`assessment-graph-layout${selectedId && !reading ? ' with-details' : ''}`}>
-                            {reading ? (graph && <LineageReader key={id} graph={lineage} secondaryKind="step" secondaryLabel="探索意图"
+                            {reading ? (graph && <LineageReader key={id} graph={lineage} overview secondaryKind="step" secondaryLabel="探索意图"
                                 kindLabel={kind => kindText(t, kind)} selectedId={selectedId} onSelect={selectNode} locate={locate} />) : <GraphCanvas model={model} graphKey={resource.data?.key} selectedId={selectedId} showAll={showAll} locate={locate} onSelect={selectNode} chartRef={chartRef} />}
                             {selectedId ? (
                                 <div className="assessment-node-panel" aria-live="polite">
