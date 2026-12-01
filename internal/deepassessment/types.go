@@ -98,11 +98,20 @@ type Outcome struct {
 	ConversationID string   `json:"conversation_id"`
 }
 
+type AcceptanceBinding struct {
+	Criterion   int      `json:"criterion"`
+	FactIDs     []string `json:"fact_ids,omitempty"`
+	ReceiptIDs  []string `json:"receipt_ids,omitempty"`
+	NeedsReview bool     `json:"needs_review,omitempty"`
+	ReviewNote  string   `json:"review_note,omitempty"`
+}
+
 type Verdict struct {
-	Complete bool     `json:"complete"`
-	Summary  string   `json:"summary"`
-	Missing  string   `json:"missing"`
-	Evidence []string `json:"evidence"` // completed step IDs, checked by the host
+	Complete   bool                `json:"complete"`
+	Summary    string              `json:"summary"`
+	Missing    string              `json:"missing"`
+	Evidence   []string            `json:"evidence"` // completed step IDs, checked by the host
+	Acceptance []AcceptanceBinding `json:"acceptance,omitempty"`
 }
 
 type Event struct {

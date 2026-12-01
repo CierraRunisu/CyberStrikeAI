@@ -139,6 +139,23 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 		facts[i].Summary = deepassessment.Clip(facts[i].Summary, 300)
 	}
 	situation := map[string]any{"intent_counts": counts, "pending_intents": pending, "running_intents": running, "recent_facts": facts, "queue_tool": "assessment_intents"}
+	if matrix, matErr := r.h.deepAssessments.Store.AcceptanceMatrix(t); matErr == nil && len(matrix) > 0 {
+		items := make([]map[string]any, 0, min(len(matrix), 32))
+		for i, row := range matrix {
+			if i >= 32 {
+				break
+			}
+			items = append(items, map[string]any{
+				"number":   row.Number,
+				"text":     deepassessment.Clip(row.Text, 240),
+				"status":   row.Status,
+				"source":   row.Source,
+				"facts":    len(row.Facts),
+				"receipts": len(row.Receipts),
+			})
+		}
+		situation["acceptance_items"] = items
+	}
 	if declared := r.h.declaredAssessmentHits(t); len(declared) > 0 {
 		targets := make([]map[string]any, 0, min(len(declared), 24))
 		for i, hit := range declared {

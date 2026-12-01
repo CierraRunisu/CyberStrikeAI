@@ -1190,6 +1190,7 @@ func setupRoutes(
 		protected.PUT("/deep-assessments/:id/surface-items/:itemId", agentHandler.DeepAssessmentSurfaceItems)
 		protected.GET("/deep-assessments/:id/facts", agentHandler.DeepAssessmentFacts)
 		protected.GET("/deep-assessments/:id/acceptance", agentHandler.DeepAssessmentAcceptance)
+		protected.POST("/deep-assessments/:id/acceptance/auto-link", agentHandler.AutoLinkDeepAssessmentAcceptance)
 		protected.GET("/deep-assessments/:id/coverage", agentHandler.DeepAssessmentCoverage)
 		protected.GET("/deep-assessments/:id/acceptance/sources", agentHandler.DeepAssessmentAcceptanceSources)
 		protected.PUT("/deep-assessments/:id/acceptance/:criterion", agentHandler.SaveDeepAssessmentAcceptance)

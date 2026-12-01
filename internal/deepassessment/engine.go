@@ -509,6 +509,11 @@ func (e *Engine) run(parent context.Context, id string) {
 					if persistErr == nil && !userPausedResult && errors.Is(runErr, ErrRetryable) {
 						persistErr = runErr
 					}
+					if persistErr == nil && out.Status == "completed" {
+						if latest, getErr := e.Store.Get(id); getErr == nil {
+							_, _ = e.Store.SyncInheritedAcceptance(latest)
+						}
+					}
 					return result{kind: "worker", id: step.ID, err: persistErr}
 				})
 			}

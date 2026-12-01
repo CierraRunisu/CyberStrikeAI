@@ -13,6 +13,11 @@ import (
 // AcceptanceModePerItem requires every acceptance line to have evidence before completion.
 const AcceptanceModePerItem = "per_item"
 
+const (
+	AcceptanceSourceManual = "manual"
+	AcceptanceSourceAgent  = "agent"
+)
+
 const AcceptanceSourcePageSize = 20
 
 type AcceptanceMapping struct {
@@ -21,6 +26,7 @@ type AcceptanceMapping struct {
 	NeedsReview bool     `json:"needs_review"`
 	ReviewNote  string   `json:"review_note"`
 	Revision    int64    `json:"revision"`
+	Source      string   `json:"source,omitempty"`
 }
 
 type AcceptanceSource struct {
@@ -40,6 +46,10 @@ type AcceptanceRow struct {
 	AcceptanceMapping
 	Facts    []AcceptanceSource `json:"facts"`
 	Receipts []AcceptanceSource `json:"receipts"`
+}
+
+func AcceptanceCriteria(t *Task) []string {
+	return acceptanceCriteria(t)
 }
 
 func acceptanceCriteria(t *Task) []string {
@@ -133,8 +143,8 @@ func (s *Store) AcceptanceGate(t *Task) (AcceptanceGate, error) {
 }
 
 func acceptanceGate(db acceptanceQueryer, t *Task) (AcceptanceGate, error) {
-	var saved int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM deep_assessment_acceptance WHERE task_id=?`, t.ID).Scan(&saved); err != nil {
+	var manualSaved int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM deep_assessment_acceptance WHERE task_id=? AND COALESCE(json_extract(mapping,'$.source'),'manual')<>'agent'`, t.ID).Scan(&manualSaved); err != nil {
 		return AcceptanceGate{}, err
 	}
 	matrix, err := acceptanceMatrix(db, t)
@@ -146,11 +156,11 @@ func acceptanceGate(db acceptanceQueryer, t *Task) (AcceptanceGate, error) {
 		return AcceptanceGate{}, err
 	}
 	hasGoals := goalVersion != ""
-	gate := AcceptanceGate{Legacy: t.AcceptanceMode != AcceptanceModePerItem && saved == 0 && !hasGoals, Version: acceptanceVersion(t, matrix, goalVersion)}
+	gate := AcceptanceGate{Legacy: t.AcceptanceMode != AcceptanceModePerItem && manualSaved == 0 && !hasGoals, Version: acceptanceVersion(t, matrix, goalVersion)}
 	if gate.Legacy {
 		return gate, nil
 	}
-	if t.AcceptanceMode == AcceptanceModePerItem || saved > 0 {
+	if t.AcceptanceMode == AcceptanceModePerItem || manualSaved > 0 {
 		for _, row := range matrix {
 			switch row.Status {
 			case "missing":
@@ -229,7 +239,7 @@ func acceptanceVersion(t *Task, rows []AcceptanceRow, extra ...string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n%s\n", t.AcceptanceMode, t.Criteria, strings.Join(extra, "\n"))
 	for _, row := range rows {
-		fmt.Fprintf(&b, "%d\t%s\t%d\t%t\t%s\t%s\t%s\n", row.Number, row.Status, row.Revision, row.NeedsReview, strings.Join(row.FactIDs, ","), strings.Join(row.ReceiptIDs, ","), row.ReviewNote)
+		fmt.Fprintf(&b, "%d\t%s\t%d\t%t\t%s\t%s\t%s\t%s\n", row.Number, row.Status, row.Revision, row.NeedsReview, row.Source, strings.Join(row.FactIDs, ","), strings.Join(row.ReceiptIDs, ","), row.ReviewNote)
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
@@ -264,6 +274,9 @@ func acceptanceMatrix(db acceptanceQueryer, t *Task) ([]AcceptanceRow, error) {
 		row := &matrix[number-1]
 		if err = json.Unmarshal([]byte(mapping), &row.AcceptanceMapping); err != nil {
 			return nil, err
+		}
+		if row.Source == "" {
+			row.Source = AcceptanceSourceManual
 		}
 		row.Revision = revision
 		factIDs = append(factIDs, row.FactIDs...)
@@ -340,6 +353,8 @@ func (s *Store) SaveAcceptanceMapping(t *Task, number int, mapping AcceptanceMap
 	if len(mapping.FactIDs) > 32 || len(mapping.ReceiptIDs) > 32 || len([]rune(mapping.ReviewNote)) > 2000 || mapping.Revision < 0 {
 		return fmt.Errorf("验收项最多关联 32 条事实、32 条直接回执，复核说明最多 2000 字符")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -369,10 +384,296 @@ func (s *Store) SaveAcceptanceMapping(t *Task, number int, mapping AcceptanceMap
 		*source.ids = ids
 	}
 	mapping.Revision = 0 // The column is the source of truth for optimistic edits.
+	mapping.Source = AcceptanceSourceManual
 	data, _ := json.Marshal(mapping)
 	if _, err = tx.Exec(`INSERT INTO deep_assessment_acceptance(task_id,criterion,revision,mapping) VALUES(?,?,?,?)
 		ON CONFLICT(task_id,criterion) DO UPDATE SET revision=excluded.revision,mapping=excluded.mapping`, t.ID, number, revision+1, string(data)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func resolveOriginalReceiptIDs(db acceptanceQueryer, taskID string, refs []string) ([]string, error) {
+	out := make([]string, 0, len(refs))
+	seen := map[string]bool{}
+	for _, raw := range refs {
+		ref := strings.TrimSpace(raw)
+		if ref == "" {
+			continue
+		}
+		var id string
+		err := db.QueryRow(`SELECT id FROM deep_assessment_calls WHERE task_id=? AND (id=? OR execution_id=?) AND `+originalEvidenceTool+` LIMIT 1`, taskID, ref, ref).Scan(&id)
+		if err != nil {
+			return nil, fmt.Errorf("证据不存在、不是原始回执或不属于本次测评: %s", ref)
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func appendUniqueLimited(existing, incoming []string, limit int) []string {
+	merged := make([]string, 0, len(existing)+len(incoming))
+	seen := map[string]bool{}
+	for _, list := range [][]string{existing, incoming} {
+		for _, id := range list {
+			id = strings.TrimSpace(id)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				merged = append(merged, id)
+			}
+		}
+	}
+	if len(merged) > limit {
+		merged = merged[len(merged)-limit:]
+	}
+	return merged
+}
+
+func isTrustedObservedAcceptanceFact(f AcceptanceSource, receipts map[string]AcceptanceSource) bool {
+	if f.State != "observed" || len(f.ReceiptIDs) == 0 {
+		return false
+	}
+	for _, ref := range f.ReceiptIDs {
+		r, ok := receipts[ref]
+		if !ok || r.StepID != f.StepID || r.State != "completed" {
+			return false
+		}
+	}
+	return true
+}
+
+// UpsertAgentAcceptanceMapping merges agent-identified facts/receipts into one acceptance row.
+// Rows manually edited by a human reviewer (source="manual" or legacy empty) are never overwritten.
+func (s *Store) UpsertAgentAcceptanceMapping(t *Task, number int, input AcceptanceMapping) (bool, error) {
+	if t == nil || number < 1 || number > len(acceptanceCriteria(t)) {
+		return false, sql.ErrNoRows
+	}
+	note := Clip(strings.TrimSpace(input.ReviewNote), 2000)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	factIDs := appendUniqueLimited(nil, input.FactIDs, 32)
+	if len(factIDs) > 0 {
+		matches, err := acceptanceSourcesByID(tx, t.ID, "fact", factIDs)
+		if err != nil {
+			return false, err
+		}
+		if len(matches) != len(factIDs) {
+			return false, fmt.Errorf("证据不存在、不是原始回执或不属于本次测评")
+		}
+	}
+	receiptIDs, err := resolveOriginalReceiptIDs(tx, t.ID, input.ReceiptIDs)
+	if err != nil {
+		return false, err
+	}
+	if len(receiptIDs) > 32 {
+		receiptIDs = receiptIDs[len(receiptIDs)-32:]
+	}
+	if len(factIDs) == 0 && len(receiptIDs) == 0 && !input.NeedsReview && note == "" {
+		return false, fmt.Errorf("请至少提供 1 条关联事实 ID、原始回执 ID 或复核说明")
+	}
+
+	var revision int64
+	var existingRaw string
+	var existing AcceptanceMapping
+	err = tx.QueryRow(`SELECT revision, mapping FROM deep_assessment_acceptance WHERE task_id=? AND criterion=?`, t.ID, number).Scan(&revision, &existingRaw)
+	if err != nil && err != sql.ErrNoRows {
+		return false, err
+	}
+	if err == nil {
+		if unmarshalErr := json.Unmarshal([]byte(existingRaw), &existing); unmarshalErr != nil {
+			return false, unmarshalErr
+		}
+		if existing.Source != AcceptanceSourceAgent {
+			return false, nil
+		}
+	}
+
+	mergedFacts := appendUniqueLimited(existing.FactIDs, factIDs, 64)
+	mergedReceipts := appendUniqueLimited(existing.ReceiptIDs, receiptIDs, 64)
+
+	factsMap, err := acceptanceSourcesByID(tx, t.ID, "fact", mergedFacts)
+	if err != nil {
+		return false, err
+	}
+	allReceiptRefs := slices.Clone(mergedReceipts)
+	for _, f := range factsMap {
+		allReceiptRefs = append(allReceiptRefs, f.ReceiptIDs...)
+	}
+	receiptsMap, err := acceptanceSourcesByID(tx, t.ID, "receipt", allReceiptRefs)
+	if err != nil {
+		return false, err
+	}
+
+	hasStrongEvidence := false
+	for _, id := range mergedFacts {
+		if f, ok := factsMap[id]; ok && isTrustedObservedAcceptanceFact(f, receiptsMap) {
+			hasStrongEvidence = true
+			break
+		}
+	}
+	if !hasStrongEvidence {
+		for _, id := range mergedReceipts {
+			if r, ok := receiptsMap[id]; ok && r.State == "completed" {
+				hasStrongEvidence = true
+				break
+			}
+		}
+	}
+	if hasStrongEvidence && !input.NeedsReview {
+		keptFacts := make([]string, 0, len(mergedFacts))
+		for _, id := range mergedFacts {
+			if f, ok := factsMap[id]; ok && isTrustedObservedAcceptanceFact(f, receiptsMap) {
+				keptFacts = append(keptFacts, id)
+			}
+		}
+		mergedFacts = keptFacts
+		keptReceipts := make([]string, 0, len(mergedReceipts))
+		for _, id := range mergedReceipts {
+			if r, ok := receiptsMap[id]; ok && r.State == "completed" {
+				keptReceipts = append(keptReceipts, id)
+			}
+		}
+		mergedReceipts = keptReceipts
+	}
+	if len(mergedFacts) > 32 {
+		mergedFacts = mergedFacts[len(mergedFacts)-32:]
+	}
+	if len(mergedReceipts) > 32 {
+		mergedReceipts = mergedReceipts[len(mergedReceipts)-32:]
+	}
+	slices.Sort(mergedFacts)
+	mergedFacts = slices.Compact(mergedFacts)
+	slices.Sort(mergedReceipts)
+	mergedReceipts = slices.Compact(mergedReceipts)
+
+	mergedNote := note
+	if mergedNote == "" && input.NeedsReview && existing.NeedsReview {
+		mergedNote = existing.ReviewNote
+	}
+	updated := AcceptanceMapping{
+		FactIDs:     mergedFacts,
+		ReceiptIDs:  mergedReceipts,
+		NeedsReview: input.NeedsReview,
+		ReviewNote:  mergedNote,
+		Source:      AcceptanceSourceAgent,
+	}
+	if revision > 0 && slices.Equal(existing.FactIDs, updated.FactIDs) && slices.Equal(existing.ReceiptIDs, updated.ReceiptIDs) &&
+		existing.NeedsReview == updated.NeedsReview && existing.ReviewNote == updated.ReviewNote && existing.Source == updated.Source {
+		return false, nil
+	}
+	data, _ := json.Marshal(updated)
+	if _, err = tx.Exec(`INSERT INTO deep_assessment_acceptance(task_id,criterion,revision,mapping) VALUES(?,?,?,?)
+		ON CONFLICT(task_id,criterion) DO UPDATE SET revision=excluded.revision,mapping=excluded.mapping`, t.ID, number, revision+1, string(data)); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// SyncSingleCriterionEvidence populates Criterion 1 from verified task evidence when the task
+// has a single acceptance item (either inherited Objective or verified steps passed in stepFilter).
+func (s *Store) SyncSingleCriterionEvidence(t *Task, stepFilter []string) (bool, error) {
+	if t == nil || len(acceptanceCriteria(t)) != 1 {
+		return false, nil
+	}
+	stepAllowed := map[string]bool{}
+	for _, id := range stepFilter {
+		if id = strings.TrimSpace(id); id != "" {
+			stepAllowed[id] = true
+		}
+	}
+	filterSteps := len(stepAllowed) > 0
+
+	rows, err := s.DB.Query(`SELECT f.id, f.step_id FROM deep_assessment_facts f WHERE f.task_id=? AND `+trustedObservation+` ORDER BY f.created_at DESC, f.id DESC LIMIT 64`, t.ID)
+	if err != nil {
+		return false, err
+	}
+	var factIDs []string
+	for rows.Next() {
+		var id, stepID string
+		if scanErr := rows.Scan(&id, &stepID); scanErr != nil {
+			rows.Close()
+			return false, scanErr
+		}
+		if filterSteps && !stepAllowed[stepID] {
+			continue
+		}
+		factIDs = append(factIDs, id)
+		if len(factIDs) >= 32 {
+			break
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return false, err
+	}
+
+	var receiptIDs []string
+	if len(factIDs) == 0 {
+		for _, st := range t.Steps {
+			if st.Status != "completed" || (filterSteps && !stepAllowed[st.ID]) {
+				continue
+			}
+			for _, ref := range st.Evidence {
+				receiptIDs = append(receiptIDs, ref)
+				if len(receiptIDs) >= 32 {
+					break
+				}
+			}
+			if len(receiptIDs) >= 32 {
+				break
+			}
+		}
+		if len(receiptIDs) > 0 {
+			resolved, resolveErr := resolveOriginalReceiptIDs(s.DB, t.ID, receiptIDs)
+			if resolveErr == nil {
+				receiptIDs = resolved
+			} else {
+				receiptIDs = nil
+			}
+		}
+		if len(receiptIDs) == 0 {
+			callRows, callErr := s.DB.Query(`SELECT id, step_id FROM deep_assessment_calls WHERE task_id=? AND status='completed' AND `+originalEvidenceTool+` ORDER BY updated_at DESC, id DESC LIMIT 64`, t.ID)
+			if callErr != nil {
+				return false, callErr
+			}
+			for callRows.Next() {
+				var id, stepID string
+				if scanErr := callRows.Scan(&id, &stepID); scanErr != nil {
+					callRows.Close()
+					return false, scanErr
+				}
+				if filterSteps && !stepAllowed[stepID] {
+					continue
+				}
+				receiptIDs = append(receiptIDs, id)
+				if len(receiptIDs) >= 32 {
+					break
+				}
+			}
+			callRows.Close()
+			if err = callRows.Err(); err != nil {
+				return false, err
+			}
+		}
+	}
+	if len(factIDs) == 0 && len(receiptIDs) == 0 {
+		return false, nil
+	}
+	return s.UpsertAgentAcceptanceMapping(t, 1, AcceptanceMapping{FactIDs: factIDs, ReceiptIDs: receiptIDs})
+}
+
+func (s *Store) SyncInheritedAcceptance(t *Task) (bool, error) {
+	if t == nil || t.AcceptanceMode == AcceptanceModePerItem || len(acceptanceCriteria(t)) != 1 {
+		return false, nil
+	}
+	return s.SyncSingleCriterionEvidence(t, nil)
 }

@@ -162,3 +162,102 @@ func TestReportKeepsLegacyRetestExecutionReference(t *testing.T) {
 		t.Fatalf("manual fixed was treated as a verified retest: %d %s", w.Code, body)
 	}
 }
+
+func TestDeepAssessmentAutoLinkAndAgentAcceptanceTool(t *testing.T) {
+	h, task := deepAssessmentFixture(t)
+	store := h.deepAssessments.Store
+
+	// 1. Existing single-criterion inherited task with completed tool receipt auto-populates on GET /acceptance.
+	if err := store.Change(task.ID, "", "step", "", func(current *deepassessment.Task) error {
+		current.Steps = []deepassessment.Step{{ID: "s1", Title: "probe paybillqr", Status: "completed", Evidence: []string{"paybill-call"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call := agentruntime.ToolCall{ID: "paybill-call", Name: "httpx"}
+	if err := store.BeginCall(task.ID, "s1", call); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishCall(call, agentruntime.ToolResult{Content: "200 OK", ExecutionID: "exec-paybill"}, false); err != nil {
+		t.Fatal(err)
+	}
+	register := func(perms map[string]bool) *gin.Engine {
+		r := explorationRouter(h, task.OwnerID, perms)
+		r.GET("/api/deep-assessments/:id/acceptance", h.DeepAssessmentAcceptance)
+		r.POST("/api/deep-assessments/:id/acceptance/auto-link", h.AutoLinkDeepAssessmentAcceptance)
+		r.PUT("/api/deep-assessments/:id/acceptance/:criterion", h.SaveDeepAssessmentAcceptance)
+		return r
+	}
+	writer := register(map[string]bool{"assessments:read": true, "assessments:write": true})
+	reader := register(map[string]bool{"assessments:read": true})
+
+	w := httptest.NewRecorder()
+	writer.ServeHTTP(w, httptest.NewRequest("GET", "/api/deep-assessments/"+task.ID+"/acceptance", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"has_evidence"`) || !strings.Contains(w.Body.String(), `"source":"agent"`) {
+		t.Fatalf("expected inherited single-criterion GET to backfill evidence: %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. Read-only caller cannot POST /acceptance/auto-link.
+	w = httptest.NewRecorder()
+	reader.ServeHTTP(w, httptest.NewRequest("POST", "/api/deep-assessments/"+task.ID+"/acceptance/auto-link", nil))
+	if w.Code != 403 {
+		t.Fatalf("expected 403 for read-only auto-link, got %d", w.Code)
+	}
+
+	// 3. Multi-criterion task: test assessment_acceptance agent tool + POST /acceptance/auto-link heuristic matching.
+	h2, multi := deepAssessmentFixture(t)
+	store2 := h2.deepAssessments.Store
+	if err := store2.Change(multi.ID, "", "multi", "", func(current *deepassessment.Task) error {
+		current.AcceptanceMode = deepassessment.AcceptanceModePerItem
+		current.Criteria = "验证 paybillqr 接口未授权访问\n核查 9080 端口管理后台暴露"
+		current.Steps = []deepassessment.Step{{ID: "s1", Title: "check paybillqr", Status: "running"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c1 := agentruntime.ToolCall{ID: "c-pay", Name: "httpx"}
+	if err := store2.BeginCall(multi.ID, "s1", c1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.FinishCall(c1, agentruntime.ToolResult{Content: "paybillqr 200", ExecutionID: "exec-c-pay"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.AddFact(multi.ID, &deepassessment.Fact{
+		ID: "fact:paybill", StepID: "s1", Confidence: "observed",
+		Summary: "paybillqr 接口在未登录态返回账单详情", Body: "GET /paybillqr.do?busicode=123 -> 200", Evidence: []string{"c-pay"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Planner cannot write via assessment_acceptance; Reviewer/Worker can bind using execution_id.
+	latestMulti, _ := store2.Get(multi.ID)
+	if _, err := h2.deepAssessmentRuntime.intentTool(latestMulti, "planner", agentruntime.ToolCall{
+		Name: "assessment_acceptance", Arguments: map[string]any{"criterion": float64(2), "receipt_ids": []any{"exec-c-pay"}},
+	}); err == nil {
+		t.Fatal("planner should not be allowed to write acceptance mappings")
+	}
+	if _, err := h2.deepAssessmentRuntime.intentTool(latestMulti, "reviewer", agentruntime.ToolCall{
+		Name: "assessment_acceptance", Arguments: map[string]any{"criterion": float64(2), "receipt_ids": []any{"exec-c-pay"}},
+	}); err != nil {
+		t.Fatalf("reviewer acceptance tool write failed: %v", err)
+	}
+
+	// POST /acceptance/auto-link matches criterion 1 from observed fact keywords.
+	r2 := explorationRouter(h2, multi.OwnerID, map[string]bool{"assessments:read": true, "assessments:write": true})
+	r2.POST("/api/deep-assessments/:id/acceptance/auto-link", h2.AutoLinkDeepAssessmentAcceptance)
+	w = httptest.NewRecorder()
+	r2.ServeHTTP(w, httptest.NewRequest("POST", "/api/deep-assessments/"+multi.ID+"/acceptance/auto-link", nil))
+	if w.Code != 200 {
+		t.Fatalf("auto-link failed: %d %s", w.Code, w.Body.String())
+	}
+	var res struct {
+		Linked int                            `json:"linked"`
+		Rows   []deepassessment.AcceptanceRow `json:"rows"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Linked < 1 || len(res.Rows) != 2 || res.Rows[0].Status != "has_evidence" || res.Rows[1].Status != "has_evidence" {
+		t.Fatalf("expected both criteria to have evidence after tool + auto-link: %+v", res)
+	}
+}

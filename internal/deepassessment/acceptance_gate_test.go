@@ -64,6 +64,84 @@ func TestPerItemAcceptanceFourStatesUseOneVersion(t *testing.T) {
 	}
 }
 
+func TestAgentAcceptanceAutoLinkAndManualOverrideProtection(t *testing.T) {
+	// 1. Single-criterion inherited task auto-links observed facts immediately.
+	s, inherited := fixture(t)
+	if err := s.Change(inherited.ID, "", "run", "", func(v *Task) error {
+		v.Status = "running"
+		v.Steps = []Step{{ID: "s1", Status: "running"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call := agentruntime.ToolCall{ID: "call-inh", Name: "httpx"}
+	if err := s.BeginCall(inherited.ID, "s1", call); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishCall(call, agentruntime.ToolResult{Content: "HTTP 200"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddFact(inherited.ID, &Fact{ID: "fact:inh", StepID: "s1", Confidence: "observed", Summary: "port 9080 open", Body: "200 OK", Evidence: []string{"call-inh"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.AcceptanceMatrix(mustTask(t, s, inherited.ID))
+	if err != nil || len(rows) != 1 || rows[0].Status != "has_evidence" || rows[0].Source != AcceptanceSourceAgent || len(rows[0].Facts) != 1 {
+		t.Fatalf("inherited single criterion did not auto-link observed fact: %+v %v", rows, err)
+	}
+	if gate := mustGate(t, s, inherited.ID); !gate.Legacy || gate.Blocking {
+		t.Fatalf("agent auto-link should not lock legacy gate: %+v", gate)
+	}
+
+	// 2. Per-item multi-criterion task: provisional inferred upgrades to observed, Fact.Criteria links directly, and manual lock prevents agent overwrite.
+	s2, perItem := perItemTask(t)
+	if err := s2.Change(perItem.ID, "", "step", "", func(v *Task) error {
+		v.Steps = []Step{{ID: "s", Status: "running"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c1 := agentruntime.ToolCall{ID: "r-1", Name: "fixture_probe"}
+	if err := s2.BeginCall(perItem.ID, "s", c1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.FinishCall(c1, agentruntime.ToolResult{Content: "ok", ExecutionID: "exec-r-1"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.AddFact(perItem.ID, &Fact{ID: "fact:inf", StepID: "s", Confidence: "inferred", Summary: "provisional", Body: "maybe", Evidence: []string{"r-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	current := mustTask(t, s2, perItem.ID)
+	if ok, err := s2.UpsertAgentAcceptanceMapping(current, 1, AcceptanceMapping{FactIDs: []string{"fact:inf"}}); err != nil || !ok {
+		t.Fatalf("provisional bind: %v %v", ok, err)
+	}
+	if rows, _ := s2.AcceptanceMatrix(current); rows[0].Status != "needs_review" {
+		t.Fatalf("expected provisional inferred to require review: %+v", rows[0])
+	}
+	// Observed fact on criterion 1 upgrades status to has_evidence and drops provisional inferred fact; criteria=[1,2] binds both.
+	if err := s2.AddFact(perItem.ID, &Fact{ID: "fact:obs", StepID: "s", Confidence: "observed", Summary: "confirmed", Body: "verified", Evidence: []string{"exec-r-1"}, Criteria: []int{1, 2}}); err != nil {
+		t.Fatal(err)
+	}
+	current = mustTask(t, s2, perItem.ID)
+	rows, err = s2.AcceptanceMatrix(current)
+	if err != nil || rows[0].Status != "has_evidence" || rows[1].Status != "has_evidence" || len(rows[0].Facts) != 1 || rows[0].Facts[0].ID != "fact:obs" {
+		t.Fatalf("expected both per-item criteria to be satisfied by observed fact: %+v %v", rows, err)
+	}
+	if gate := mustGate(t, s2, perItem.ID); gate.Blocking {
+		t.Fatalf("expected per-item gate to clear once agent bound observed facts: %+v", gate)
+	}
+	// Human reviewer marks criterion 1 as needs_review -> source becomes manual and blocks agent overwrite.
+	if err := s2.SaveAcceptanceMapping(current, 1, AcceptanceMapping{Revision: rows[0].Revision, FactIDs: []string{"fact:obs"}, NeedsReview: true, ReviewNote: "human check"}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s2.UpsertAgentAcceptanceMapping(current, 1, AcceptanceMapping{ReceiptIDs: []string{"exec-r-1"}, NeedsReview: false}); err != nil || ok {
+		t.Fatalf("agent overwrote manual mapping: ok=%v err=%v", ok, err)
+	}
+	rows, _ = s2.AcceptanceMatrix(current)
+	if rows[0].Source != AcceptanceSourceManual || !rows[0].NeedsReview || rows[0].Status != "needs_review" {
+		t.Fatalf("manual review lock lost: %+v", rows[0])
+	}
+}
+
 func TestLegacyAcceptanceStaysOpenUntilAMappingIsSaved(t *testing.T) {
 	s, task := fixture(t)
 	gate := mustGate(t, s, task.ID)

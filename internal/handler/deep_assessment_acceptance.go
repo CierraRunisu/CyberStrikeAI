@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cyberstrike-ai/internal/deepassessment"
+	"cyberstrike-ai/internal/security"
 	"github.com/gin-gonic/gin"
 )
 
@@ -17,12 +18,47 @@ func (h *AgentHandler) DeepAssessmentAcceptance(c *gin.Context) {
 		deepAssessmentError(c, err)
 		return
 	}
+	if !task.Archived && security.SessionHasPermission(c, "assessments:write") {
+		_, _ = store.SyncInheritedAcceptance(task)
+	}
 	matrix, err := store.AcceptanceMatrix(task)
 	if err != nil {
 		deepAssessmentError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"rows": matrix})
+}
+
+func (h *AgentHandler) AutoLinkDeepAssessmentAcceptance(c *gin.Context) {
+	store := h.deepAssessments.Store
+	task, err := store.Get(c.Param("id"))
+	if err != nil {
+		deepAssessmentError(c, err)
+		return
+	}
+	if task.Archived {
+		c.JSON(409, gin.H{"error": "请先恢复归档，再自动关联验收证据"})
+		return
+	}
+	var linked int
+	if h.deepAssessmentRuntime != nil {
+		linked, err = h.deepAssessmentRuntime.AutoLinkAcceptance(c.Request.Context(), task)
+	} else {
+		linked, err = heuristicAutoLinkAcceptance(store, task)
+	}
+	if err != nil {
+		deepAssessmentError(c, err)
+		return
+	}
+	matrix, err := store.AcceptanceMatrix(task)
+	if err != nil {
+		deepAssessmentError(c, err)
+		return
+	}
+	if h.audit != nil {
+		h.audit.RecordOK(c, "task", "deep_assessment_acceptance_auto", "自动关联验收证据", "deep_assessment", task.ID, gin.H{"linked": linked})
+	}
+	c.JSON(200, gin.H{"rows": matrix, "linked": linked})
 }
 
 func (h *AgentHandler) DeepAssessmentAcceptanceSources(c *gin.Context) {
@@ -61,6 +97,9 @@ func (h *AgentHandler) SaveDeepAssessmentAcceptance(c *gin.Context) {
 }
 
 func (h *AgentHandler) appendAcceptanceReport(c *gin.Context, task *deepassessment.Task, b *strings.Builder) error {
+	if !task.Archived && security.SessionHasPermission(c, "assessments:write") {
+		_, _ = h.deepAssessments.Store.SyncInheritedAcceptance(task)
+	}
 	matrix, err := h.deepAssessments.Store.AcceptanceMatrix(task)
 	if err != nil {
 		return err

@@ -162,6 +162,7 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
     const [rowNumber, setRowNumber] = useState(null);
     const [edit, setEdit] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [autoLinking, setAutoLinking] = useState(false);
     const [saveError, setSaveError] = useState(null);
     const linkedCriterion = useRef(null);
     const pathSeq = useRef(0);
@@ -244,6 +245,20 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
         }
     };
 
+    const autoLink = async () => {
+        if (!canWrite || autoLinking) return;
+        setAutoLinking(true);
+        try {
+            const res = await api.post(`/deep-assessments/${encodeURIComponent(id)}/acceptance/auto-link`, {});
+            toastSuccess(res?.linked > 0 ? `已自动关联 ${res.linked} 项验收证据` : '当前暂无可新增自动关联的证据');
+            await resource.reload();
+        } catch (error) {
+            toastError(error, '自动关联验收证据失败');
+        } finally {
+            setAutoLinking(false);
+        }
+    };
+
     const loadPath = async () => {
         if (!row) return;
         const seq = ++pathSeq.current;
@@ -277,8 +292,14 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
         {
             title: t('deepAssessments.status', null, '状态'),
             dataIndex: 'status',
-            width: 120,
-            render: value => <Tag color={ACCEPTANCE_COLOR[value] || 'grey'} shape="circle">{acceptanceText(t, value)}</Tag>
+            width: 165,
+            render: (value, record) => (
+                <Space spacing={4}>
+                    <Tag color={ACCEPTANCE_COLOR[value] || 'grey'} shape="circle">{acceptanceText(t, value)}</Tag>
+                    {record.source === 'agent' ? <Tag size="small" color="cyan">自动</Tag> : null}
+                    {record.source === 'manual' ? <Tag size="small" color="blue">人工</Tag> : null}
+                </Space>
+            )
         },
         {
             title: '事实',
@@ -306,9 +327,14 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
             <StatGrid metrics={metrics} columns={4} />
             <SectionCard
                 title={t('deepAssessments.acceptance', null, '验收证据')}
-                description="状态反映证据关联情况，验收结论由审阅人核对；观察事实需有本意图的原始成功回执。"
+                description="Agent 执行与验收阶段会自动关联观察事实与原始成功回执；审阅人也可随时核对或调整（人工保存后不再被自动覆盖）。"
                 extra={(
                     <Space>
+                        {canWrite ? (
+                            <Button size="small" theme="light" onClick={autoLink} loading={autoLinking} disabled={autoLinking || resource.loading}>
+                                自动关联证据
+                            </Button>
+                        ) : null}
                         <Button size="small" onClick={() => resource.reload()} loading={resource.loading}>刷新</Button>
                         <Button size="small" onClick={() => setSourcesOpen(true)}>浏览证据来源</Button>
                     </Space>
@@ -362,6 +388,7 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
                             items={[
                                 { label: '验收条件', value: <Paragraph className="assessment-pre">{row.text || '—'}</Paragraph> },
                                 { label: t('deepAssessments.status', null, '状态'), value: <Tag color={ACCEPTANCE_COLOR[row.status] || 'grey'}>{acceptanceText(t, row.status)}</Tag> },
+                                { label: '关联来源', value: row.source === 'agent' ? 'Agent 自动关联' : row.source === 'manual' ? '人工审阅锁定' : '未关联' },
                                 { label: '复核说明', value: row.review_note || '—' },
                                 { label: '人工标记待复核', value: row.needs_review ? '是' : '否' }
                             ]}
