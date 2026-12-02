@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Banner, Button, Checkbox, Input, InputNumber, Radio, RadioGroup, Select, Space, Tabs, TabPane, Tag, TextArea, Typography
+    Banner, Button, Checkbox, Input, InputNumber, Radio, RadioGroup, Select, Space, Spin, Tabs, TabPane, Tag, TextArea, Typography
 } from '@douyinfe/semi-ui';
 import { IconBolt, IconCheckCircleStroked, IconExternalOpen, IconPlay, IconRefresh, IconStop } from '@douyinfe/semi-icons';
 import { useT } from '../../lib/i18n';
-import { CopyButton, Drawer, JsonViewer, KeyValueList, toastError, toastSuccess } from '../../components/ui';
+import { CopyButton, Drawer, ErrorBanner, JsonViewer, KeyValueList, toastError, toastSuccess } from '../../components/ui';
 import {
     driverLabel, pluginApi, pluginErrorText, starterManifestTemplate, stateColor, stateLabel, streamPluginLogs
 } from './api';
@@ -12,7 +12,7 @@ import {
 const { Text, Paragraph } = Typography;
 
 export function PlanApprovalDrawer({
-    planResponse, channels, visible, canUseAgent, onCancel, onConfirmed, onAskAgentDriverFix
+    planResponse, reviewEntry, reviewError, onRetry, channels, visible, canUseAgent, onCancel, onConfirmed, onAskAgentDriverFix
 }) {
     const t = useT();
     const [autoBindLLM, setAutoBindLLM] = useState(true);
@@ -32,6 +32,7 @@ export function PlanApprovalDrawer({
     const artifact = plan?.artifact;
     const effectiveProbe = liveProbe || planResponse?.driver_probe || null;
     const driverUnavailable = Boolean(effectiveProbe && !effectiveProbe.available);
+    const canConfirm = Boolean(plan?.id && planResponse?.plan_digest && planResponse.can_confirm && !driverUnavailable);
     const llmDeclared = Boolean(manifest?.llm?.bindings?.length);
     const defaultChannel = useMemo(
         () => (channels || []).find(ch => ch.is_default) || (channels || [])[0] || null,
@@ -66,7 +67,7 @@ export function PlanApprovalDrawer({
     };
 
     const handleConfirm = async () => {
-        if (!plan || !planResponse?.plan_digest) return;
+        if (!canConfirm || submitting) return;
         setSubmitting(true);
         try {
             const op = await pluginApi.install({
@@ -96,7 +97,7 @@ export function PlanApprovalDrawer({
                         theme="solid"
                         type="primary"
                         loading={submitting}
-                        disabled={!planResponse?.can_confirm || driverUnavailable}
+                        disabled={!canConfirm}
                         onClick={handleConfirm}
                     >
                         {driverUnavailable
@@ -106,6 +107,21 @@ export function PlanApprovalDrawer({
                 </Space>
             }
         >
+            {reviewEntry && (
+                <div className="cs-ph-drawer-stack">
+                    <KeyValueList columns={2} items={[
+                        { label: t('pluginHub.pluginTitle', null, '插件应用'), value: reviewEntry.title || reviewEntry.id },
+                        { label: t('pluginHub.repository', null, '原作者仓库'), value: <span className="cs-ph-mono">{reviewEntry.repository}</span> }
+                    ]} />
+                    {reviewError ? (
+                        <ErrorBanner error={reviewError} onRetry={onRetry} />
+                    ) : (
+                        <div role="status">
+                            <Space><Spin size="small" />{t('pluginHub.preparingReview', null, '正在生成安装计划…')}</Space>
+                        </div>
+                    )}
+                </div>
+            )}
             {plan && manifest && (
                 <div className="cs-ph-drawer-stack">
                     {driverUnavailable && (

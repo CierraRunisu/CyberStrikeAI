@@ -156,7 +156,10 @@ export const pluginApi = {
         repository: repository.trim(),
         revision: (revision || '').trim()
     }),
-    createPlan: payload => api.post('/plugins/install-plans', payload),
+    createPlan: (payload, options) => api.post('/plugins/install-plans', payload, options),
+    createCatalogPlan: (id, options) => pluginApi.createPlan({
+        catalog_id: id, driver: 'auto', isolation: 'standard'
+    }, options),
     install: ({ planId, planDigest, autoBindLLM }) => api.post('/plugins/installs', {
         kind: 'install',
         plan_id: planId,

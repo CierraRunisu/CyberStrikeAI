@@ -42,8 +42,11 @@ export default function PluginHubPage() {
     const [addCatalogOpen, setAddCatalogOpen] = useState(false);
     const [restoringCatalog, setRestoringCatalog] = useState(false);
     const [probesOpen, setProbesOpen] = useState(false);
-    const [planState, setPlanState] = useState(null);
-    const [catalogActions, setCatalogActions] = useState(() => new Map());
+    const [planDialog, setPlanDialog] = useState(null);
+    const planResponse = planDialog?.response;
+    const reviewController = planDialog?.controller;
+    useEffect(() => () => reviewController?.abort(), [reviewController]);
+    const [pendingInstalls, setPendingInstalls] = useState(() => new Set());
     const [detailTarget, setDetailTarget] = useState(null);
     const [activeOp, setActiveOp] = useState(null);
     const [busyInstallId, setBusyInstallId] = useState('');
@@ -146,23 +149,32 @@ export default function PluginHubPage() {
         }
     }, [activeOp, autoOpenTarget, canUse, installs, openApp]);
 
-    const handleCatalogInstall = async (entry, { reviewOnly = false } = {}) => {
-        if (catalogActions.has(entry.id)) return;
+    const reviewCatalogPlan = async entry => {
+        const pending = { entry, controller: new AbortController() };
+        setPlanDialog(pending);
+        try {
+            const response = await pluginApi.createCatalogPlan(entry.id, { signal: pending.controller.signal });
+            setPlanDialog(current => current === pending ? { response } : current);
+        } catch (err) {
+            if (pending.controller.signal.aborted) return;
+            const error = pluginErrorText(t, err, t('pluginHub.createPlanFailed', null, '生成安装计划失败'));
+            setPlanDialog(current => current === pending ? { entry, error } : current);
+        }
+    };
+
+    const handleCatalogInstall = async entry => {
+        if (pendingInstalls.has(entry.id)) return;
         if (entry.availability !== 'plan_available') {
             setImportInitialEntry({ repository: entry.repository, revision: entry.revision || '' });
             setImportOpen(true);
             return;
         }
-        setCatalogActions(current => new Map(current).set(entry.id, reviewOnly ? 'review' : 'install'));
+        setPendingInstalls(current => new Set(current).add(entry.id));
         try {
-            const planRes = await pluginApi.createPlan({
-                catalog_id: entry.id,
-                driver: 'auto',
-                isolation: 'standard'
-            });
+            const planRes = await pluginApi.createCatalogPlan(entry.id);
             const driverUnavailable = Boolean(planRes?.driver_probe && !planRes.driver_probe.available);
-            if (reviewOnly || !planRes?.can_confirm || driverUnavailable || !planRes?.plan?.id || !planRes?.plan_digest) {
-                setPlanState(planRes);
+            if (!planRes?.can_confirm || driverUnavailable || !planRes?.plan?.id || !planRes?.plan_digest) {
+                setPlanDialog(current => current ?? { response: planRes });
                 return;
             }
             const llmDeclared = Boolean(planRes.manifest?.llm?.bindings?.length);
@@ -188,8 +200,8 @@ export default function PluginHubPage() {
         } catch (err) {
             toastError(pluginErrorText(t, err, t('pluginHub.createPlanFailed', null, '生成安装计划失败')));
         } finally {
-            setCatalogActions(current => {
-                const next = new Map(current);
+            setPendingInstalls(current => {
+                const next = new Set(current);
                 next.delete(entry.id);
                 return next;
             });
@@ -242,7 +254,7 @@ export default function PluginHubPage() {
         });
         queueAgentHandoff({ prompt, autoSend: true });
         setProbesOpen(false);
-        setPlanState(null);
+        setPlanDialog(null);
         toastSuccess(t('pluginHub.handoffToAgent', null, '已将安装任务交给 CSAI Agent，正在跳转对话工作台…'));
         navigate('/chat');
     }, [navigate, probesRes.data?.arch, probesRes.data?.os, t]);
@@ -636,12 +648,11 @@ export default function PluginHubPage() {
                             ) : filteredCatalog.map(entry => {
                                 const existing = installs.find(i => i.plugin_id === entry.id);
                                 const oneClick = entry.availability === 'plan_available';
-                                const action = catalogActions.get(entry.id);
-                                const isReviewing = action === 'review';
+                                const isReviewing = Boolean(reviewController && planDialog.entry.id === entry.id);
                                 const reviewLabel = isReviewing
                                     ? t('pluginHub.preparingReview', null, '正在生成安装计划…')
                                     : t('pluginHub.reviewPlanTooltip', null, '审阅安装计划与制品 SHA-256');
-                                const isAutoInstalling = action === 'install' ||
+                                const isAutoInstalling = pendingInstalls.has(entry.id) ||
                                     autoOpenTarget?.pluginId === entry.id ||
                                     Boolean(existing && (busyInstallId === existing.id || ['installing', 'starting'].includes(existing.observed_state)));
                                 return (
@@ -704,7 +715,7 @@ export default function PluginHubPage() {
                                                             aria-busy={isReviewing}
                                                             loading={isReviewing}
                                                             disabled={isAutoInstalling}
-                                                            onClick={() => handleCatalogInstall(entry, { reviewOnly: true })}
+                                                            onClick={() => reviewCatalogPlan(entry)}
                                                         />
                                                     </Tooltip>
                                                 )}
@@ -774,21 +785,24 @@ export default function PluginHubPage() {
                 onPlanReady={res => {
                     setImportOpen(false);
                     setImportInitialEntry(null);
-                    setPlanState(res);
+                    setPlanDialog({ response: res });
                 }}
             />
 
             <PlanApprovalDrawer
-                planResponse={planState}
+                planResponse={planResponse}
+                reviewEntry={planDialog?.entry}
+                reviewError={planDialog?.error}
+                onRetry={() => reviewCatalogPlan(planDialog.entry)}
                 channels={channels}
-                visible={Boolean(planState)}
+                visible={Boolean(planDialog)}
                 canUseAgent={canUseAgent}
-                onCancel={() => setPlanState(null)}
+                onCancel={() => setPlanDialog(null)}
                 onAskAgentDriverFix={askAgentFixDriver}
                 onConfirmed={op => {
-                    const title = planState?.manifest?.metadata?.title || planState?.manifest?.metadata?.id || op?.install_id;
-                    const pluginId = planState?.manifest?.metadata?.id || '';
-                    setPlanState(null);
+                    const title = planResponse?.manifest?.metadata?.title || planResponse?.manifest?.metadata?.id || op?.install_id;
+                    const pluginId = planResponse?.manifest?.metadata?.id || '';
+                    setPlanDialog(null);
                     setActiveOp(op);
                     if (canUse && op?.install_id) {
                         setAutoOpenTarget({ installId: op.install_id, pluginId, title });
