@@ -220,7 +220,7 @@ export default function TasksPage() {
             render: (value, record) => (
                 <Text size="small">
                     {value === 'cron'
-                        ? `Cron · ${record.cronExpr || ''}`
+                        ? `Cron · ${record.cronExpr || ''}${record.scheduleEnabled === false ? '（已暂停）' : ''}`
                         : t('batchImportModal.scheduleModeManual', null, '手工执行')}
                 </Text>
             )

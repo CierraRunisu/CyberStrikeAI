@@ -1,12 +1,13 @@
 /** 工作流新建 / 编辑：元数据 + graph JSON 文本域（校验、格式化、模板）。 */
 import { useEffect, useMemo, useState } from 'react';
-import { Banner, Button, Checkbox, Input, InputNumber, Space, TextArea, Typography } from '@douyinfe/semi-ui';
+import { Banner, Button, Checkbox, Input, InputNumber, Space, Table, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
 import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
 import { Drawer, toastError, toastSuccess } from '../../components/ui';
 import RecordGraph from '../graph/RecordGraph';
-import { GRAPH_TEMPLATE, NODE_TYPES, errText, graphSummary } from './helpers';
+import WorkflowAiModal from './ai-draft-modal';
+import { GRAPH_TEMPLATE, NODE_TYPES, NODE_TYPE_LABEL, errText, graphSummary } from './helpers';
 
 const { Text } = Typography;
 
@@ -14,21 +15,29 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 const EMPTY = { id: '', name: '', description: '', version: 1, enabled: true, graph: '' };
 
-export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved }) {
+export default function WorkflowFormModal({ visible, workflow, draft, onCancel, onSaved }) {
     const t = useT();
     const { hasPermission } = useAuth();
     const canValidate = hasPermission('workflow:execute');
+    const canWrite = hasPermission('workflow:write');
 
     const [form, setForm] = useState(EMPTY);
     const [saving, setSaving] = useState(false);
     const [validating, setValidating] = useState(false);
+    const [dryRunning, setDryRunning] = useState(false);
+    const [dryRunResult, setDryRunResult] = useState(null);
+    const [aiVisible, setAiVisible] = useState(false);
     const [check, setCheck] = useState(null);
 
     const editing = Boolean(workflow?.id);
 
     useEffect(() => {
-        if (!visible) return;
+        if (!visible) {
+            setAiVisible(false);
+            return;
+        }
         setCheck(null);
+        setDryRunResult(null);
         setSaving(false);
         if (workflow) {
             let graphText = workflow.graph_json || '';
@@ -45,16 +54,45 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
             });
             return;
         }
+        if (draft?.graph) {
+            setForm({
+                id: draft.meta?.id || '',
+                name: draft.meta?.name || '',
+                description: draft.meta?.description || '',
+                version: 1,
+                enabled: draft.meta?.enabled !== false,
+                graph: JSON.stringify(draft.graph, null, 2)
+            });
+            return;
+        }
         setForm({ ...EMPTY, graph: JSON.stringify(GRAPH_TEMPLATE, null, 2) });
-    }, [visible, workflow]);
+    }, [visible, workflow, draft]);
 
     const update = patch => setForm(prev => ({ ...prev, ...patch }));
 
     const summary = useMemo(() => graphSummary(form.graph), [form.graph]);
     const savePositions = positions => {
-        const graph = JSON.parse(form.graph);
-        graph.nodes = graph.nodes.map(node => positions.has(node?.id) ? { ...node, position: positions.get(node.id) } : node);
-        update({ graph: JSON.stringify(graph, null, 2) });
+        try {
+            const graph = JSON.parse(form.graph);
+            graph.nodes = (graph.nodes || []).map(node => positions.has(node?.id) ? { ...node, position: positions.get(node.id) } : node);
+            update({ graph: JSON.stringify(graph, null, 2) });
+        } catch (error) { /* ignore invalid JSON */ }
+    };
+
+    const applyAiDraft = result => {
+        if (!result?.graph) return;
+        setAiVisible(false);
+        setCheck(null);
+        setDryRunResult(null);
+        setForm(prev => ({
+            ...prev,
+            id: editing ? prev.id : (result.meta?.id || prev.id),
+            name: result.meta?.name || prev.name,
+            description: result.meta?.description || prev.description,
+            enabled: result.meta?.enabled !== false,
+            graph: JSON.stringify(result.graph, null, 2)
+        }));
+        toastSuccess(t('workflows.ai.applied', null, '已生成工作流草稿，请检查后保存。'));
     };
 
     const format = () => {
@@ -92,6 +130,34 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
             setCheck({ type: 'danger', text: errText(error, t('workflows.validation.serverFailed', null, '后端图校验失败')) });
         } finally {
             setValidating(false);
+        }
+    };
+
+    const dryRun = async () => {
+        if (!form.graph.trim()) {
+            setCheck({ type: 'danger', text: t('workflows.validation.serverFailed', null, '图定义不能为空') });
+            return;
+        }
+        let parsed;
+        try {
+            parsed = JSON.parse(form.graph);
+        } catch (error) {
+            setCheck({ type: 'danger', text: `JSON 解析失败：${errText(error, '')}` });
+            return;
+        }
+        setDryRunning(true);
+        setCheck(null);
+        try {
+            const response = await api.post('/workflows/dry-run', {
+                graph: parsed,
+                inputs: { message: 'ping', target: 'example.com' }
+            });
+            setDryRunResult(response?.result || response || {});
+            toastSuccess(t('workflows.dryRunDone', null, '试运行完成'));
+        } catch (error) {
+            setCheck({ type: 'danger', text: errText(error, t('workflows.dryRunFailed', null, '试运行失败')) });
+        } finally {
+            setDryRunning(false);
         }
     };
 
@@ -215,6 +281,11 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
                     onChange={value => { update({ graph: value }); setCheck(null); }}
                 />
                 <Space wrap>
+                    {canWrite && (
+                        <Button size="small" type="secondary" onClick={() => setAiVisible(true)}>
+                            {t('workflows.ai.generate', null, '生成草稿')}
+                        </Button>
+                    )}
                     <Button size="small" onClick={format}>{t('projects.formatJson', null, '格式化')}</Button>
                     <Button size="small" onClick={insertTemplate}>插入最小模板</Button>
                     <Button
@@ -226,11 +297,43 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
                     >
                         {t('workflows.validate', null, '校验图定义')}
                     </Button>
+                    <Button
+                        size="small"
+                        loading={dryRunning}
+                        disabled={!canValidate}
+                        title={canValidate ? '' : '需要 workflow:execute 权限'}
+                        onClick={dryRun}
+                    >
+                        {t('workflows.dryRun', null, '试运行')}
+                    </Button>
                     <Text type="tertiary" size="small">
                         节点类型：{NODE_TYPES.map(item => item.label).join(' / ')}
                     </Text>
                 </Space>
             </div>
+
+            {dryRunResult ? (
+                <div className="workflow-dryrun-box">
+                    <Space style={{ justifyContent: 'space-between', width: '100%' }}>
+                        <Text strong size="small">{t('workflows.dryRunTrace', null, '试运行轨迹')}</Text>
+                        <Button size="small" theme="borderless" onClick={() => setDryRunResult(null)}>
+                            {t('common.close', null, '关闭')}
+                        </Button>
+                    </Space>
+                    <Table
+                        size="small"
+                        pagination={false}
+                        rowKey={(row, idx) => row.nodeId || String(idx)}
+                        dataSource={Array.isArray(dryRunResult.trace) ? dryRunResult.trace : []}
+                        columns={[
+                            { title: '节点', dataIndex: 'nodeId', width: 140, render: v => <code>{v || '—'}</code> },
+                            { title: '类型', dataIndex: 'type', width: 88, render: v => <Tag size="small" color="blue" type="light">{NODE_TYPE_LABEL[v] || v || '—'}</Tag> },
+                            { title: '名称', dataIndex: 'label', render: v => v || '—' },
+                            { title: '状态', dataIndex: 'status', width: 96, render: v => <Tag size="small" color={v === 'failed' ? 'red' : 'green'}>{v || 'completed'}</Tag> }
+                        ]}
+                    />
+                </div>
+            ) : null}
 
             {check ? (
                 <Banner
@@ -241,6 +344,12 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
                     style={{ marginTop: 12 }}
                 />
             ) : null}
+
+            <WorkflowAiModal
+                visible={aiVisible}
+                onCancel={() => setAiVisible(false)}
+                onApply={applyAiDraft}
+            />
         </Drawer>
     );
 }

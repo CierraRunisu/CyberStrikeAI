@@ -15,6 +15,7 @@ import WorkflowFormModal from './workflow-form';
 import WorkflowDetailDrawer from './workflow-detail';
 import RunsPanel from './runs-panel';
 import PackageImportModal from './package-import';
+import WorkflowAiModal from './ai-draft-modal';
 import { graphSummary, errText, errorProp } from './helpers';
 import './page.css';
 
@@ -45,7 +46,8 @@ export default function WorkflowsPage() {
     const [search, setSearch] = useState('');
     const debounced = useDebounced(search, 250);
     const [includeDisabled, setIncludeDisabled] = useState(true);
-    const [formState, setFormState] = useState({ visible: false, workflow: null });
+    const [formState, setFormState] = useState({ visible: false, workflow: null, draft: null });
+    const [aiVisible, setAiVisible] = useState(false);
     const [importVisible, setImportVisible] = useState(false);
     const [rev, setRev] = useState(0);
 
@@ -209,10 +211,13 @@ export default function WorkflowsPage() {
                         <Button icon={<IconRefresh />} theme="borderless" loading={overview.loading} onClick={refresh}>
                             {t('common.refresh', null, '刷新')}
                         </Button>
+                        <Button disabled={!canWrite} onClick={() => setAiVisible(true)}>
+                            {t('workflows.ai.open', null, '用自然语言创建')}
+                        </Button>
                         <Button disabled={!canWrite} onClick={() => setImportVisible(true)}>
                             {t('workflows.package.importLocal', null, '导入本地包')}
                         </Button>
-                        <Button type="primary" icon={<IconPlus />} disabled={!canWrite} onClick={() => setFormState({ visible: true, workflow: null })}>
+                        <Button type="primary" icon={<IconPlus />} disabled={!canWrite} onClick={() => setFormState({ visible: true, workflow: null, draft: null })}>
                             {t('workflows.newGraph', null, '新建工作流')}
                         </Button>
                     </Space>
@@ -269,11 +274,22 @@ export default function WorkflowsPage() {
             <WorkflowFormModal
                 visible={formState.visible}
                 workflow={formState.workflow}
-                onCancel={() => setFormState({ visible: false, workflow: null })}
+                draft={formState.draft}
+                onCancel={() => setFormState({ visible: false, workflow: null, draft: null })}
                 onSaved={saved => {
-                    setFormState({ visible: false, workflow: null });
+                    setFormState({ visible: false, workflow: null, draft: null });
                     refresh();
                     if (saved?.id) navigate(saved.id, 'list');
+                }}
+            />
+
+            <WorkflowAiModal
+                visible={aiVisible}
+                onCancel={() => setAiVisible(false)}
+                onApply={result => {
+                    setAiVisible(false);
+                    setFormState({ visible: true, workflow: null, draft: result });
+                    toastSuccess(t('workflows.ai.applied', null, '已生成工作流草稿，请检查后保存。'));
                 }}
             />
 

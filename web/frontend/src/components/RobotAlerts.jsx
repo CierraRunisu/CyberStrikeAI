@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Select, Space, Switch, Typography } from '@douyinfe/semi-ui';
+import { Button, Select, Space, Switch, Tag, Typography } from '@douyinfe/semi-ui';
 import { useResource } from './hooks';
 import { CopyButton, ErrorBanner, confirmAction, toastError, toastSuccess } from './ui';
 import { api } from '../lib/http';
@@ -16,10 +16,15 @@ export default function RobotAlerts() {
     const [code, setCode] = useState(null);
     const [busy, setBusy] = useState(false);
     const subscription = alerts.data?.subscription;
-    const issueCode = async () => {
+    const issueCode = async alertsOnly => {
         setBusy(true);
         try {
-            setCode(await api.post('/auth/robot-binding-code', undefined, { query: { purpose: 'alerts' } }));
+            const issued = await api.post(
+                '/auth/robot-binding-code',
+                undefined,
+                alertsOnly ? { query: { purpose: 'alerts' } } : undefined
+            );
+            setCode({ ...issued, alertsOnly: Boolean(alertsOnly) });
         } catch (error) { toastError(error); }
         finally { setBusy(false); }
     };
@@ -59,15 +64,32 @@ export default function RobotAlerts() {
             </Space>
             {!alerts.data.delivery_ready && <Typography.Text type="tertiary">{t('vulnerabilityPage.alertNoBinding')}</Typography.Text>}
         </>}
-        {(bindings.data?.bindings || []).map(binding => <Space key={binding.id}>
+        {(bindings.data?.bindings || []).map(binding => <Space key={binding.id} wrap>
             <Typography.Text>{binding.platform} · {binding.external_user_hint}</Typography.Text>
+            <Tag size="small" color={binding.alerts_only ? 'amber' : 'blue'}>
+                {binding.alerts_only ? '仅接收提醒' : '完整权限'}
+            </Tag>
             <Button size="small" onClick={() => unbind(binding)}>{t('robotAlerts.unbind')}</Button>
         </Space>)}
-        <Button disabled={busy} onClick={issueCode}>{t('vulnerabilityPage.alertBindAction')}</Button>
+        <Space wrap>
+            <Button disabled={busy} onClick={() => issueCode(true)}>
+                {t('vulnerabilityPage.alertBindAction', null, '绑定接收账号')}
+            </Button>
+            <Button type="primary" disabled={busy} onClick={() => issueCode(false)}>
+                绑定机器人账号
+            </Button>
+        </Space>
         {code && <div>
             <p>{t('robotAlerts.instructions', { code: code.code })}</p>
-            <CopyButton text={code.code} />
-            <Typography.Text type="tertiary">{t('robotAlerts.expires', { time: formatDateTime(code.expires_at, lang) })}</Typography.Text>
+            <Space wrap>
+                <CopyButton text={code.code} />
+                <Tag size="small" color={code.alertsOnly ? 'amber' : 'blue'}>
+                    {code.alertsOnly ? '仅接收漏洞提醒' : '继承当前用户 RBAC 权限'}
+                </Tag>
+            </Space>
+            <div>
+                <Typography.Text type="tertiary">{t('robotAlerts.expires', { time: formatDateTime(code.expires_at, lang) })}</Typography.Text>
+            </div>
         </div>}
     </Space>;
 }

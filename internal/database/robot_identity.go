@@ -18,6 +18,7 @@ type RobotUserBinding struct {
 	ExternalUserID string    `json:"externalUserId"`
 	RBACUserID     string    `json:"rbacUserId"`
 	Enabled        bool      `json:"enabled"`
+	AlertsOnly     bool      `json:"alertsOnly"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`
 }
@@ -142,7 +143,7 @@ func (db *DB) ResolveRobotRBACAccess(platform, externalUserID string) (*RBACAcce
 
 func (db *DB) ListRobotUserBindings(userID string) ([]RobotUserBinding, error) {
 	rows, err := db.Query(`
-		SELECT id, platform, external_user_id, rbac_user_id, enabled, created_at, updated_at
+		SELECT id, platform, external_user_id, rbac_user_id, enabled, alerts_only, created_at, updated_at
 		FROM robot_user_bindings WHERE rbac_user_id = ? ORDER BY updated_at DESC
 	`, strings.TrimSpace(userID))
 	if err != nil {
@@ -152,12 +153,13 @@ func (db *DB) ListRobotUserBindings(userID string) ([]RobotUserBinding, error) {
 	var out []RobotUserBinding
 	for rows.Next() {
 		var b RobotUserBinding
-		var enabled int
+		var enabled, alertsOnly int
 		var createdAt, updatedAt string
-		if err := rows.Scan(&b.ID, &b.Platform, &b.ExternalUserID, &b.RBACUserID, &enabled, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.Platform, &b.ExternalUserID, &b.RBACUserID, &enabled, &alertsOnly, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		b.Enabled = enabled != 0
+		b.AlertsOnly = alertsOnly != 0
 		b.CreatedAt = parseDBTime(createdAt)
 		b.UpdatedAt = parseDBTime(updatedAt)
 		out = append(out, b)

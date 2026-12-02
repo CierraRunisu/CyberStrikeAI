@@ -1821,7 +1821,7 @@ func (h *RobotHandler) ListMyRobotBindings(c *gin.Context) {
 		sum := sha256.Sum256([]byte(binding.ExternalUserID))
 		items = append(items, gin.H{
 			"id": binding.ID, "platform": binding.Platform, "external_user_hint": fmt.Sprintf("%x", sum[:4]),
-			"enabled": binding.Enabled, "created_at": binding.CreatedAt, "updated_at": binding.UpdatedAt,
+			"enabled": binding.Enabled, "alerts_only": binding.AlertsOnly, "created_at": binding.CreatedAt, "updated_at": binding.UpdatedAt,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"bindings": items})

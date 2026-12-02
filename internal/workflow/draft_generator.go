@@ -24,6 +24,7 @@ type DraftOptions struct {
 	IncludeObjective bool `json:"include_objective"`
 	AllowSchedule    bool `json:"allow_schedule"`
 	AllowHighRisk    bool `json:"allow_high_risk"`
+	AllowFallback    bool `json:"allow_fallback,omitempty"`
 }
 
 type DraftRequest struct {
@@ -56,12 +57,13 @@ type DraftAudit struct {
 }
 
 type DraftResult struct {
-	Graph        *graphDef         `json:"graph"`
-	Meta         DraftMeta         `json:"meta"`
-	Generator    string            `json:"generator"`
-	Audit        DraftAudit        `json:"audit"`
-	Capabilities []DraftCapability `json:"capabilities,omitempty"`
-	Stats        map[string]int    `json:"stats"`
+	Graph          *graphDef         `json:"graph"`
+	Meta           DraftMeta         `json:"meta"`
+	Generator      string            `json:"generator"`
+	FallbackReason string            `json:"fallback_reason,omitempty"`
+	Audit          DraftAudit        `json:"audit"`
+	Capabilities   []DraftCapability `json:"capabilities,omitempty"`
+	Stats          map[string]int    `json:"stats"`
 }
 
 type llmDraftEnvelope struct {
@@ -200,7 +202,10 @@ func GenerateDraftFromNaturalLanguage(ctx context.Context, req DraftRequest) (*D
 			"reviewer":       "human",
 			"join_strategy":  "all_merge",
 		}, 0)
-		builder.connect(previous, approval, "", nil)
+		builder.connect(previous, approval, branchLabel(previous, openConditionID), branchConfig(previous, openConditionID, true))
+		if previous == openConditionID {
+			openConditionID = ""
+		}
 		previous = approval
 		insertedHITL = true
 	}

@@ -189,8 +189,18 @@ func (h *WorkflowHandler) GenerateDraft(c *gin.Context) {
 		llmErr = errors.New("工作流生成器未加载平台 AI 配置")
 	}
 	if llmErr != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "大模型生成失败: " + llmErr.Error()})
-		return
+		if req.Options.AllowFallback {
+			fallback, fbErr := workflowrunner.GenerateDraftFromNaturalLanguage(c.Request.Context(), draftReq)
+			if fbErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fbErr.Error()})
+				return
+			}
+			fallback.FallbackReason = llmErr.Error()
+			result = fallback
+		} else {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "大模型生成失败: " + llmErr.Error()})
+			return
+		}
 	}
 	if h.audit != nil {
 		h.audit.RecordOK(c, "workflow", "generate_draft", "自然语言生成工作流草稿", "", "", map[string]interface{}{

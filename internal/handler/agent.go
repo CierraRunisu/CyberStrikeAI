@@ -2232,8 +2232,9 @@ func (h *AgentHandler) UpdateBatchQueueSchedule(c *gin.Context) {
 		return
 	}
 	var req struct {
-		ScheduleMode string `json:"scheduleMode"`
-		CronExpr     string `json:"cronExpr"`
+		ScheduleMode    string `json:"scheduleMode"`
+		CronExpr        string `json:"cronExpr"`
+		ScheduleEnabled *bool  `json:"scheduleEnabled,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -2255,7 +2256,13 @@ func (h *AgentHandler) UpdateBatchQueueSchedule(c *gin.Context) {
 		next := schedule.Next(time.Now())
 		nextRunAt = &next
 	}
+	wasCron := queue.ScheduleMode == "cron"
 	h.batchTaskManager.UpdateQueueSchedule(queueID, scheduleMode, cronExpr, nextRunAt)
+	if req.ScheduleEnabled != nil {
+		h.batchTaskManager.SetScheduleEnabled(queueID, *req.ScheduleEnabled)
+	} else if scheduleMode == "cron" && !wasCron {
+		h.batchTaskManager.SetScheduleEnabled(queueID, true)
+	}
 	updated, _ := h.batchTaskManager.GetBatchQueue(queueID)
 	c.JSON(http.StatusOK, gin.H{"queue": updated})
 }
@@ -2263,7 +2270,8 @@ func (h *AgentHandler) UpdateBatchQueueSchedule(c *gin.Context) {
 // SetBatchQueueScheduleEnabled 开启/关闭 Cron 自动调度（手工执行不受影响）
 func (h *AgentHandler) SetBatchQueueScheduleEnabled(c *gin.Context) {
 	queueID := c.Param("queueId")
-	if _, exists := h.batchTaskManager.GetBatchQueue(queueID); !exists {
+	existing, exists := h.batchTaskManager.GetBatchQueue(queueID)
+	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "队列不存在"})
 		return
 	}
@@ -2273,6 +2281,15 @@ func (h *AgentHandler) SetBatchQueueScheduleEnabled(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if req.ScheduleEnabled && existing.ScheduleMode == "cron" && strings.TrimSpace(existing.CronExpr) != "" {
+		now := time.Now()
+		if existing.NextRunAt == nil || !existing.NextRunAt.After(now) {
+			if schedule, err := h.batchCronParser.Parse(strings.TrimSpace(existing.CronExpr)); err == nil {
+				next := schedule.Next(now)
+				h.batchTaskManager.UpdateQueueSchedule(queueID, "cron", existing.CronExpr, &next)
+			}
+		}
 	}
 	if !h.batchTaskManager.SetScheduleEnabled(queueID, req.ScheduleEnabled) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "队列不存在"})

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { read, utils, write } from 'xlsx';
 import { test, expect, visit, label, UI_PERMISSIONS, CONVERSATION, VULNERABILITY } from './fixtures.mjs';
 
-test.use({ appPermissions: [...UI_PERMISSIONS, 'files:write', 'asset:write', 'knowledge:write', 'attackchain:read', 'tasks:write', 'workflow:write'] });
+test.use({ appPermissions: [...UI_PERMISSIONS, 'files:write', 'asset:write', 'knowledge:write', 'attackchain:read', 'attackchain:write', 'tasks:write', 'workflow:write', 'workflow:execute'] });
 
 async function downloaded(page, activate) {
     const [download] = await Promise.all([page.waitForEvent('download'), activate()]);
@@ -188,4 +188,150 @@ test('a reviewed conversation graph exports valid SVG and PNG', async ({ page, m
     expect(svg.data.toString()).toContain('起点');
     const png = await downloaded(page, () => page.getByRole('button', { name: 'PNG', exact: true }).click());
     expect(png.data.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+});
+
+test('natural language workflow draft generation renders onto canvas, dry-runs, and saves', async ({ page, mockApi }) => {
+    const draftGraph = {
+        nodes: [
+            { id: 'start-1', type: 'start', label: '开始', position: { x: 120, y: 150 }, config: { input_keys: 'message, target' } },
+            { id: 'tool-2', type: 'tool', label: '端口扫描', position: { x: 330, y: 150 }, config: { tool_name: 'nmap', arguments: '{"target":"{{inputs.target}}"}', timeout_seconds: '120', output_key: 'nmap_result', join_strategy: 'all_merge' } },
+            { id: 'output-3', type: 'output', label: '输出报告', position: { x: 540, y: 150 }, config: { output_key: 'result', source_binding: { from: 'previous', field: 'output' }, join_strategy: 'all_merge' } }
+        ],
+        edges: [
+            { id: 'edge-1', source: 'start-1', target: 'tool-2', label: '' },
+            { id: 'edge-2', source: 'tool-2', target: 'output-3', label: '' }
+        ],
+        config: { schema_version: 1, generated_by: 'llm', objective: '对目标做端口扫描并输出报告' }
+    };
+    mockApi.respond('GET', '/api/workflows', { json: { workflows: [] } });
+    mockApi.respond('POST', '/api/workflows/generate-draft', {
+        json: {
+            result: {
+                generator: 'llm',
+                meta: { id: 'ai-pentest-scan', name: '自动端口扫描流程', description: '对目标做端口扫描并输出报告', enabled: true },
+                graph: draftGraph,
+                capabilities: [{ label: '端口扫描', tool_name: 'nmap', tool_candidates: ['nmap'] }],
+                audit: { savable: true, validation: [], high_risk: false, risk_warnings: [], assumptions: [] },
+                stats: { nodes: 3, edges: 2 }
+            }
+        }
+    });
+    mockApi.respond('POST', '/api/workflows/dry-run', {
+        json: {
+            result: {
+                trace: [
+                    { nodeId: 'start-1', type: 'start', label: '开始', status: 'completed' },
+                    { nodeId: 'tool-2', type: 'tool', label: '端口扫描', status: 'completed' },
+                    { nodeId: 'output-3', type: 'output', label: '输出报告', status: 'completed' }
+                ]
+            }
+        }
+    });
+    mockApi.respond('POST', '/api/workflows', req => ({
+        json: { workflow: { id: req.body.id, name: req.body.name, description: req.body.description, enabled: req.body.enabled, graph_json: JSON.stringify(req.body.graph) } }
+    }));
+    mockApi.respond('GET', '/api/workflows/ai-pentest-scan', {
+        json: { workflow: { id: 'ai-pentest-scan', name: '自动端口扫描流程', description: '对目标做端口扫描并输出报告', enabled: true, graph_json: JSON.stringify(draftGraph) } }
+    });
+
+    const main = await visit(page, 'workflows');
+    await main.getByRole('button', { name: label('workflows.ai.open') }).click();
+    const aiSheet = page.locator('.semi-sidesheet:visible');
+    await aiSheet.getByRole('textbox', { name: label('workflows.ai.promptLabel') }).fill('对目标做端口扫描并输出报告');
+    await aiSheet.getByRole('button', { name: label('workflows.ai.generate') }).click();
+    await expect(aiSheet.getByText('端口扫描 → nmap')).toBeVisible();
+    await aiSheet.getByRole('button', { name: label('workflows.ai.apply') }).click();
+
+    const formSheet = page.locator('.semi-sidesheet:visible');
+    await expect(formSheet.locator('input').first()).toHaveValue('ai-pentest-scan');
+    await formSheet.getByRole('button', { name: label('workflows.dryRun') }).click();
+    await expect(formSheet.getByText(label('workflows.dryRunTrace'))).toBeVisible();
+    expect(mockApi.calls('POST', '/api/workflows/dry-run')).toHaveLength(1);
+
+    await formSheet.getByRole('button', { name: /保存/ }).click();
+    await expect.poll(() => mockApi.calls('POST', '/api/workflows')[0]?.body).toMatchObject({
+        id: 'ai-pentest-scan',
+        name: '自动端口扫描流程',
+        graph: draftGraph
+    });
+});
+
+test('an existing queue can re-enable scheduled runs, edit cron expression, and update metadata', async ({ page, mockApi }) => {
+    let queue = {
+        id: 'sample',
+        title: '旧标题',
+        role: '',
+        agentMode: 'single',
+        hitlPolicy: '',
+        concurrency: 1,
+        tasks: [],
+        scheduleMode: 'cron',
+        cronExpr: '0 */2 * * *',
+        scheduleEnabled: false,
+        status: 'pending'
+    };
+    mockApi.respond('GET', '/api/batch-tasks/sample', () => ({ json: { queue } }));
+    mockApi.respond('PUT', '/api/batch-tasks/sample/schedule-enabled', entry => {
+        queue = { ...queue, ...entry.body };
+        return { json: { queue } };
+    });
+    mockApi.respond('PUT', '/api/batch-tasks/sample/schedule', entry => {
+        queue = { ...queue, ...entry.body };
+        return { json: { queue } };
+    });
+    mockApi.respond('PUT', '/api/batch-tasks/sample/metadata', entry => {
+        queue = { ...queue, ...entry.body };
+        return { json: { queue } };
+    });
+
+    await visit(page, 'tasks?id=sample');
+    const enableBtn = page.getByRole('button', { name: '开启定时调度' });
+    await enableBtn.click();
+    await expect(page.getByRole('button', { name: '关闭定时调度' })).toBeVisible();
+    expect(mockApi.calls('PUT', '/api/batch-tasks/sample/schedule-enabled')[0]?.body).toEqual({ scheduleEnabled: true });
+
+    await page.getByRole('button', { name: label('batchQueueDetailModal.editSchedule') }).click();
+    const schedDrawer = page.locator('.semi-sidesheet:visible').last();
+    await schedDrawer.getByRole('textbox', { name: label('batchImportModal.cronExpr') }).fill('0 */6 * * *');
+    await schedDrawer.getByRole('button', { name: /保存/ }).click();
+    await expect.poll(() => mockApi.calls('PUT', '/api/batch-tasks/sample/schedule')[0]?.body).toEqual({
+        scheduleMode: 'cron',
+        cronExpr: '0 */6 * * *',
+        scheduleEnabled: true
+    });
+
+    await page.getByRole('button', { name: label('batchQueueDetailModal.editMetadata') }).click();
+    const metaDrawer = page.locator('.semi-sidesheet:visible').last();
+    await metaDrawer.getByRole('textbox', { name: label('batchImportModal.queueTitle') }).fill('夜间周期巡检');
+    await metaDrawer.getByRole('spinbutton', { name: label('batchImportModal.concurrency') }).fill('3');
+    await metaDrawer.getByRole('button', { name: /保存/ }).click();
+    await expect.poll(() => mockApi.calls('PUT', '/api/batch-tasks/sample/metadata')[0]?.body).toMatchObject({
+        title: '夜间周期巡检',
+        concurrency: 3
+    });
+});
+
+test('robot binding supports full RBAC interactive binding and attack chain supports regeneration', async ({ page, mockApi }) => {
+    mockApi.respond('GET', '/api/auth/robot-bindings', { json: { bindings: [{ id: 'b1', platform: 'wecom', external_user_hint: '12ab34cd', alerts_only: false }] } });
+    mockApi.respond('GET', '/api/vulnerability-alerts/subscription', { json: { delivery_ready: true, subscription: { enabled: true, min_severity: 'high' } } });
+    mockApi.respond('POST', '/api/auth/robot-binding-code', { json: { code: 'FULL-CODE', expires_at: '2026-12-03T00:00:00Z' } });
+    mockApi.respond('GET', '/api/attack-chain/' + CONVERSATION.id, { json: { nodes: [{ id: 'a', type: 'record', label: '旧节点' }], edges: [] } });
+    mockApi.respond('POST', '/api/attack-chain/' + CONVERSATION.id + '/regenerate', { json: { nodes: [{ id: 'b', type: 'record', label: '新节点' }], edges: [] } });
+
+    const main = await visit(page, 'chat');
+    await page.locator('.cs-user-trigger').click();
+    await page.getByRole('menuitem', { name: label('vulnerabilityPage.alertTitle') }).click();
+    const alertSheet = page.locator('.semi-sidesheet:visible');
+    await expect(alertSheet.getByText('完整权限')).toBeVisible();
+    await alertSheet.getByRole('button', { name: '绑定机器人账号' }).click();
+    await expect(alertSheet.getByText(/FULL-CODE/)).toBeVisible();
+    expect(mockApi.calls('POST', '/api/auth/robot-binding-code')[0].query).toBe('');
+    await alertSheet.locator('.semi-sidesheet-close').click();
+
+    await main.locator('.chat-conv-main').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: label('contextMenu.viewAttackChain') }).click();
+    const graphSheet = page.locator('.semi-sidesheet:visible');
+    await graphSheet.getByRole('button', { name: /重新生成攻击链/ }).click();
+    await expect(graphSheet.locator('tspan', { hasText: '新节点' })).toBeVisible();
+    expect(mockApi.calls('POST', '/api/attack-chain/' + CONVERSATION.id + '/regenerate')).toHaveLength(1);
 });

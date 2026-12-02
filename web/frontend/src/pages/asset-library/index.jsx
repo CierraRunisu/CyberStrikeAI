@@ -377,6 +377,9 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
                         <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportAssets(true)} loading={exporting}>
                             {t('assets.exportAll', null, '导出全部筛选结果')}
                         </Button>
+                        <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportAssets(true, 'xlsx')} loading={exporting}>
+                            {t('assets.exportAllXlsx', null, '导出全部 Excel')}
+                        </Button>
                     </Space>
                 )}
             >

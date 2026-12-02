@@ -1,10 +1,17 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/robfig/cron/v3"
 	"go.uber.org/zap"
 )
 
@@ -159,5 +166,63 @@ func TestTryMarkQueueExecutorDedupes(t *testing.T) {
 	m.UnmarkQueueExecutor("q-1")
 	if !m.TryMarkQueueExecutor("q-1") {
 		t.Fatal("mark after unmark should succeed")
+	}
+}
+
+func TestBatchQueueScheduleReenableAndUpdate(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &AgentHandler{
+		batchTaskManager: NewBatchTaskManager(zap.NewNop()),
+		batchCronParser:  cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor),
+		logger:           zap.NewNop(),
+	}
+	r := gin.New()
+	r.PUT("/api/batch-tasks/:queueId/schedule", h.UpdateBatchQueueSchedule)
+	r.PUT("/api/batch-tasks/:queueId/schedule-enabled", h.SetBatchQueueScheduleEnabled)
+
+	queue, err := h.batchTaskManager.CreateBatchQueue("sched-test", "", "single", "manual", "", "", nil, 1, []string{"scan target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.batchTaskManager.SetScheduleEnabled(queue.ID, false)
+
+	// Switch manual -> cron and verify ScheduleEnabled + future NextRunAt
+	putJSON := func(url, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, url, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := putJSON("/api/batch-tasks/"+queue.ID+"/schedule", `{"scheduleMode":"cron","cronExpr":"0 */2 * * *"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("update schedule status=%d body=%s", w.Code, w.Body.String())
+	}
+	updated, _ := h.batchTaskManager.GetBatchQueue(queue.ID)
+	if updated.ScheduleMode != "cron" || updated.CronExpr != "0 */2 * * *" || !updated.ScheduleEnabled || updated.NextRunAt == nil || !updated.NextRunAt.After(time.Now()) {
+		t.Fatalf("unexpected cron schedule state: %+v", updated)
+	}
+
+	// Disable schedule, expire NextRunAt, then re-enable and verify NextRunAt refreshes into the future
+	w = putJSON("/api/batch-tasks/"+queue.ID+"/schedule-enabled", `{"scheduleEnabled":false}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("disable schedule status=%d", w.Code)
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	h.batchTaskManager.UpdateQueueSchedule(queue.ID, "cron", "0 */2 * * *", &past)
+
+	w = putJSON("/api/batch-tasks/"+queue.ID+"/schedule-enabled", `{"scheduleEnabled":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable schedule status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Queue BatchTaskQueue `json:"queue"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Queue.ScheduleEnabled || resp.Queue.NextRunAt == nil || !resp.Queue.NextRunAt.After(time.Now()) {
+		t.Fatalf("re-enabling cron should refresh expired nextRunAt, got: %+v", resp.Queue)
 	}
 }

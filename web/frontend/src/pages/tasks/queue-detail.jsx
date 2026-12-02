@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../lib/auth';
 import { useNavigate } from 'react-router-dom';
 import {
-    Button, Progress, SideSheet, Space, Tag, TextArea, Typography
+    Button, Checkbox, Input, Progress, Select, SideSheet, Space, Tag, TextArea, Typography
 } from '@douyinfe/semi-ui';
 import { IconPlus, IconRefresh } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
@@ -14,11 +14,19 @@ import {
 } from '../../components/ui';
 import { formatDateTime } from '../../lib/format';
 import {
-    AGENT_MODES, HITL_POLICIES, TASK_STATUS, durationText, errorProp, errText,
+    AGENT_MODES, HITL_POLICIES, SCHEDULE_MODES, TASK_STATUS, durationText, errorProp, errText,
     queueStats, queueStatusView
 } from './helpers';
 
 const { Text } = Typography;
+
+const CRON_PATTERN = /^(\S+\s+\S+\s+\S+\s+\S+\s+\S+|@\w+)$/;
+const CRON_PRESETS = [
+    { label: '每小时', expr: '0 * * * *' },
+    { label: '每 2 小时', expr: '0 */2 * * *' },
+    { label: '每天 02:00', expr: '0 2 * * *' },
+    { label: '每周一 02:00', expr: '0 2 * * 1' }
+];
 
 function TaskStatusTag({ status }) {
     const meta = TASK_STATUS[String(status || '')] || { label: status || '—', color: 'grey' };
@@ -32,6 +40,13 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
     const [rev, setRev] = useState(0);
     const [taskModal, setTaskModal] = useState({ visible: false, taskId: '', message: '' });
     const [resultModal, setResultModal] = useState({ visible: false, task: null });
+    const [scheduleModal, setScheduleModal] = useState({
+        visible: false, scheduleMode: 'manual', cronExpr: '', scheduleEnabled: true, saving: false
+    });
+    const [metaModal, setMetaModal] = useState({
+        visible: false, title: '', role: '', agentMode: 'single', hitlPolicy: '', concurrency: 1, saving: false
+    });
+    const [roles, setRoles] = useState([]);
 
     const detail = useResource(
         () => (queueId ? api.get(`/batch-tasks/${queueId}`) : Promise.resolve(null)),
@@ -52,6 +67,8 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
         if (!visible) {
             setTaskModal({ visible: false, taskId: '', message: '' });
             setResultModal({ visible: false, task: null });
+            setScheduleModal(prev => ({ ...prev, visible: false, saving: false }));
+            setMetaModal(prev => ({ ...prev, visible: false, saving: false }));
         }
     }, [visible]);
 
@@ -60,11 +77,96 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
         onChanged?.();
     };
 
-    const disableSchedule = async () => {
+    const setScheduleEnabled = async enabled => {
         try {
-            await api.put('/batch-tasks/' + encodeURIComponent(queueId) + '/schedule-enabled', { scheduleEnabled: false });
+            await api.put('/batch-tasks/' + encodeURIComponent(queueId) + '/schedule-enabled', { scheduleEnabled: Boolean(enabled) });
             refresh();
-        } catch (error) { toastError(error); }
+        } catch (error) {
+            toastError(errText(error, t('batchQueueDetailModal.scheduleToggleFailed', null, '更新调度开关失败')));
+        }
+    };
+
+    const openScheduleModal = () => {
+        if (!queue) return;
+        const isCron = queue.scheduleMode === 'cron';
+        setScheduleModal({
+            visible: true,
+            scheduleMode: isCron ? 'cron' : 'manual',
+            cronExpr: queue.cronExpr || '',
+            scheduleEnabled: isCron ? queue.scheduleEnabled !== false : true,
+            saving: false
+        });
+    };
+
+    const saveSchedule = async () => {
+        const mode = scheduleModal.scheduleMode === 'cron' ? 'cron' : 'manual';
+        const cronExpr = scheduleModal.cronExpr.trim();
+        if (mode === 'cron') {
+            if (!cronExpr) {
+                toastError(t('batchImportModal.cronExprRequired', null, '请选择 Cron 调度后填写 Cron 表达式'));
+                return;
+            }
+            if (!CRON_PATTERN.test(cronExpr)) {
+                toastError(t('batchImportModal.cronExprInvalid', null, 'Cron 表达式格式错误，需要 5 段（分 时 日 月 周）'));
+                return;
+            }
+        }
+        setScheduleModal(prev => ({ ...prev, saving: true }));
+        try {
+            await api.put('/batch-tasks/' + encodeURIComponent(queueId) + '/schedule', {
+                scheduleMode: mode,
+                cronExpr: mode === 'cron' ? cronExpr : '',
+                ...(mode === 'cron' ? { scheduleEnabled: Boolean(scheduleModal.scheduleEnabled) } : {})
+            });
+            toastSuccess(t('batchQueueDetailModal.editScheduleSuccess', null, '调度配置已更新'));
+            setScheduleModal(prev => ({ ...prev, visible: false, saving: false }));
+            refresh();
+        } catch (error) {
+            setScheduleModal(prev => ({ ...prev, saving: false }));
+            toastError(errText(error, t('batchQueueDetailModal.editScheduleError', null, '更新调度配置失败')));
+        }
+    };
+
+    const openMetaModal = () => {
+        if (!queue) return;
+        if (hasPermission('roles:read') && !roles.length) {
+            api.get('/roles')
+                .then(payload => setRoles(Array.isArray(payload?.roles) ? payload.roles : []))
+                .catch(() => setRoles([]));
+        }
+        setMetaModal({
+            visible: true,
+            title: queue.title || '',
+            role: queue.role || '',
+            agentMode: queue.agentMode || 'single',
+            hitlPolicy: queue.hitlPolicy || '',
+            concurrency: queue.concurrency || 1,
+            saving: false
+        });
+    };
+
+    const saveMeta = async () => {
+        const concurrency = Number(metaModal.concurrency);
+        if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+            toastError(t('batchQueueDetailModal.concurrencyInvalid', null, '并发数必须为 1–8'));
+            return;
+        }
+        setMetaModal(prev => ({ ...prev, saving: true }));
+        try {
+            await api.put('/batch-tasks/' + encodeURIComponent(queueId) + '/metadata', {
+                title: metaModal.title.trim(),
+                role: metaModal.role || '',
+                agentMode: metaModal.agentMode || 'single',
+                hitlPolicy: metaModal.hitlPolicy || '',
+                concurrency
+            });
+            toastSuccess(t('common.save', null, '保存'));
+            setMetaModal(prev => ({ ...prev, visible: false, saving: false }));
+            refresh();
+        } catch (error) {
+            setMetaModal(prev => ({ ...prev, saving: false }));
+            toastError(errText(error, t('tasks.updateTaskFailed', null, '更新队列信息失败')));
+        }
     };
 
     const act = async (action, label) => {
@@ -286,7 +388,27 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
                             >
                                 {t('tasks.retry', null, '重试')}
                             </Button>
-                            {cronOn && canWrite && <Button onClick={disableSchedule}>{t('tasks.disableSchedule', null, '关闭定时调度')}</Button>}
+                            {queue.scheduleMode === 'cron' && canWrite && (
+                                cronOn ? (
+                                    <Button onClick={() => setScheduleEnabled(false)}>
+                                        {t('tasks.disableSchedule', null, '关闭定时调度')}
+                                    </Button>
+                                ) : (
+                                    <Button onClick={() => setScheduleEnabled(true)}>
+                                        {t('tasks.enableSchedule', null, '开启定时调度')}
+                                    </Button>
+                                )
+                            )}
+                            {canWrite && (
+                                <Button disabled={queue.status === 'running'} onClick={openScheduleModal}>
+                                    {t('batchQueueDetailModal.editSchedule', null, '修改调度')}
+                                </Button>
+                            )}
+                            {canWrite && (
+                                <Button disabled={queue.status === 'running'} onClick={openMetaModal}>
+                                    {t('batchQueueDetailModal.editMetadata', null, '编辑信息')}
+                                </Button>
+                            )}
                             <Button icon={<IconRefresh />} theme="borderless" onClick={() => detail.reload()} />
                         </Space>
                         <Space>
@@ -341,6 +463,12 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
                                     : t('batchImportModal.scheduleModeManual', null, '手工执行')
                             },
                             { label: '下一次执行', value: queue.nextRunAt ? formatDateTime(queue.nextRunAt) : '—' },
+                            queue.lastScheduleTriggerAt
+                                ? { label: t('batchQueueDetailModal.lastScheduleTriggerAt', null, '最近调度触发时间'), value: formatDateTime(queue.lastScheduleTriggerAt) }
+                                : null,
+                            queue.lastScheduleError
+                                ? { label: t('batchQueueDetailModal.lastScheduleError', null, '最近调度失败原因'), value: <Text type="danger" size="small">{queue.lastScheduleError}</Text> }
+                                : null,
                             queue.lastRunError ? { label: '最近错误', value: <Text type="danger" size="small">{queue.lastRunError}</Text> } : null
                         ]}
                     />
@@ -371,6 +499,138 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
                     placeholder={t('batchImportModal.tasksListPlaceholder', null, '请输入任务列表，每行一个任务')}
                     onChange={value => setTaskModal(prev => ({ ...prev, message: value }))}
                 />
+            </Drawer>
+
+            <Drawer
+                visible={scheduleModal.visible}
+                title={t('batchQueueDetailModal.editScheduleTitle', null, '修改调度配置')}
+                onCancel={() => !scheduleModal.saving && setScheduleModal(prev => ({ ...prev, visible: false }))}
+                onOk={saveSchedule}
+                confirmLoading={scheduleModal.saving}
+                okText={t('common.save', null, '保存')}
+                cancelText={t('common.cancel', null, '取消')}
+                width={560}
+            >
+                <div className="task-form-field">
+                    <Text strong size="small">{t('batchImportModal.scheduleMode', null, '调度方式')}</Text>
+                    <Select
+                        aria-label={t('batchImportModal.scheduleMode', null, '调度方式')}
+                        value={scheduleModal.scheduleMode}
+                        style={{ width: '100%' }}
+                        optionList={SCHEDULE_MODES}
+                        onChange={value => setScheduleModal(prev => ({
+                            ...prev,
+                            scheduleMode: value,
+                            scheduleEnabled: value === 'cron' ? true : prev.scheduleEnabled
+                        }))}
+                    />
+                </div>
+                {scheduleModal.scheduleMode === 'cron' ? (
+                    <>
+                        <div className="task-form-field">
+                            <Text strong size="small">{t('batchImportModal.cronExpr', null, 'Cron 表达式')}</Text>
+                            <Input
+                                aria-label={t('batchImportModal.cronExpr', null, 'Cron 表达式')}
+                                value={scheduleModal.cronExpr}
+                                placeholder={t('batchImportModal.cronExprPlaceholder', null, '例如：0 */2 * * *（每2小时执行一次）')}
+                                onChange={value => setScheduleModal(prev => ({ ...prev, cronExpr: value }))}
+                            />
+                            <Text type="tertiary" size="small">{t('batchImportModal.cronExprHint', null, '采用标准 5 段 Cron：分 时 日 月 周。')}</Text>
+                            <Space wrap>
+                                {CRON_PRESETS.map(preset => (
+                                    <Button
+                                        key={preset.expr}
+                                        size="small"
+                                        onClick={() => setScheduleModal(prev => ({ ...prev, cronExpr: preset.expr }))}
+                                    >
+                                        {preset.label}（{preset.expr}）
+                                    </Button>
+                                ))}
+                            </Space>
+                        </div>
+                        <div className="task-form-field">
+                            <Checkbox
+                                checked={scheduleModal.scheduleEnabled}
+                                onChange={e => setScheduleModal(prev => ({ ...prev, scheduleEnabled: e.target.checked }))}
+                            >
+                                {t('batchQueueDetailModal.scheduleCronAuto', null, '允许 Cron 自动调度')}
+                            </Checkbox>
+                            <Text type="tertiary" size="small">
+                                {t('batchQueueDetailModal.scheduleCronAutoHint', null, '关闭后仅保留表达式配置，不会按时间自动跑；可随时手工点「开始执行」。')}
+                            </Text>
+                        </div>
+                    </>
+                ) : null}
+            </Drawer>
+
+            <Drawer
+                visible={metaModal.visible}
+                title={t('batchQueueDetailModal.editMetadata', null, '编辑信息')}
+                onCancel={() => !metaModal.saving && setMetaModal(prev => ({ ...prev, visible: false }))}
+                onOk={saveMeta}
+                confirmLoading={metaModal.saving}
+                okText={t('common.save', null, '保存')}
+                cancelText={t('common.cancel', null, '取消')}
+                width={620}
+            >
+                <div className="task-form-grid">
+                    <div className="task-form-field">
+                        <Text strong size="small">{t('batchImportModal.queueTitle', null, '任务标题')}</Text>
+                        <Input
+                            aria-label={t('batchImportModal.queueTitle', null, '任务标题')}
+                            value={metaModal.title}
+                            maxLength={200}
+                            onChange={value => setMetaModal(prev => ({ ...prev, title: value }))}
+                        />
+                    </div>
+                    <div className="task-form-field">
+                        <Text strong size="small">{t('batchImportModal.role', null, '角色')}</Text>
+                        <Select
+                            aria-label={t('batchImportModal.role', null, '角色')}
+                            value={metaModal.role}
+                            style={{ width: '100%' }}
+                            optionList={[
+                                { value: '', label: t('batchImportModal.defaultRole', null, '默认') },
+                                ...Array.from(new Set([...roles.map(r => r.name), metaModal.role].filter(Boolean)))
+                                    .map(name => ({ value: name, label: name }))
+                            ]}
+                            onChange={value => setMetaModal(prev => ({ ...prev, role: value || '' }))}
+                        />
+                    </div>
+                </div>
+                <div className="task-form-grid">
+                    <div className="task-form-field">
+                        <Text strong size="small">{t('batchImportModal.agentMode', null, '代理模式')}</Text>
+                        <Select
+                            aria-label={t('batchImportModal.agentMode', null, '代理模式')}
+                            value={metaModal.agentMode}
+                            style={{ width: '100%' }}
+                            optionList={AGENT_MODES}
+                            onChange={value => setMetaModal(prev => ({ ...prev, agentMode: value }))}
+                        />
+                    </div>
+                    <div className="task-form-field">
+                        <Text strong size="small">{t('batchImportModal.hitlPolicy', null, '工具审批')}</Text>
+                        <Select
+                            aria-label={t('batchImportModal.hitlPolicy', null, '工具审批')}
+                            value={metaModal.hitlPolicy}
+                            style={{ width: '100%' }}
+                            optionList={HITL_POLICIES}
+                            onChange={value => setMetaModal(prev => ({ ...prev, hitlPolicy: value || '' }))}
+                        />
+                    </div>
+                </div>
+                <div className="task-form-field">
+                    <Text strong size="small">{t('batchImportModal.concurrency', null, '并发数')}</Text>
+                    <Input
+                        aria-label={t('batchImportModal.concurrency', null, '并发数')}
+                        type="number"
+                        min={1}
+                        max={8}
+                        value={String(metaModal.concurrency)}
+                        onChange={value => setMetaModal(prev => ({ ...prev, concurrency: value }))}
+                    />
+                </div>
             </Drawer>
 
             <Drawer

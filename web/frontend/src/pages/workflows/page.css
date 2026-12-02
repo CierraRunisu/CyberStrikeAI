@@ -112,3 +112,26 @@
 .workflow-package-banner { margin: 8px 0; }
 .workflow-package-action { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
 .workflow-package-overwrite { display: flex; flex-direction: column; gap: 8px; }
+
+.workflow-ai-stack { display: flex; flex-direction: column; gap: 12px; }
+.workflow-ai-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.workflow-ai-result-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--semi-color-border);
+    border-radius: 8px;
+    background: var(--semi-color-fill-0);
+}
+.workflow-ai-section { display: flex; flex-direction: column; gap: 4px; }
+.workflow-dryrun-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--semi-color-border);
+    border-radius: 8px;
+    background: var(--semi-color-fill-0);
+}

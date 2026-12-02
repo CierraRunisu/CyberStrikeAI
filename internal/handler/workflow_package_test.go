@@ -102,3 +102,33 @@ func TestWorkflowHandlerGenerateDraft(t *testing.T) {
 		t.Fatalf("unexpected error: %#v", resp.Error)
 	}
 }
+
+func TestWorkflowHandlerGenerateDraftFallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewWorkflowHandler(nil, zap.NewNop())
+	body := bytes.NewBufferString(`{"prompt":"对目标资产做子域名发现和端口扫描，如果发现高危漏洞就人工审批并输出渗透报告","options":{"include_objective":true,"allow_fallback":true},"available_tools":[{"key":"subfinder","name":"subfinder","enabled":true},{"key":"nmap","name":"nmap","enabled":true}]}`)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/workflows/generate-draft", body)
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.GenerateDraft(c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Result struct {
+			Generator      string `json:"generator"`
+			FallbackReason string `json:"fallback_reason"`
+			Audit          struct {
+				Savable bool `json:"savable"`
+			} `json:"audit"`
+			Stats map[string]int `json:"stats"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Result.Generator != "deterministic" || !resp.Result.Audit.Savable || resp.Result.Stats["nodes"] < 3 || resp.Result.FallbackReason == "" {
+		t.Fatalf("unexpected fallback draft result: %+v", resp.Result)
+	}
+}
