@@ -14,6 +14,7 @@ import {
     ErrorBanner, PageHeader, SectionCard, StatGrid,
     confirmAction, toastError, toastSuccess, toastWarning
 } from '../../components/ui';
+import { saveMarkdownFile } from '../../lib/save-markdown';
 import FilterBar from './FilterBar';
 import { GroupNavigator, GroupOverview } from './GroupNavigator';
 import VulnTable from './List';
@@ -21,7 +22,7 @@ import DetailDrawer from './DetailDrawer';
 import EditModal from './EditModal';
 import {
     DEFAULT_PAGE_SIZE, FILTER_KEYS, PAGE_SIZE_OPTIONS, SEVERITY_CODES,
-    filterQuery, hasActiveFilters, percentOf, saveTextFile, severityText, statsQuery
+    filterQuery, hasActiveFilters, percentOf, severityText, statsQuery
 } from './shared';
 import './page.css';
 
@@ -332,7 +333,7 @@ export default function VulnerabilitiesPage() {
             }
             files.forEach((file, index) => {
                 setTimeout(
-                    () => saveTextFile(file.filename || `vulnerability-export-${index + 1}.md`, file.content || ''),
+                    () => saveMarkdownFile(file.filename || `vulnerability-export-${index + 1}.md`, file.content || ''),
                     index * 120
                 );
             });
