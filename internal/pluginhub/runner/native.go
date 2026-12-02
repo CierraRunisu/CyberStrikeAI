@@ -358,7 +358,7 @@ func (n *Native) startOnce(ctx context.Context, spec Spec, executable string, mo
 		output.flush()
 		close(process.done)
 	}()
-	wait, cancel := context.WithTimeout(ctx, 8*time.Second)
+	wait, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	for {
 		if err := state.CheckHealth(wait, spec.Declaration.Web); err == nil {

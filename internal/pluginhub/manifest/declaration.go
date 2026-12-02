@@ -175,7 +175,10 @@ type Binding struct {
 type ConfigTemplate struct {
 	Format     string            `json:"format"`
 	Path       string            `json:"path"`
-	SourcePath string            `json:"sourcePath"`
+	SourcePath string            `json:"sourcePath,omitempty"`
+	TargetDir  string            `json:"targetDir,omitempty"`
+	Merge      bool              `json:"merge,omitempty"`
+	Defaults   map[string]any    `json:"defaults,omitempty"`
 	Values     map[string]string `json:"values"`
 }
 
@@ -475,7 +478,11 @@ func (m *Declaration) validateBindings() error {
 			if err := validateFiles(template.Path, template.SourcePath); err != nil {
 				return err
 			}
-			key := strings.ToLower(template.Path)
+			targetScope := template.TargetDir
+			if targetScope == "" {
+				targetScope = "version"
+			}
+			key := targetScope + ":" + strings.ToLower(template.Path)
 			if templatePaths[key] && m.LLM.Selection == "multi" {
 				return fmt.Errorf("concurrent LLM bindings share a template path")
 			}

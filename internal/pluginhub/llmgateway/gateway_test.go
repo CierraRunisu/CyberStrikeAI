@@ -265,3 +265,62 @@ func waitUntil(t *testing.T, condition func() bool) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestPluginGatewayFollowDefaultProtocolSyncAndHighMaxTokens(t *testing.T) {
+	var sawBeta string
+	var sawMaxTokens float64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawBeta = r.Header.Get("anthropic-beta")
+		var fields map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&fields)
+		if v, ok := fields["max_tokens"].(float64); ok {
+			sawMaxTokens = v
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":5,"output_tokens":2}}`)
+	}))
+	defer upstream.Close()
+
+	g, _, cfg, lock, id := gatewayFixture(t, upstream.URL)
+	ctx := context.Background()
+	declared := &manifest.LLM{
+		Selection: "single_active",
+		Bindings:  []manifest.Binding{{Protocol: manifest.OpenAI}, {Protocol: manifest.Anthropic}},
+	}
+
+	// Auto-bind initially attaches OpenAI default channel ("oa").
+	bound, err := g.EnsureDefaultBinding(ctx, id, declared)
+	if err != nil || !bound {
+		t.Fatalf("initial EnsureDefaultBinding: bound=%v err=%v", bound, err)
+	}
+
+	// Switch CSAI default channel to Claude ("an") and verify EnsureDefaultBinding syncs protocol.
+	lock.Lock()
+	cfg.AI.DefaultChannel = "an"
+	lock.Unlock()
+	synced, err := g.EnsureDefaultBinding(ctx, id, declared)
+	if err != nil || !synced {
+		t.Fatalf("protocol sync EnsureDefaultBinding: synced=%v err=%v", synced, err)
+	}
+	creds, root, _, err := g.Issue(ctx, id, 1, declared, false)
+	if err != nil || len(creds) != 1 || creds[0].Binding.Protocol != manifest.Anthropic {
+		t.Fatalf("expected synced anthropic credential, got %+v err=%v", creds, err)
+	}
+
+	// Verify high max_tokens (16384, as used by Full-Chain-Sentinel) and anthropic-beta pass through cleanly.
+	req, err := http.NewRequest(http.MethodPost, root+"/v1/messages", strings.NewReader(`{"model":"csai-managed","max_tokens":16384,"messages":[{"role":"user","content":"ping"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-API-Key", creds[0].Values["gateway_token"])
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("anthropic-beta", "interleaved-thinking-2025-05-14")
+	resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatewayBody(t, resp, 200)
+	if sawBeta != "interleaved-thinking-2025-05-14" || sawMaxTokens != 16384 {
+		t.Fatalf("expected anthropic-beta and max_tokens=16384, got beta=%q max_tokens=%v", sawBeta, sawMaxTokens)
+	}
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-    Banner, Button, Checkbox, Input, Space, Tabs, TabPane, Tag, Tooltip, Typography
+    Banner, Button, Checkbox, Input, Space, Spin, Tabs, TabPane, Tag, Tooltip, Typography
 } from '@douyinfe/semi-ui';
 import {
     IconApps, IconBolt, IconDelete, IconDownload, IconExternalOpen, IconPlay, IconPlus, IconRefresh,
@@ -34,7 +34,7 @@ export default function PluginHubPage() {
     const [searchParams, setSearchParams] = useSearchParams();
 
     const activeAppId = searchParams.get('app') || '';
-    const activeTab = searchParams.get('tab') || 'installed';
+    const explicitTab = searchParams.get('tab') || '';
 
     const [search, setSearch] = useState('');
     const [importOpen, setImportOpen] = useState(false);
@@ -47,6 +47,7 @@ export default function PluginHubPage() {
     const [detailTarget, setDetailTarget] = useState(null);
     const [activeOp, setActiveOp] = useState(null);
     const [busyInstallId, setBusyInstallId] = useState('');
+    const [autoOpenTarget, setAutoOpenTarget] = useState(null);
 
     const installsRes = useResource(() => pluginApi.listInstalls(), []);
     const catalogRes = useResource(() => pluginApi.listCatalog(), []);
@@ -58,30 +59,32 @@ export default function PluginHubPage() {
     const hiddenBuiltins = Number(catalogRes.data?.hidden_builtins || 0);
     const channels = Array.isArray(channelsRes.data?.channels) ? channelsRes.data.channels : [];
 
+    const activeTab = explicitTab || (!installsRes.loading && installs.length === 0 && catalogItems.length > 0 ? 'market' : 'installed');
+
     const activeApp = useMemo(
         () => installs.find(item => item.id === activeAppId) || null,
         [installs, activeAppId]
     );
 
-    const setTab = nextTab => {
+    const setTab = useCallback(nextTab => {
         const next = new URLSearchParams(searchParams);
         next.set('tab', nextTab);
         next.delete('app');
         setSearchParams(next, { replace: true });
-    };
+    }, [searchParams, setSearchParams]);
 
-    const openApp = install => {
+    const openApp = useCallback(install => {
         const next = new URLSearchParams(searchParams);
         next.set('tab', 'installed');
         next.set('app', install.id);
         setSearchParams(next);
-    };
+    }, [searchParams, setSearchParams]);
 
-    const closeApp = () => {
+    const closeApp = useCallback(() => {
         const next = new URLSearchParams(searchParams);
         next.delete('app');
         setSearchParams(next, { replace: true });
-    };
+    }, [searchParams, setSearchParams]);
 
     const reloadAll = useCallback(() => {
         installsRes.reload({ silent: true });
@@ -96,25 +99,54 @@ export default function PluginHubPage() {
             const latest = await pluginApi.getOperation(activeOp.id);
             setActiveOp(latest);
             if (latest.status !== 'queued' && latest.status !== 'running') {
-                installsRes.reload({ silent: true });
+                await installsRes.reload({ silent: true });
                 if (latest.status === 'succeeded') {
                     toastSuccess(t('pluginHub.opSucceeded', { kind: latest.kind }, `操作 ${latest.kind} 已完成`));
                 } else if (latest.status === 'failed') {
+                    if (autoOpenTarget?.installId === latest.install_id) {
+                        setAutoOpenTarget(null);
+                    }
                     toastError(t('pluginHub.opFailed', { kind: latest.kind }, `操作 ${latest.kind} 失败，请查看插件日志`));
                 }
             }
         } catch {
             // keep last known status
         }
-    }, activeOp && (activeOp.status === 'queued' || activeOp.status === 'running') ? 1500 : null);
+    }, activeOp && (activeOp.status === 'queued' || activeOp.status === 'running') ? 1200 : null);
 
-    // Light background refresh when any install is transitioning
-    const hasTransitioning = installs.some(i => ['installing', 'starting', 'stopping'].includes(i.observed_state));
+    // Light background refresh when any install is transitioning or awaiting auto-open
+    const hasTransitioning = Boolean(autoOpenTarget?.installId) || installs.some(i => ['installing', 'starting', 'stopping'].includes(i.observed_state));
     useInterval(() => {
         installsRes.reload({ silent: true });
-    }, hasTransitioning ? 3000 : null);
+    }, hasTransitioning ? 2000 : null);
 
-    const handleCatalogInstall = async entry => {
+    // Automatically enter the plugin workspace as soon as installation/startup becomes healthy
+    useEffect(() => {
+        if (!autoOpenTarget?.installId) return;
+        if (activeOp && activeOp.install_id === autoOpenTarget.installId) {
+            if (activeOp.status === 'failed') {
+                setAutoOpenTarget(null);
+                return;
+            }
+            if (activeOp.status === 'queued' || activeOp.status === 'running') {
+                return;
+            }
+        }
+        const readyInstall = installs.find(item => item.id === autoOpenTarget.installId);
+        if (!readyInstall) return;
+        if (readyInstall.observed_state === 'failed' || readyInstall.observed_state === 'degraded') {
+            setAutoOpenTarget(null);
+            return;
+        }
+        if (readyInstall.observed_state === 'healthy') {
+            setAutoOpenTarget(null);
+            if (canUse) {
+                openApp(readyInstall);
+            }
+        }
+    }, [activeOp, autoOpenTarget, canUse, installs, openApp]);
+
+    const handleCatalogInstall = async (entry, { reviewOnly = false } = {}) => {
         if (entry.availability !== 'plan_available') {
             setImportInitialEntry({ repository: entry.repository, revision: entry.revision || '' });
             setImportOpen(true);
@@ -127,7 +159,31 @@ export default function PluginHubPage() {
                 driver: 'auto',
                 isolation: 'standard'
             });
-            setPlanState(planRes);
+            const driverUnavailable = Boolean(planRes?.driver_probe && !planRes.driver_probe.available);
+            if (reviewOnly || !planRes?.can_confirm || driverUnavailable || !planRes?.plan?.id || !planRes?.plan_digest) {
+                setPlanState(planRes);
+                return;
+            }
+            const llmDeclared = Boolean(planRes.manifest?.llm?.bindings?.length);
+            const op = await pluginApi.install({
+                planId: planRes.plan.id,
+                planDigest: planRes.plan_digest,
+                autoBindLLM: llmDeclared ? true : undefined
+            });
+            setActiveOp(op);
+            if (canUse && op?.install_id) {
+                setAutoOpenTarget({
+                    installId: op.install_id,
+                    pluginId: entry.id,
+                    title: entry.title || entry.id
+                });
+            }
+            toastSuccess(t(
+                'pluginHub.autoInstallAndEnterQueued',
+                { name: entry.title || entry.id },
+                `正在自动安装「${entry.title || entry.id}」并复用 CSAI 模型设置，就绪后将自动进入页面…`
+            ));
+            installsRes.reload({ silent: true });
         } catch (err) {
             toastError(pluginErrorText(t, err, t('pluginHub.createPlanFailed', null, '生成安装计划失败')));
         } finally {
@@ -206,12 +262,25 @@ export default function PluginHubPage() {
         navigate('/chat');
     }, [navigate, probesRes.data?.arch, probesRes.data?.os, t]);
 
-    const runOperation = async (install, kind, extra = {}) => {
+    const runOperation = async (install, kind, extra = {}, { autoOpen = false } = {}) => {
         setBusyInstallId(install.id);
         try {
             const op = await pluginApi.operate(install.id, kind, extra);
             setActiveOp(op);
-            toastSuccess(t('pluginHub.opQueued', { kind }, `已提交 ${kind} 任务`));
+            if (autoOpen && canUse) {
+                setAutoOpenTarget({
+                    installId: install.id,
+                    pluginId: install.plugin_id,
+                    title: install.title || install.plugin_id
+                });
+                toastSuccess(t(
+                    'pluginHub.startingAndEntering',
+                    { name: install.title || install.plugin_id },
+                    `正在启动「${install.title || install.plugin_id}」，就绪后将自动进入页面…`
+                ));
+            } else {
+                toastSuccess(t('pluginHub.opQueued', { kind }, `已提交 ${kind} 任务`));
+            }
             installsRes.reload({ silent: true });
         } catch (err) {
             toastError(pluginErrorText(t, err));
@@ -269,9 +338,12 @@ export default function PluginHubPage() {
             <div className="cs-ph-root">
                 <WorkspaceView
                     install={activeApp}
+                    channels={channels}
                     canManage={canManage}
                     onBack={closeApp}
+                    onBackToChat={() => navigate('/chat')}
                     onOpenDetail={() => setDetailTarget({ id: activeApp.id, tab: 'overview' })}
+                    onOpenLLM={() => setDetailTarget({ id: activeApp.id, tab: 'llm' })}
                     onOpenLogs={() => setDetailTarget({ id: activeApp.id, tab: 'logs' })}
                 />
                 <PluginDetailDrawer
@@ -328,28 +400,36 @@ export default function PluginHubPage() {
         },
         {
             title: t('common.actions', null, '操作'),
-            width: 300,
+            width: 320,
             render: (_, record) => {
                 const isRunning = record.observed_state === 'healthy';
                 const isBusy = busyInstallId === record.id || ['installing', 'starting', 'stopping'].includes(record.observed_state);
                 return (
                     <Space spacing={4} wrap>
-                        {canUse && (
+                        {canUse && isRunning && (
                             <Button
                                 size="small"
                                 theme="solid"
                                 type="primary"
                                 icon={<IconExternalOpen />}
-                                disabled={!isRunning}
                                 onClick={() => openApp(record)}
                             >
                                 {t('pluginHub.openWorkspace', null, '打开应用')}
                             </Button>
                         )}
                         {canManage && !isRunning && (
-                            <Tooltip content={record.observed_state === 'failed' ? t('pluginHub.retryInstallOrStart', null, '重试安装 / 启动') : t('pluginHub.start', null, '启动')}>
-                                <Button size="small" icon={<IconPlay />} loading={isBusy} onClick={() => runOperation(record, 'start')} />
-                            </Tooltip>
+                            <Button
+                                size="small"
+                                theme="solid"
+                                type="primary"
+                                icon={<IconPlay />}
+                                loading={isBusy}
+                                onClick={() => runOperation(record, 'start', {}, { autoOpen: canUse })}
+                            >
+                                {record.observed_state === 'failed'
+                                    ? t('pluginHub.retryInstallOrStart', null, '重试并进入')
+                                    : t('pluginHub.startAndOpen', null, '启动并进入')}
+                            </Button>
                         )}
                         {canUseAgent && (record.observed_state === 'failed' || record.observed_state === 'degraded') && (
                             <Button
@@ -378,7 +458,7 @@ export default function PluginHubPage() {
                             </Tooltip>
                         )}
                         <Tooltip content={t('pluginHub.settingsAndDetail', null, '详情与模型绑定')}>
-                            <Button size="small" theme="borderless" icon={<IconSetting />} onClick={() => setDetailTarget({ id: record.id, tab: 'overview' })} />
+                            <Button size="small" theme="borderless" icon={<IconSetting />} onClick={() => setDetailTarget({ id: record.id, tab: 'llm' })} />
                         </Tooltip>
                         {canManage && (
                             <Tooltip content={t('pluginHub.uninstall', null, '卸载')}>
@@ -395,7 +475,7 @@ export default function PluginHubPage() {
         <div className="cs-ph-root">
             <PageHeader
                 title={t('pluginHub.title', null, '插件化能力平台')}
-                description={t('pluginHub.subtitle', null, '按需拉取独立红队与安全开源项目，保留原作者仓库隔离，支持页面无缝内嵌与 CSAI 模型通道统一复用。')}
+                description={t('pluginHub.subtitle', null, '按需拉取独立红队与安全开源项目，保留原作者仓库隔离，支持一键安装自动进入页面并统一复用 CSAI 模型设置。')}
                 extra={
                     <Space wrap>
                         {canManage && (
@@ -451,7 +531,33 @@ export default function PluginHubPage() {
                 ]}
             />
 
-            {activeOp && (
+            {autoOpenTarget ? (
+                <Banner
+                    type="info"
+                    bordered
+                    onClose={() => setAutoOpenTarget(null)}
+                    description={
+                        <Space wrap>
+                            <Spin size="small" />
+                            <Text strong>
+                                {t(
+                                    'pluginHub.autoOpeningBanner',
+                                    { name: autoOpenTarget.title },
+                                    `正在准备「${autoOpenTarget.title}」（自动注入 CSAI 模型网关设置），健康就绪后将自动进入应用页面…`
+                                )}
+                            </Text>
+                            {canManage && autoOpenTarget.installId && (
+                                <Button size="small" theme="light" icon={<IconTerminal />} onClick={() => setDetailTarget({ id: autoOpenTarget.installId, tab: 'logs' })}>
+                                    {t('pluginHub.viewLogs', null, '查看实时日志')}
+                                </Button>
+                            )}
+                            <Button size="small" theme="borderless" onClick={() => setAutoOpenTarget(null)}>
+                                {t('pluginHub.cancelAutoEnter', null, '留在当前页')}
+                            </Button>
+                        </Space>
+                    }
+                />
+            ) : activeOp && (
                 <Banner
                     type={activeOp.status === 'failed' ? 'danger' : activeOp.status === 'succeeded' ? 'success' : 'info'}
                     bordered
@@ -494,7 +600,7 @@ export default function PluginHubPage() {
                                 columns={installColumns}
                                 dataSource={filteredInstalls}
                                 loading={installsRes.loading}
-                                emptyText={t('pluginHub.emptyInstalled', null, '暂未安装插件，可切换到「能力市场」一键下载或手工导入 Git 仓库')}
+                                emptyText={t('pluginHub.emptyInstalled', null, '暂未安装插件，可切换到「能力市场」点击即可自动安装并进入')}
                             />
                         </div>
                     </TabPane>
@@ -503,7 +609,7 @@ export default function PluginHubPage() {
                         {canManage && (
                             <Space style={{ justifyContent: 'space-between', width: '100%', marginTop: 12 }} wrap>
                                 <Text type="tertiary" size="small">
-                                    {t('pluginHub.marketManageHint', null, '支持自由新增开源仓库或删除/隐藏条目；已安装的插件不受市场目录变更影响。')}
+                                    {t('pluginHub.marketManageHint', null, '点击「一键安装并进入」即可自动完成下载、启动、复用 CSAI 模型并打开应用页面；随时可一键返回 CSAI。')}
                                 </Text>
                                 <Space wrap>
                                     {hiddenBuiltins > 0 && (
@@ -525,6 +631,9 @@ export default function PluginHubPage() {
                             ) : filteredCatalog.map(entry => {
                                 const existing = installs.find(i => i.plugin_id === entry.id);
                                 const oneClick = entry.availability === 'plan_available';
+                                const isAutoInstalling = planningCatalogId === entry.id ||
+                                    autoOpenTarget?.pluginId === entry.id ||
+                                    Boolean(existing && (busyInstallId === existing.id || ['installing', 'starting'].includes(existing.observed_state)));
                                 return (
                                     <div key={entry.id} className="cs-ph-card">
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -561,7 +670,7 @@ export default function PluginHubPage() {
                                                     {t('pluginHub.installedBadge', null, '已安装')} · {stateLabel(t, existing.observed_state)}
                                                 </Tag>
                                             ) : (
-                                                <Text type="tertiary" size="small">{t('pluginHub.externalRepoHint', null, '代码保留在原作者仓库')}</Text>
+                                                <Text type="tertiary" size="small">{t('pluginHub.externalRepoHint', null, '代码保留在原作者仓库 · 自动复用模型')}</Text>
                                             )}
                                             <Space spacing={6}>
                                                 {canManage && (
@@ -575,9 +684,34 @@ export default function PluginHubPage() {
                                                         />
                                                     </Tooltip>
                                                 )}
+                                                {!existing && canManage && oneClick && (
+                                                    <Tooltip content={t('pluginHub.reviewPlanTooltip', null, '审阅安装计划与制品 SHA-256')}>
+                                                        <Button
+                                                            size="small"
+                                                            theme="borderless"
+                                                            icon={<IconSetting />}
+                                                            disabled={isAutoInstalling}
+                                                            onClick={() => handleCatalogInstall(entry, { reviewOnly: true })}
+                                                        />
+                                                    </Tooltip>
+                                                )}
                                                 {existing && canUse && existing.observed_state === 'healthy' && (
-                                                    <Button size="small" theme="solid" type="primary" onClick={() => openApp(existing)}>
+                                                    <Button size="small" theme="solid" type="primary" icon={<IconExternalOpen />} onClick={() => openApp(existing)}>
                                                         {t('pluginHub.openWorkspace', null, '打开应用')}
+                                                    </Button>
+                                                )}
+                                                {existing && canManage && existing.observed_state !== 'healthy' && (
+                                                    <Button
+                                                        size="small"
+                                                        theme="solid"
+                                                        type="primary"
+                                                        icon={<IconPlay />}
+                                                        loading={isAutoInstalling}
+                                                        onClick={() => runOperation(existing, 'start', {}, { autoOpen: canUse })}
+                                                    >
+                                                        {isAutoInstalling
+                                                            ? t('pluginHub.installingAndEnteringBtn', null, '准备中…')
+                                                            : t('pluginHub.startAndOpen', null, '启动并进入')}
                                                     </Button>
                                                 )}
                                                 {!existing && canManage && (
@@ -586,12 +720,14 @@ export default function PluginHubPage() {
                                                         theme={oneClick ? 'solid' : 'light'}
                                                         type="primary"
                                                         icon={<IconDownload />}
-                                                        loading={planningCatalogId === entry.id}
+                                                        loading={isAutoInstalling}
                                                         onClick={() => handleCatalogInstall(entry)}
                                                     >
-                                                        {oneClick
-                                                            ? t('pluginHub.oneClickInstall', null, '一键下载安装')
-                                                            : t('pluginHub.inspectAndImport', null, '探测并导入')}
+                                                        {isAutoInstalling
+                                                            ? t('pluginHub.installingAndEnteringBtn', null, '正在安装并进入…')
+                                                            : oneClick
+                                                                ? t('pluginHub.oneClickInstallAndOpen', null, '一键安装并进入')
+                                                                : t('pluginHub.inspectAndImport', null, '探测并导入')}
                                                     </Button>
                                                 )}
                                             </Space>
@@ -636,9 +772,15 @@ export default function PluginHubPage() {
                 onCancel={() => setPlanState(null)}
                 onAskAgentDriverFix={askAgentFixDriver}
                 onConfirmed={op => {
+                    const title = planState?.manifest?.metadata?.title || planState?.manifest?.metadata?.id || op?.install_id;
+                    const pluginId = planState?.manifest?.metadata?.id || '';
                     setPlanState(null);
                     setActiveOp(op);
-                    setTab('installed');
+                    if (canUse && op?.install_id) {
+                        setAutoOpenTarget({ installId: op.install_id, pluginId, title });
+                    } else {
+                        setTab('installed');
+                    }
                     installsRes.reload({ silent: true });
                 }}
             />

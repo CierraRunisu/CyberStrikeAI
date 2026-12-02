@@ -143,6 +143,13 @@ func (m *Manager) revokeServices(ctx context.Context, id string) {
 
 func (m *Manager) startPlugin(ctx context.Context, driver runner.Driver, spec runner.Spec) (runner.State, error) {
 	m.revokeServices(ctx, spec.InstallID)
+	if spec.Declaration.LLM != nil {
+		if synced, syncErr := m.gateway.EnsureDefaultBinding(ctx, spec.InstallID, spec.Declaration.LLM); syncErr != nil {
+			spec.Log("Default LLM channel sync skipped: " + syncErr.Error())
+		} else if synced {
+			spec.Log("Synchronized CSAI default LLM channel binding")
+		}
+	}
 	generation, err := m.db.BeginPluginLaunch(ctx, m.owner, spec.InstallID)
 	if err != nil {
 		return runner.State{}, err

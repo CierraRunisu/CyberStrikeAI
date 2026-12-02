@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Space, Spin, Tag, Tooltip, Typography } from '@douyinfe/semi-ui';
 import {
-    IconChevronLeft, IconExternalOpen, IconMaximize, IconMinimize, IconRefresh, IconSetting, IconTerminal
+    IconBolt, IconChevronLeft, IconComment, IconExternalOpen, IconMaximize, IconMinimize, IconRefresh, IconSetting, IconTerminal
 } from '@douyinfe/semi-icons';
 import { useT } from '../../lib/i18n';
 import { toastError } from '../../components/ui';
@@ -25,7 +25,16 @@ function submitTicketForm(action, ticket, target) {
     form.remove();
 }
 
-export default function WorkspaceView({ install, canManage, onBack, onOpenDetail, onOpenLogs }) {
+export default function WorkspaceView({
+    install,
+    channels = [],
+    canManage,
+    onBack,
+    onBackToChat,
+    onOpenDetail,
+    onOpenLLM,
+    onOpenLogs
+}) {
     const t = useT();
     const rawId = useId();
     const frameName = `csai-plugin-frame-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -34,6 +43,7 @@ export default function WorkspaceView({ install, canManage, onBack, onOpenDetail
     const [error, setError] = useState('');
     const [sessionInfo, setSessionInfo] = useState(null);
     const [expanded, setExpanded] = useState(false);
+    const [detail, setDetail] = useState(null);
 
     const connect = useCallback(async () => {
         if (!install?.id) return;
@@ -54,6 +64,67 @@ export default function WorkspaceView({ install, canManage, onBack, onOpenDetail
     useEffect(() => {
         connect();
     }, [connect]);
+
+    useEffect(() => {
+        let active = true;
+        if (!install?.id) return undefined;
+        pluginApi.getInstall(install.id)
+            .then(data => {
+                if (active) setDetail(data);
+            })
+            .catch(() => {
+                // ignore metadata fetch failure in workspace header
+            });
+        return () => {
+            active = false;
+        };
+    }, [install?.id, install?.updated_at]);
+
+    const llmBadge = useMemo(() => {
+        const declared = Boolean(detail?.llm_declared?.bindings?.length);
+        if (!declared) return null;
+        const binding = Array.isArray(detail?.llm_bindings) ? detail.llm_bindings[0] : null;
+        if (!binding || binding.mode === 'disabled') {
+            return {
+                color: 'amber',
+                text: t('pluginHub.llmUnboundBadge', null, '未启用 CSAI 模型托管（点击配置）')
+            };
+        }
+        let channel = null;
+        if (binding.mode === 'channel' && binding.channel_id) {
+            channel = channels.find(ch => ch.id === binding.channel_id) || null;
+        } else {
+            channel = channels.find(ch => ch.is_default) || channels[0] || null;
+        }
+        if (channel) {
+            const label = channel.model ? `${channel.name} · ${channel.model}` : channel.name;
+            return {
+                color: 'blue',
+                text: t('pluginHub.llmReusedBadgeWithModel', { model: label }, `已复用 CSAI 模型: ${label}`)
+            };
+        }
+        return {
+            color: 'blue',
+            text: t('pluginHub.llmReusedBadge', null, '已复用 CSAI 模型通道')
+        };
+    }, [channels, detail, t]);
+
+    const exitFullscreenIfNeeded = async () => {
+        if (document.fullscreenElement) {
+            try { await document.exitFullscreen(); } catch { /* ignore */ }
+        }
+        setExpanded(false);
+    };
+
+    const handleBackToHub = async () => {
+        await exitFullscreenIfNeeded();
+        onBack?.();
+    };
+
+    const handleBackToChat = async () => {
+        await exitFullscreenIfNeeded();
+        onBackToChat?.();
+    };
 
     const openStandaloneWindow = async () => {
         try {
@@ -98,15 +169,33 @@ export default function WorkspaceView({ install, canManage, onBack, onOpenDetail
         <div ref={containerRef} className={`cs-ph-workspace ${expanded ? 'is-expanded' : ''}`}>
             <div className="cs-ph-workspace-bar">
                 <div className="cs-ph-workspace-title">
-                    <Button size="small" theme="borderless" icon={<IconChevronLeft />} onClick={onBack}>
+                    <Button size="small" theme="light" type="primary" icon={<IconChevronLeft />} onClick={handleBackToHub}>
                         {t('pluginHub.backToHub', null, '返回能力平台')}
                     </Button>
-                    <Text strong ellipsis style={{ maxWidth: 260 }}>{install.title || install.plugin_id}</Text>
+                    {onBackToChat && (
+                        <Button size="small" theme="light" icon={<IconComment />} onClick={handleBackToChat}>
+                            {t('pluginHub.backToCSAI', null, '返回 CSAI 对话')}
+                        </Button>
+                    )}
+                    <Text strong ellipsis style={{ maxWidth: 240 }}>{install.title || install.plugin_id}</Text>
                     <Tag size="small" color={stateColor(install.observed_state)} shape="square">
                         {stateLabel(t, install.observed_state)}
                     </Tag>
+                    {llmBadge && (
+                        <Tooltip content={t('pluginHub.clickToConfigureLLM', null, '点击查看或切换复用的 CSAI 模型通道')}>
+                            <Tag
+                                size="small"
+                                color={llmBadge.color}
+                                prefixIcon={<IconBolt />}
+                                style={{ cursor: 'pointer' }}
+                                onClick={onOpenLLM || onOpenDetail}
+                            >
+                                {llmBadge.text}
+                            </Tag>
+                        </Tooltip>
+                    )}
                     {sessionInfo?.origin && (
-                        <Text type="tertiary" size="small" className="cs-ph-mono" ellipsis style={{ maxWidth: 260 }}>
+                        <Text type="tertiary" size="small" className="cs-ph-mono" ellipsis style={{ maxWidth: 220 }}>
                             {sessionInfo.origin}
                         </Text>
                     )}
@@ -127,7 +216,7 @@ export default function WorkspaceView({ install, canManage, onBack, onOpenDetail
                             {t('pluginHub.logs', null, '日志')}
                         </Button>
                     )}
-                    <Button size="small" icon={<IconSetting />} onClick={onOpenDetail}>
+                    <Button size="small" icon={<IconSetting />} onClick={onOpenLLM || onOpenDetail}>
                         {t('pluginHub.settingsAndDetail', null, '详情与模型')}
                     </Button>
                     <Button
@@ -145,7 +234,7 @@ export default function WorkspaceView({ install, canManage, onBack, onOpenDetail
                     name={frameName}
                     title={install.title || install.plugin_id}
                     className="cs-ph-workspace-iframe"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups"
                     allow="clipboard-read; clipboard-write"
                     onLoad={() => setLoading(false)}
                 />

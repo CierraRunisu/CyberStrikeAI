@@ -150,9 +150,10 @@ func (s *Service) AvailableChannels() (string, []ChannelOption) {
 }
 
 // EnsureDefaultBinding automatically attaches CSAI's default LLM channel to a
-// newly installed LLM-capable plugin when the default channel's protocol matches
-// one of the manifest's declared bindings. Missing or incompatible default
-// channels are ignored so installation still succeeds cleanly.
+// newly installed or unbound LLM-capable plugin when the default channel's
+// protocol matches one of the manifest's declared bindings, and keeps a
+// single follow_default binding synchronized if CSAI's default channel switches
+// protocol between launches.
 func (s *Service) EnsureDefaultBinding(ctx context.Context, id string, declared *manifest.LLM) (bool, error) {
 	if declared == nil || len(declared.Bindings) == 0 {
 		return false, nil
@@ -162,6 +163,29 @@ func (s *Service) EnsureDefaultBinding(ctx context.Context, id string, declared 
 		return false, err
 	}
 	if len(existing) > 0 {
+		if len(existing) == 1 && existing[0].Mode == "follow_default" {
+			cfg, cfgErr := s.configuration()
+			if cfgErr != nil {
+				return false, nil
+			}
+			selected, _, selErr := s.selection(cfg, database.PluginLLMBinding{Mode: "follow_default"})
+			if selErr != nil {
+				return false, nil
+			}
+			nextProto := providerProtocol(selected.Provider)
+			if nextProto != existing[0].Protocol {
+				for _, b := range declared.Bindings {
+					if b.Protocol == nextProto {
+						updated := existing[0]
+						updated.Protocol = nextProto
+						if err := s.db.SetPluginLLMBindings(ctx, id, []database.PluginLLMBinding{updated}); err != nil {
+							return false, err
+						}
+						return true, nil
+					}
+				}
+			}
+		}
 		return false, nil
 	}
 	cfg, err := s.configuration()
@@ -288,6 +312,26 @@ func (s *Service) selection(cfg *config.Config, b database.PluginLLMBinding) (co
 		return config.OpenAIConfig{}, "", ErrBinding
 	}
 	channel, resolved, ok := cfg.AI.ResolveChannel(id)
+	if (!ok || strings.TrimSpace(channel.BaseURL) == "" || strings.TrimSpace(channel.Model) == "") && b.Mode == "follow_default" && len(cfg.AI.Channels) > 0 {
+		ids := make([]string, 0, len(cfg.AI.Channels))
+		for cid := range cfg.AI.Channels {
+			ids = append(ids, cid)
+		}
+		for i := 0; i < len(ids); i++ {
+			for j := i + 1; j < len(ids); j++ {
+				if ids[j] < ids[i] {
+					ids[i], ids[j] = ids[j], ids[i]
+				}
+			}
+		}
+		for _, cid := range ids {
+			cand := cfg.AI.Channels[cid]
+			if strings.TrimSpace(cand.BaseURL) != "" && strings.TrimSpace(cand.Model) != "" {
+				channel, resolved, ok = cand.ToOpenAIConfig(), cid, true
+				break
+			}
+		}
+	}
 	if !ok || strings.TrimSpace(channel.BaseURL) == "" || strings.TrimSpace(channel.Model) == "" ||
 		(b.Protocol != "" && providerProtocol(channel.Provider) != b.Protocol) {
 		return config.OpenAIConfig{}, "", ErrBinding

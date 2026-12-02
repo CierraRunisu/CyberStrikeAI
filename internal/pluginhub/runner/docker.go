@@ -286,13 +286,15 @@ func containerSpecs(spec Spec, distribution manifest.Distribution, modelEnv map[
 			modelMount := false
 			if service.Role == "web" && spec.Declaration.LLM != nil {
 				for _, binding := range spec.Declaration.LLM.Bindings {
-					if binding.ConfigTemplate != nil && binding.ConfigTemplate.Path == mount.Source {
+					if binding.ConfigTemplate != nil && (binding.ConfigTemplate.TargetDir == "" || binding.ConfigTemplate.TargetDir == "version") && binding.ConfigTemplate.Path == mount.Source {
 						modelMount = true
 						break
 					}
 				}
 				if modelMount {
-					if spec.Model == nil || !slices.ContainsFunc(spec.Model.Templates, func(t ModelTemplate) bool { return t.Manifest.Path == mount.Source }) {
+					if spec.Model == nil || !slices.ContainsFunc(spec.Model.Templates, func(t ModelTemplate) bool {
+						return (t.Manifest.TargetDir == "" || t.Manifest.TargetDir == "version") && t.Manifest.Path == mount.Source
+					}) {
 						continue
 					}
 					root = filepath.Join(root, modelSubdir)

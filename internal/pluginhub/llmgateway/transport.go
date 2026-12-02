@@ -79,7 +79,7 @@ func (s *Service) forward(ctx context.Context, w http.ResponseWriter, r *http.Re
 		gatewayError(w, http.StatusBadGateway, "invalid_channel_endpoint")
 		return
 	}
-	setUpstreamHeaders(req, c, key.Binding.Protocol, stream, r.Header.Get("anthropic-version"))
+	setUpstreamHeaders(req, c, key.Binding.Protocol, stream, r.Header.Get("anthropic-version"), r.Header.Get("anthropic-beta"))
 	protected := []string{c.APIKey, req.Header.Get("X-API-Key"), strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -141,11 +141,16 @@ func prepareRequest(payload []byte, c config.OpenAIConfig, protocol string, coun
 		return nil, false, 0, fmt.Errorf("invalid stream")
 	}
 	maxOutput := int64(4096)
+	ceiling := int64(65536)
 	if c.MaxCompletionTokens > 0 {
 		maxOutput = int64(c.MaxCompletionTokens)
+		ceiling = maxOutput
 	}
 	if maxOutput > maxUsageTokens {
 		maxOutput = maxUsageTokens
+	}
+	if ceiling > maxUsageTokens {
+		ceiling = maxUsageTokens
 	}
 	if !count {
 		limit := "max_tokens"
@@ -157,7 +162,9 @@ func prepareRequest(payload []byte, c config.OpenAIConfig, protocol string, coun
 			if json.Unmarshal(raw, &requested) != nil || requested < 1 {
 				return nil, false, 0, fmt.Errorf("invalid max tokens")
 			}
-			if requested < maxOutput {
+			if requested > ceiling {
+				maxOutput = ceiling
+			} else {
 				maxOutput = requested
 			}
 		}
@@ -234,7 +241,7 @@ func upstreamEndpoint(base, route string) (string, error) {
 	return u.String(), nil
 }
 
-func setUpstreamHeaders(req *http.Request, c config.OpenAIConfig, protocol string, stream bool, version string) {
+func setUpstreamHeaders(req *http.Request, c config.OpenAIConfig, protocol string, stream bool, version, beta string) {
 	req.Header.Set("Content-Type", "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
@@ -263,6 +270,9 @@ func setUpstreamHeaders(req *http.Request, c config.OpenAIConfig, protocol strin
 				version = "2023-06-01"
 			}
 			req.Header.Set("anthropic-version", version)
+		}
+		if req.Header.Get("anthropic-beta") == "" && beta != "" && len(beta) <= 512 && !strings.ContainsAny(beta, "\r\n\x00") {
+			req.Header.Set("anthropic-beta", beta)
 		}
 	}
 }

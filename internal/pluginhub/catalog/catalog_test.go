@@ -23,4 +23,7 @@ func TestEmbeddedManifestsValidate(t *testing.T) {
 			t.Fatalf("catalog manifest %q declares metadata.id=%q", entry.ID, decl.Metadata.ID)
 		}
 	}
+	if !HasBuiltin("full-chain-sentinel") || !HasBuiltin("artex") {
+		t.Fatalf("expected built-in catalog entries full-chain-sentinel and artex")
+	}
 }

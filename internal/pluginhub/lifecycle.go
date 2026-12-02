@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/pluginhub/llmgateway"
 	"cyberstrike-ai/internal/pluginhub/runner"
 
 	"go.uber.org/zap"
@@ -48,11 +49,11 @@ func (m *Manager) execute(ctx context.Context, install database.PluginRuntimeIns
 			result.Observed = "failed"
 			return result, err
 		}
-		if op.Kind == "install" && !m.consumeSkipAutoBind(install.ID) && spec.Declaration.LLM != nil {
-			if bound, bindErr := m.gateway.EnsureDefaultBinding(ctx, install.ID, spec.Declaration.LLM); bindErr != nil {
-				spec.Log("Default LLM channel auto-bind skipped: " + bindErr.Error())
-			} else if bound {
-				spec.Log("Auto-bound CSAI default LLM channel")
+		if op.Kind == "install" && spec.Declaration.LLM != nil {
+			if m.consumeSkipAutoBind(install.ID) {
+				_, _ = m.gateway.Patch(ctx, install.ID, spec.Declaration.LLM, llmgateway.Patch{
+					BindingPatch: llmgateway.BindingPatch{Mode: "disabled"},
+				})
 			}
 		}
 		state, err := m.startPlugin(ctx, driver, spec)

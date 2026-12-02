@@ -146,7 +146,35 @@ func cleanEnv(root string) ([]string, error) {
 			env = append(env, key+"="+value)
 		}
 	}
+	if dh := localDockerHostEnv(); dh != "" {
+		env = append(env, "DOCKER_HOST="+dh)
+	}
 	return env, nil
+}
+
+func localDockerHostEnv() string {
+	if target := strings.TrimSpace(os.Getenv("DOCKER_HOST")); target != "" {
+		if strings.HasPrefix(target, "unix:///") || strings.HasPrefix(target, "npipe:////./pipe/") {
+			return target
+		}
+		return ""
+	}
+	if _, err := os.Stat("/var/run/docker.sock"); err == nil {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, rel := range []string{
+			filepath.Join(".docker", "run", "docker.sock"),
+			filepath.Join(".orbstack", "run", "docker.sock"),
+			filepath.Join(".colima", "default", "docker.sock"),
+		} {
+			candidate := filepath.Join(home, rel)
+			if _, err := os.Stat(candidate); err == nil {
+				return "unix://" + filepath.ToSlash(candidate)
+			}
+		}
+	}
+	return ""
 }
 
 func withEnv(env []string, values map[string]string) []string {

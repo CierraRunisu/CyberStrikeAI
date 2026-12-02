@@ -499,12 +499,52 @@
             "sourcePath": {
               "$ref": "#/$defs/file"
             },
+            "targetDir": {
+              "enum": [
+                "version",
+                "data"
+              ],
+              "default": "version"
+            },
+            "merge": {
+              "type": "boolean",
+              "default": false
+            },
             "format": {
               "enum": [
                 "json",
                 "yaml",
                 "env"
               ]
+            },
+            "defaults": {
+              "type": "object",
+              "maxProperties": 24,
+              "propertyNames": {
+                "pattern": "^(/[A-Za-z0-9_~/-]+|[A-Za-z_][A-Za-z0-9_]{0,63})$"
+              },
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  }
+                ]
+              }
             },
             "values": {
               "type": "object",

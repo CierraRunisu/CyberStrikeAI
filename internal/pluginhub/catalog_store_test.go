@@ -33,8 +33,19 @@ func TestCatalogStoreCRUDAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(initial) != 1 || initial[0].ID != "artex" || hidden != 0 {
-		t.Fatalf("expected 1 built-in (artex) and 0 hidden, got %+v / %d", initial, hidden)
+	if len(initial) != 2 || initial[0].ID != "full-chain-sentinel" || initial[1].ID != "artex" || hidden != 0 {
+		t.Fatalf("expected 2 built-ins (full-chain-sentinel, artex) and 0 hidden, got %+v / %d", initial, hidden)
+	}
+
+	// Verify full-chain-sentinel generates an instant locked release plan without external network access
+	sentinelPlan, err := mgr.CreatePlan(ctx, PlanRequest{
+		Actor:     "admin",
+		CatalogID: "full-chain-sentinel",
+		Driver:    "auto",
+		Isolation: "standard",
+	})
+	if err != nil || sentinelPlan.Record.PlanDigest == "" || !mgr.CanConfirm(sentinelPlan.Record.ManifestDigest, sentinelPlan.ArtifactDigest) {
+		t.Fatalf("expected instant confirmable plan for full-chain-sentinel, got err=%v plan=%+v", err, sentinelPlan)
 	}
 
 	// Add custom inspection-only entry
