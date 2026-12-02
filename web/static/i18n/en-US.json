@@ -6024,6 +6024,7 @@
     "startAndOpen": "Start & Enter",
     "retryInstallOrStart": "Retry & Enter",
     "reviewPlanTooltip": "Review install plan & SHA-256 digest",
+    "preparingReview": "Preparing install plan…",
     "autoInstallAndEnterQueued": "Installing \"{{name}}\" with CSAI model settings; opening workspace when ready…",
     "startingAndEntering": "Starting \"{{name}}\"; opening workspace when ready…",
     "autoOpeningBanner": "Preparing \"{{name}}\" with CSAI model gateway settings; workspace will open automatically once healthy…",

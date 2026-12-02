@@ -4889,6 +4889,7 @@
     "startAndOpen": "تشغيل وفتح",
     "retryInstallOrStart": "إعادة المحاولة والفتح",
     "reviewPlanTooltip": "مراجعة خطة التثبيت وبصمة SHA-256",
+    "preparingReview": "جارٍ إعداد خطة التثبيت…",
     "autoInstallAndEnterQueued": "جارٍ تثبيت \"{{name}}\" مع إعادة استخدام إعدادات نماذج CSAI؛ سيتم فتح الواجهة تلقائياً…",
     "startingAndEntering": "جارٍ تشغيل \"{{name}}\"؛ سيتم فتح الواجهة تلقائياً…",
     "autoOpeningBanner": "جارٍ تجهيز \"{{name}}\" مع بوابة نماذج CSAI؛ سيتم فتح الصفحة تلقائياً عند الجاهزية…",

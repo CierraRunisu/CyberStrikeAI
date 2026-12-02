@@ -5924,6 +5924,7 @@
     "startAndOpen": "Запустить и открыть",
     "retryInstallOrStart": "Повторить и открыть",
     "reviewPlanTooltip": "Проверить план установки и SHA-256",
+    "preparingReview": "Подготовка плана установки…",
     "autoInstallAndEnterQueued": "Установка «{{name}}» с моделями CSAI; страница откроется автоматически…",
     "startingAndEntering": "Запуск «{{name}}»; страница откроется автоматически…",
     "autoOpeningBanner": "Подготовка «{{name}}» со шлюзом моделей CSAI; приложение откроется автоматически после готовности…",

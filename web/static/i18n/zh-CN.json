@@ -5920,6 +5920,7 @@
     "startAndOpen": "启动并进入",
     "retryInstallOrStart": "重试并进入",
     "reviewPlanTooltip": "审阅安装计划与制品 SHA-256",
+    "preparingReview": "正在生成安装计划…",
     "autoInstallAndEnterQueued": "正在自动安装「{{name}}」并复用 CSAI 模型设置，就绪后将自动进入页面…",
     "startingAndEntering": "正在启动「{{name}}」，就绪后将自动进入页面…",
     "autoOpeningBanner": "正在准备「{{name}}」（自动注入 CSAI 模型网关设置），健康就绪后将自动进入应用页面…",

@@ -43,7 +43,7 @@ export default function PluginHubPage() {
     const [restoringCatalog, setRestoringCatalog] = useState(false);
     const [probesOpen, setProbesOpen] = useState(false);
     const [planState, setPlanState] = useState(null);
-    const [planningCatalogId, setPlanningCatalogId] = useState('');
+    const [catalogActions, setCatalogActions] = useState(() => new Map());
     const [detailTarget, setDetailTarget] = useState(null);
     const [activeOp, setActiveOp] = useState(null);
     const [busyInstallId, setBusyInstallId] = useState('');
@@ -147,12 +147,13 @@ export default function PluginHubPage() {
     }, [activeOp, autoOpenTarget, canUse, installs, openApp]);
 
     const handleCatalogInstall = async (entry, { reviewOnly = false } = {}) => {
+        if (catalogActions.has(entry.id)) return;
         if (entry.availability !== 'plan_available') {
             setImportInitialEntry({ repository: entry.repository, revision: entry.revision || '' });
             setImportOpen(true);
             return;
         }
-        setPlanningCatalogId(entry.id);
+        setCatalogActions(current => new Map(current).set(entry.id, reviewOnly ? 'review' : 'install'));
         try {
             const planRes = await pluginApi.createPlan({
                 catalog_id: entry.id,
@@ -187,7 +188,11 @@ export default function PluginHubPage() {
         } catch (err) {
             toastError(pluginErrorText(t, err, t('pluginHub.createPlanFailed', null, '生成安装计划失败')));
         } finally {
-            setPlanningCatalogId('');
+            setCatalogActions(current => {
+                const next = new Map(current);
+                next.delete(entry.id);
+                return next;
+            });
         }
     };
 
@@ -631,7 +636,12 @@ export default function PluginHubPage() {
                             ) : filteredCatalog.map(entry => {
                                 const existing = installs.find(i => i.plugin_id === entry.id);
                                 const oneClick = entry.availability === 'plan_available';
-                                const isAutoInstalling = planningCatalogId === entry.id ||
+                                const action = catalogActions.get(entry.id);
+                                const isReviewing = action === 'review';
+                                const reviewLabel = isReviewing
+                                    ? t('pluginHub.preparingReview', null, '正在生成安装计划…')
+                                    : t('pluginHub.reviewPlanTooltip', null, '审阅安装计划与制品 SHA-256');
+                                const isAutoInstalling = action === 'install' ||
                                     autoOpenTarget?.pluginId === entry.id ||
                                     Boolean(existing && (busyInstallId === existing.id || ['installing', 'starting'].includes(existing.observed_state)));
                                 return (
@@ -685,11 +695,14 @@ export default function PluginHubPage() {
                                                     </Tooltip>
                                                 )}
                                                 {!existing && canManage && oneClick && (
-                                                    <Tooltip content={t('pluginHub.reviewPlanTooltip', null, '审阅安装计划与制品 SHA-256')}>
+                                                    <Tooltip content={reviewLabel}>
                                                         <Button
                                                             size="small"
                                                             theme="borderless"
                                                             icon={<IconSetting />}
+                                                            aria-label={reviewLabel}
+                                                            aria-busy={isReviewing}
+                                                            loading={isReviewing}
                                                             disabled={isAutoInstalling}
                                                             onClick={() => handleCatalogInstall(entry, { reviewOnly: true })}
                                                         />
@@ -720,6 +733,7 @@ export default function PluginHubPage() {
                                                         theme={oneClick ? 'solid' : 'light'}
                                                         type="primary"
                                                         icon={<IconDownload />}
+                                                        disabled={isReviewing}
                                                         loading={isAutoInstalling}
                                                         onClick={() => handleCatalogInstall(entry)}
                                                     >
