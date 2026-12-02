@@ -2,7 +2,9 @@ package handler
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -41,6 +44,7 @@ const (
 
 // ChatUploadsHandler 对话中上传附件（chat_uploads 目录）的管理 API
 type ChatUploadsHandler struct {
+	editMu sync.Mutex
 	logger *zap.Logger
 	audit  *audit.Service
 	db     *database.DB
@@ -1151,6 +1155,8 @@ type chatUploadPathBody struct {
 
 // Delete DELETE /api/chat-uploads
 func (h *ChatUploadsHandler) Delete(c *gin.Context) {
+	h.editMu.Lock()
+	defer h.editMu.Unlock()
 	var body chatUploadPathBody
 	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Path) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
@@ -1272,12 +1278,15 @@ func (h *ChatUploadsHandler) Mkdir(c *gin.Context) {
 }
 
 type chatUploadRenameBody struct {
-	Path    string `json:"path"`
-	NewName string `json:"newName"`
+	Path      string `json:"path"`
+	NewName   string `json:"newName"`
+	NoReplace bool   `json:"noReplace"`
 }
 
 // Rename PUT /api/chat-uploads/rename
 func (h *ChatUploadsHandler) Rename(c *gin.Context) {
+	h.editMu.Lock()
+	defer h.editMu.Unlock()
 	var body chatUploadRenameBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
@@ -1305,7 +1314,25 @@ func (h *ChatUploadsHandler) Rename(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target path"})
 		return
 	}
-	if err := os.Rename(abs, newAbs); err != nil {
+	if body.NoReplace {
+		if info, statErr := os.Lstat(abs); statErr == nil && !info.Mode().IsRegular() {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "仅可重命名上传的普通文件"})
+			return
+		}
+		// The file editor must not replace another upload when names collide.
+		if err = os.Link(abs, newAbs); err == nil {
+			if err = os.Remove(abs); err != nil {
+				_ = os.Remove(newAbs)
+			}
+		}
+	} else {
+		err = os.Rename(abs, newAbs)
+	}
+	if err != nil {
+		if os.IsExist(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "该名称已存在"})
+			return
+		}
 		if os.IsNotExist(err) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 			return
@@ -1315,13 +1342,20 @@ func (h *ChatUploadsHandler) Rename(c *gin.Context) {
 	}
 	newRel, _ := filepath.Rel(root, newAbs)
 	oldRel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(body.Path)))
-	_ = h.db.RenameChatUploadArtifactPath(oldRel, filepath.ToSlash(newRel))
+	if err := h.db.RenameChatUploadArtifactPath(oldRel, filepath.ToSlash(newRel)); err != nil {
+		if undoErr := os.Rename(newAbs, abs); undoErr != nil {
+			h.logger.Error("附件记录更新失败且无法撤销重命名", zap.Error(undoErr))
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新附件记录失败"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "relativePath": filepath.ToSlash(newRel)})
 }
 
 type chatUploadContentBody struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+	Revision string `json:"revision"`
 }
 
 // GetContent GET /api/chat-uploads/content?path=...
@@ -1350,15 +1384,17 @@ func (h *ChatUploadsHandler) GetContent(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if !utf8.Valid(b) {
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "binary file not editable in UI"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"content": string(b)})
+	c.JSON(http.StatusOK, gin.H{"content": string(b), "revision": fmt.Sprintf("%x", sha256.Sum256(b))})
 }
 
 // PutContent PUT /api/chat-uploads/content
 func (h *ChatUploadsHandler) PutContent(c *gin.Context) {
+	h.editMu.Lock()
+	defer h.editMu.Unlock()
 	var body chatUploadContentBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
@@ -1381,11 +1417,58 @@ func (h *ChatUploadsHandler) PutContent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := os.WriteFile(abs, []byte(body.Content), 0644); err != nil {
+	if body.Revision != "" {
+		previous, err := os.Open(abs)
+		if err != nil {
+			if os.IsNotExist(err) {
+				c.JSON(http.StatusConflict, gin.H{"error": "附件已被移动或删除"})
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			}
+			return
+		}
+		digest := sha256.New()
+		_, err = io.Copy(digest, io.LimitReader(previous, maxChatUploadEditBytes+1))
+		previous.Close()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if fmt.Sprintf("%x", digest.Sum(nil)) != body.Revision {
+			c.JSON(http.StatusConflict, gin.H{"error": "附件已更新，请重新打开后编辑"})
+			return
+		}
+		if err := writeEditedUpload(abs, body.Content); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	} else if err := os.WriteFile(abs, []byte(body.Content), 0644); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func writeEditedUpload(path, content string) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".upload-edit-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if original, statErr := os.Stat(path); statErr == nil {
+		err = file.Chmod(original.Mode().Perm())
+	}
+	if err == nil {
+		_, err = io.WriteString(file, content)
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func chatUploadShortRand(n int) string {

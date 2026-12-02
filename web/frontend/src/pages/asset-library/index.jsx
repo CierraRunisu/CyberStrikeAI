@@ -1,6 +1,6 @@
 /** 资产库：筛选、分页、行内操作、详情、新建/编辑、批量、导入、合并、绑定项目、导出。 */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Banner, Button, Space, Typography } from '@douyinfe/semi-ui';
 import { IconPlus, IconRefresh, IconCloudUploadStroked } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
@@ -11,7 +11,8 @@ import { useDebounced, useResource } from '../../components/hooks';
 import {
     ErrorBanner, PageHeader, SectionCard, confirmAction, toastError, toastSuccess, toastWarning
 } from '../../components/ui';
-import AssetFilterBar, { emptyAssetFilters } from './components/AssetFilterBar';
+import SavedViews from './components/SavedViews';
+import AssetFilterBar, { additionalFilters, emptyAssetFilters } from './components/AssetFilterBar';
 import AssetTable from './components/AssetTable';
 import AssetDetailDrawer from './components/AssetDetailDrawer';
 import AssetEditorModal from './components/AssetEditorModal';
@@ -21,7 +22,8 @@ import AssetProjectModal from './components/AssetProjectModal';
 import AssetBulkEditModal from './components/AssetBulkEditModal';
 import { useAssetProjects } from './components/useAssetProjects';
 import { applyScanStateParam } from './components/assetConstants';
-import { assetsToCsv, downloadTextFile } from './components/assetCsv';
+import { writeWorkbook } from '../../lib/table-files';
+import { assetExportRows, assetsToCsv, downloadTextFile } from './components/assetCsv';
 import './page.css';
 
 const { Text } = Typography;
@@ -42,6 +44,15 @@ export function buildAssetQuery(filters, page, pageSize) {
         domain: filters.domain,
         port: filters.port
     };
+    for (const key of Object.keys(additionalFilters)) {
+        if (!filters[key]) continue;
+        if (key.endsWith('_before')) {
+            const day = new Date(filters[key] + 'T00:00:00Z');
+            if (Number.isNaN(day.getTime())) continue;
+            day.setUTCDate(day.getUTCDate() + 1);
+            query[key] = day.toISOString().slice(0, 10);
+        } else query[key] = filters[key];
+    }
     query = applyScanStateParam(query, filters.scan);
     const [sortBy, sortOrder] = String(filters.sort || 'last_seen_at:desc').split(':');
     query.sort_by = sortBy;
@@ -81,9 +92,11 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
         sync_project_scope: projectId ? 1 : undefined
     }), [projectId, scope]);
 
+    const location = useLocation();
     const [filters, setFilters] = useState(() => ({
         ...emptyAssetFilters(),
-        q: searchParams.get('q') || ''
+        q: searchParams.get('q') || '',
+        ...location.state?.assetFilters
     }));
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
@@ -255,7 +268,7 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
         }
     };
 
-    const exportCsv = async all => {
+    const exportAssets = async (all, format = 'csv') => {
         if (exporting) return;
         setExporting(true);
         try {
@@ -271,7 +284,8 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
                 return;
             }
             const stamp = new Date().toISOString().slice(0, 10);
-            downloadTextFile(`assets-${stamp}.csv`, assetsToCsv(rows));
+            if (format === 'xlsx') await writeWorkbook(`assets-${stamp}.xlsx`, [['Assets', assetExportRows(rows)]]);
+            else downloadTextFile(`assets-${stamp}.csv`, assetsToCsv(rows));
             toastSuccess(`已导出 ${rows.length} 个资产`);
         } catch (exportError) {
             toastError(exportError, '导出失败');
@@ -325,7 +339,14 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
                     </Space>
                 )}
             />
-            <SectionCard title={t('assets.filterTitle', null, '筛选条件')}>
+            <SectionCard title={t('assets.filterTitle', null, '筛选条件')} extra={
+                <SavedViews filters={filters} scope={scope} onApply={view => {
+                    const nextFilters = { ...emptyAssetFilters(), ...view.filters };
+                    if (view.scope === scope) { changeFilters(nextFilters); return; }
+                    const params = view.scope.startsWith('project:') ? { project_id: view.scope.slice(8) } : { scope: view.scope };
+                    setSearchParams(params, { state: { assetFilters: nextFilters } });
+                }} />
+            }>
                 <AssetFilterBar
                     scope={{ value: scope, options: scopeOptions, loading: projectsLoading, onChange: changeScope }}
                     filters={filters}
@@ -347,10 +368,13 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
                         >
                             {t('assets.clearSelection', null, '清除选择')}
                         </Button>
-                        <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportCsv(false)} loading={exporting}>
+                        <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportAssets(false)} loading={exporting}>
                             {t('assets.exportCsv', null, '导出 CSV')}
                         </Button>
-                        <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportCsv(true)} loading={exporting}>
+                        <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportAssets(false, 'xlsx')} loading={exporting}>
+                            {t('assets.exportXlsx', null, '导出 Excel')}
+                        </Button>
+                        <Button theme="borderless" disabled={queryPending || !total} onClick={() => exportAssets(true)} loading={exporting}>
                             {t('assets.exportAll', null, '导出全部筛选结果')}
                         </Button>
                     </Space>

@@ -5,6 +5,7 @@ import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
 import { Drawer, toastError, toastSuccess } from '../../components/ui';
+import RecordGraph from '../graph/RecordGraph';
 import { GRAPH_TEMPLATE, NODE_TYPES, errText, graphSummary } from './helpers';
 
 const { Text } = Typography;
@@ -50,6 +51,11 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
     const update = patch => setForm(prev => ({ ...prev, ...patch }));
 
     const summary = useMemo(() => graphSummary(form.graph), [form.graph]);
+    const savePositions = positions => {
+        const graph = JSON.parse(form.graph);
+        graph.nodes = graph.nodes.map(node => positions.has(node?.id) ? { ...node, position: positions.get(node.id) } : node);
+        update({ graph: JSON.stringify(graph, null, 2) });
+    };
 
     const format = () => {
         try {
@@ -199,6 +205,7 @@ export default function WorkflowFormModal({ visible, workflow, onCancel, onSaved
                             : `${summary.nodes.length} 个节点 · ${summary.edges.length} 条连线`}
                     </Text>
                 </Space>
+                {!summary.error && summary.nodes.length > 0 && <RecordGraph nodes={summary.nodes} edges={summary.edges} onLayoutChange={savePositions} />}
                 <TextArea
                     value={form.graph}
                     rows={16}

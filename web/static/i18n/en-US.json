@@ -1373,6 +1373,7 @@
     "toolFailed": "Failed"
   },
   "tasks": {
+    "disableSchedule": "Disable schedule",
     "statusEndedWithFailures": "Finished ({{count}} failed)",
     "finishedProgressHint": "Progress counts finished tasks, including failures and cancellations; it is not the success rate.",
     "title": "Task Management",
@@ -4081,6 +4082,11 @@
     "confirmDeleteN": "Delete {{count}} selected conversation(s)? Chat messages cannot be recovered, but recorded vulnerabilities will remain in the vulnerability library.",
     "deleteFailed": "Delete failed",
     "unnamedConversation": "Unnamed conversation"
+  },
+  "robotAlerts": {
+    "unbind": "Unlink account",
+    "instructions": "Send “bind {{code}}” to the bot that will receive alerts.",
+    "expires": "Expires at {{time}}"
   },
   "contextMenu": {
     "viewAttackChain": "View attack chain",

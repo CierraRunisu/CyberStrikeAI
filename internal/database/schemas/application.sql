@@ -492,6 +492,7 @@ CREATE TABLE rbac_users (
 
 CREATE TABLE robot_binding_codes (
     code_hash TEXT PRIMARY KEY,
+    alerts_only INTEGER NOT NULL DEFAULT 0,
     rbac_user_id TEXT NOT NULL,
     expires_at DATETIME NOT NULL,
     used_at DATETIME,
@@ -501,6 +502,7 @@ CREATE TABLE robot_binding_codes (
 
 CREATE TABLE robot_user_bindings (
     id TEXT PRIMARY KEY,
+    alerts_only INTEGER NOT NULL DEFAULT 0,
     platform TEXT NOT NULL,
     external_user_id TEXT NOT NULL,
     rbac_user_id TEXT NOT NULL,

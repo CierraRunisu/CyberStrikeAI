@@ -4,6 +4,9 @@ import {
     Button, Checkbox, Dropdown, Empty, Input, List, Pagination, Popconfirm, Select, Skeleton, Tooltip, Typography
 } from '@douyinfe/semi-ui';
 import { IconChevronDown, IconDelete, IconDownload, IconEdit, IconFolder, IconPlus, IconRefresh, IconSearch, IconStar } from '@douyinfe/semi-icons';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../lib/auth';
+import ConversationGraph from './ConversationGraph';
 import { ErrorBanner, toastError } from '../../components/ui';
 import { useI18n, useT } from '../../lib/i18n';
 import { formatProjectOptionLabel } from '../../lib/project-options';
@@ -16,6 +19,9 @@ function ConversationRow({
     item, active, editing, editingTitle, onStartEdit, onEditingTitle, onCommitEdit, onCancelEdit,
     onSelect, onPin, onDelete, canWrite, canDelete, selected, onToggleSelect, batchMode
 }) {
+    const navigate = useNavigate();
+    const { hasPermission } = useAuth();
+    const [graphOpen, setGraphOpen] = useState(false);
     const { t, lang } = useI18n();
     const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
     const [downloading, setDownloading] = useState(false);
@@ -35,6 +41,7 @@ function ConversationRow({
     }
     return (
         <div className={`chat-conv-item ${active ? 'is-active' : ''}`}>
+            {graphOpen && <ConversationGraph item={item} onClose={() => setGraphOpen(false)} />}
             {batchMode && (
                 <Checkbox
                     className="chat-conv-check"
@@ -87,6 +94,14 @@ function ConversationRow({
                                 visible={downloadMenuOpen}
                                 onVisibleChange={setDownloadMenuOpen}
                                 menu={[
+                                    ...(hasPermission('vulnerability:read') ? [{ node: 'item', name: t('contextMenu.viewVulnerabilities'), onClick: () => {
+                                        setDownloadMenuOpen(false);
+                                        navigate('/vulnerabilities?conversation_id=' + encodeURIComponent(item.id));
+                                    } }] : []),
+                                    ...(hasPermission('attackchain:read') ? [{ node: 'item', name: t('contextMenu.viewAttackChain'), onClick: () => {
+                                        setDownloadMenuOpen(false);
+                                        setGraphOpen(true);
+                                    } }] : []),
                                     { node: 'title', name: downloadLabel },
                                     { node: 'item', name: t('contextMenu.downloadMarkdownSummary', null, '简版'), onClick: () => download(false) },
                                     { node: 'item', name: t('contextMenu.downloadMarkdownFull', null, '完整版'), onClick: () => download(true) }

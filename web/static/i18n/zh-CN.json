@@ -1361,6 +1361,7 @@
     "toolFailed": "失败"
   },
   "tasks": {
+    "disableSchedule": "关闭定时调度",
     "statusEndedWithFailures": "已结束（{{count}} 项失败）",
     "finishedProgressHint": "进度表示已结束的任务比例，包含失败和取消，不表示成功率。",
     "title": "任务管理",
@@ -4069,6 +4070,11 @@
     "confirmDeleteN": "确定要删除选中的 {{count}} 条对话吗？对话消息将不可恢复，但已记录的漏洞会保留在漏洞库中。",
     "deleteFailed": "删除失败",
     "unnamedConversation": "未命名对话"
+  },
+  "robotAlerts": {
+    "unbind": "解除绑定",
+    "instructions": "在接收提醒的机器人中发送「绑定 {{code}}」。",
+    "expires": "有效期至 {{time}}"
   },
   "contextMenu": {
     "viewAttackChain": "查看攻击链",

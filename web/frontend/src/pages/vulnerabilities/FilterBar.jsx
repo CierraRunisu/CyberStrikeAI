@@ -11,6 +11,7 @@ function withEmpty(label, options) {
 
 export default function FilterBar({ t, filters, options, projectOptions, hasGroupFilters, onChange, onReset }) {
     const archiveLabel = useId();
+    const idLabel = useId();
     const [keyword, setKeyword] = useState(filters.q);
     const debounced = useDebounced(keyword, 380);
     const lastEmitted = useRef(filters.q);
@@ -111,6 +112,17 @@ export default function FilterBar({ t, filters, options, projectOptions, hasGrou
                 )}
                 onChange={value => onChange('assessment_id', value || '')}
             />
+            {['conversation_id', 'task_id'].map(key => {
+                const name = key === 'conversation_id' ? t('vulnerabilityPage.detailConversationId') : t('vulnerabilityPage.detailTaskId');
+                const ids = options?.[key + 's'] || [];
+                return (
+                    <div key={key}><span hidden id={idLabel + key}>{name}</span>
+                    <Select className="vulnerability-filter-select" filter allowCreate showClear
+                        aria-labelledby={idLabel + key} placeholder={name} value={filters[key] || undefined}
+                        optionList={Array.from(new Set([...ids, filters[key]].filter(Boolean))).map(id => ({ value: id, label: id }))}
+                        onChange={value => onChange(key, value || '')} /></div>
+                );
+            })}
             <div className="vulnerability-filter-actions">
                 <Button
                     icon={<IconRefresh />}

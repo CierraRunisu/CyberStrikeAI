@@ -1372,6 +1372,7 @@
     "toolFailed": "فشل"
   },
   "tasks": {
+    "disableSchedule": "تعطيل الجدولة",
     "statusEndedWithFailures": "انتهت ({{count}} فشلت)",
     "finishedProgressHint": "يحتسب التقدّم المهامّ المنتهية، بما في ذلك حالات الفشل والإلغاء؛ وهو ليس معدّل النجاح.",
     "title": "إدارة المهامّ",
@@ -3766,6 +3767,11 @@
     "confirmDeleteN": "حذف {{count}} محادثة محدّدة؟ لا يمكن استرجاع رسائل المحادثة، لكن الثغرات المسجّلة ستبقى في مكتبة الثغرات.",
     "deleteFailed": "فشل الحذف",
     "unnamedConversation": "محادثة بلا اسم"
+  },
+  "robotAlerts": {
+    "unbind": "إلغاء ربط الحساب",
+    "instructions": "أرسل «bind {{code}}» إلى روبوت التنبيهات.",
+    "expires": "تنتهي الصلاحية في {{time}}"
   },
   "contextMenu": {
     "viewAttackChain": "عرض سلسلة الهجوم",

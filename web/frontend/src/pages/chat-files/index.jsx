@@ -13,6 +13,8 @@ import {
 } from '../../components/ui';
 import { formatBytes, formatDateTime } from '../../lib/format';
 import * as api from './api';
+import { Link } from 'react-router-dom';
+import FileEditor from './FileEditor';
 import PreviewDrawer from './PreviewDrawer';
 import './page.css';
 
@@ -60,6 +62,7 @@ export default function ChatFilesPage() {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
     const [preview, setPreview] = useState(null);
+    const [editor, setEditor] = useState(null);
     const [mkdir, setMkdir] = useState(null);
     const [uploading, setUploading] = useState(false);
     const search = useDebounced(keyword, 300);
@@ -180,6 +183,24 @@ export default function ChatFilesPage() {
         }
     };
 
+    const fileActions = item => {
+        const writable = canWrite && (!item.source || item.source === 'upload');
+        const conversationId = item.conversationId;
+        return (
+            <Space spacing={4} wrap>
+                <Button size="small" theme="borderless" onClick={() => setPreview(item)}>{t('chatFilesPage.preview', null, '预览')}</Button>
+                {conversationId && !['_manual', '_new'].includes(conversationId) && hasPermission('chat:read') && (
+                    <Link to={'/chat?conversation=' + encodeURIComponent(conversationId)}>{t('chatFilesPage.openChat')}</Link>
+                )}
+                {writable && <Button size="small" theme="borderless" onClick={() => setEditor({ item, rename: false })}>{t('chatFilesPage.edit')}</Button>}
+                {writable && <Button size="small" theme="borderless" onClick={() => setEditor({ item, rename: true })}>{t('chatFilesPage.rename')}</Button>}
+                <Button size="small" theme="borderless" onClick={() => copyPath(item)}>{t('chatFilesPage.copyPath')}</Button>
+                <Button size="small" theme="borderless" onClick={() => download(item)}>{t('chatFilesPage.download')}</Button>
+                <Button size="small" theme="borderless" type="danger" disabled={!canDelete} onClick={() => remove(item)}>{t('chatFilesPage.delete', null, '删除')}</Button>
+            </Space>
+        );
+    };
+
     const fileColumns = [
         {
             title: t('chatFilesPage.colName', null, '文件名'),
@@ -219,16 +240,7 @@ export default function ChatFilesPage() {
             title: t('chatFilesPage.colActions', null, '操作'),
             dataIndex: 'actions',
             width: 260,
-            render: (_, item) => (
-                <Space spacing={4} wrap>
-                    <Button size="small" theme="borderless" onClick={() => setPreview(item)}>{t('chatFilesPage.preview', null, '预览')}</Button>
-                    <Button size="small" theme="borderless" onClick={() => copyPath(item)}>{t('chatFilesPage.copyPath', null, '复制路径')}</Button>
-                    <Button size="small" theme="borderless" onClick={() => download(item)}>{t('chatFilesPage.download', null, '下载')}</Button>
-                    <Button size="small" theme="borderless" type="danger" disabled={!canDelete} onClick={() => remove(item)}>
-                        {t('chatFilesPage.delete', null, '删除')}
-                    </Button>
-                </Space>
-            )
+            render: (_, item) => fileActions(item)
         }
     ];
 
@@ -261,16 +273,7 @@ export default function ChatFilesPage() {
                 <Space spacing={4}>
                     <Button size="small" theme="borderless" onClick={() => setCurrentDir(item.path)}>{t('chatFilesPage.enterFolder', null, '进入')}</Button>
                 </Space>
-            ) : (
-                <Space spacing={4} wrap>
-                    <Button size="small" theme="borderless" onClick={() => setPreview(item)}>{t('chatFilesPage.preview', null, '预览')}</Button>
-                    <Button size="small" theme="borderless" onClick={() => copyPath(item)}>{t('chatFilesPage.copyPath', null, '复制路径')}</Button>
-                    <Button size="small" theme="borderless" onClick={() => download(item)}>{t('chatFilesPage.download', null, '下载')}</Button>
-                    <Button size="small" theme="borderless" type="danger" disabled={!canDelete} onClick={() => remove(item)}>
-                        {t('chatFilesPage.delete', null, '删除')}
-                    </Button>
-                </Space>
-            ))
+            ) : fileActions(item))
         }
     ];
 
@@ -400,6 +403,7 @@ export default function ChatFilesPage() {
                 />
             </SectionCard>
 
+            {editor && <FileEditor {...editor} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); reload(); }} />}
             <PreviewDrawer item={preview} onClose={() => setPreview(null)} />
 
             <Drawer

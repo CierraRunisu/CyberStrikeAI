@@ -1,5 +1,6 @@
 /** 队列详情抽屉：进度、子任务表格、启动/暂停/重跑、单条执行与结果查看。 */
 import { useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../../lib/auth';
 import { useNavigate } from 'react-router-dom';
 import {
     Button, Progress, SideSheet, Space, Tag, TextArea, Typography
@@ -27,6 +28,7 @@ function TaskStatusTag({ status }) {
 export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelete, onClose, onChanged }) {
     const t = useT();
     const navigate = useNavigate();
+    const { hasPermission } = useAuth();
     const [rev, setRev] = useState(0);
     const [taskModal, setTaskModal] = useState({ visible: false, taskId: '', message: '' });
     const [resultModal, setResultModal] = useState({ visible: false, task: null });
@@ -56,6 +58,13 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
     const refresh = () => {
         setRev(value => value + 1);
         onChanged?.();
+    };
+
+    const disableSchedule = async () => {
+        try {
+            await api.put('/batch-tasks/' + encodeURIComponent(queueId) + '/schedule-enabled', { scheduleEnabled: false });
+            refresh();
+        } catch (error) { toastError(error); }
     };
 
     const act = async (action, label) => {
@@ -224,6 +233,8 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
                     >
                         结果
                     </Button>
+                    {hasPermission('vulnerability:read') && <Button size="small" theme="borderless"
+                        onClick={() => navigate('/vulnerabilities?task_id=' + encodeURIComponent(record.id))}>{t('tasks.viewVulnerabilities')}</Button>}
                     <Button size="small" theme="borderless" disabled={!canWrite} onClick={() => openTaskModal(record)}>
                         {t('common.edit', null, '编辑')}
                     </Button>
@@ -275,6 +286,7 @@ export default function QueueDetailDrawer({ queueId, visible, canWrite, canDelet
                             >
                                 {t('tasks.retry', null, '重试')}
                             </Button>
+                            {cronOn && canWrite && <Button onClick={disableSchedule}>{t('tasks.disableSchedule', null, '关闭定时调度')}</Button>}
                             <Button icon={<IconRefresh />} theme="borderless" onClick={() => detail.reload()} />
                         </Space>
                         <Space>

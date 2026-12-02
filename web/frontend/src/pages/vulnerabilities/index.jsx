@@ -42,6 +42,8 @@ export default function VulnerabilitiesPage() {
         status: params.get('status') || '',
         archived: ['true', 'all'].includes(params.get('archived')) ? params.get('archived') : '',
         project_id: params.get('project_id') || '',
+        conversation_id: params.get('conversation_id') || '',
+        task_id: params.get('task_id') || '',
         conversation_tag: params.get('conversation_tag') || '',
         task_tag: params.get('task_tag') || '',
         assessment_id: params.get('assessment_id') || '',
@@ -347,10 +349,10 @@ export default function VulnerabilitiesPage() {
         }
     }, [exporting, filters, groupSearchQuery, t]);
 
-    const handleDownload = useCallback(async record => {
+    const handleDownload = useCallback(async (record, format) => {
         try {
             const name = await downloadFile(`/vulnerabilities/${encodeURIComponent(record.id)}/download`, {
-                query: { format: 'docx' }
+                query: { format }
             });
             toastSuccess(`${t('vulnerabilityPage.downloadOkTitle', null, '下载成功')}${name ? ` · ${name}` : ''}`);
         } catch (error) {

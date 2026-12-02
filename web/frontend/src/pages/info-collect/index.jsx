@@ -14,6 +14,7 @@ import {
     ErrorBanner, JsonViewer, KeyValueList, PageHeader, SectionCard,
     toastError, toastSuccess, toastWarning
 } from '../../components/ui';
+import { downloadTextFile, matrixToCsv, writeWorkbook } from '../../lib/table-files';
 import FofaResultTable from './components/FofaResultTable';
 import FofaParseModal from './components/FofaParseModal';
 import {
@@ -134,6 +135,28 @@ export default function InfoCollectPage() {
     const total = Number(result?.total || 0);
     const pageSize = Number(result?.size || effectiveSize);
     const currentPage = Number(result?.page || 1);
+
+    const exportResults = async format => {
+        const filename = (result.provider || form.provider) + '-results-' + currentPage + '.' + format;
+        try {
+            if (format === 'json') {
+                const payload = { provider: result.provider || form.provider, query: result.query || form.query,
+                    total, page: currentPage, size: pageSize, fields, results };
+                downloadTextFile(filename, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+                return;
+            }
+            const columns = visibleFields.length ? visibleFields : fields;
+            const rows = results.map(row => columns.map(field => {
+                const value = row[field];
+                return value && typeof value === 'object' ? JSON.stringify(value) : (value ?? '');
+            }));
+            const matrix = [columns, ...rows];
+            if (format === 'xlsx') await writeWorkbook(filename, [['Results', matrix]]);
+            else downloadTextFile(filename, matrixToCsv(matrix));
+        } catch (error) {
+            toastError(error);
+        }
+    };
 
     const importSelected = async () => {
         if (importing) return;
@@ -325,6 +348,11 @@ export default function InfoCollectPage() {
                 extra={(
                     <Space className="info-collect-results-actions" wrap>
                         <Text type="tertiary" size="small">{metaText}</Text>
+                        {['csv', 'json', 'xlsx'].map(format => (
+                            <Button key={format} size="small" disabled={!results.length} onClick={() => exportResults(format)}>
+                                {t('infoCollectPage.export' + {csv: 'Csv', json: 'Json', xlsx: 'Xlsx'}[format] + 'Title', null, '导出 ' + format.toUpperCase())}
+                            </Button>
+                        ))}
                         <Select
                             multiple
                             value={visibleFields}

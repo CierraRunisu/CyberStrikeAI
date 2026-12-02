@@ -7,6 +7,8 @@ import { IconCloudUploadStroked } from '@douyinfe/semi-icons';
 import { api, errorMessage } from '../../../lib/http';
 import { useT } from '../../../lib/i18n';
 import { Drawer, toastSuccess, toastWarning } from '../../../components/ui';
+import { readAssetSheet, writeWorkbook } from '../../../lib/table-files';
+import { IMPORT_COLUMNS, MAX_IMPORT_ROWS } from './assetConstants';
 import { assetTargetLabel } from './assetTarget';
 import { csvTemplate, downloadTextFile, recordsFromCsv, recordsFromJson } from './assetCsv';
 
@@ -80,12 +82,14 @@ export default function AssetImportModal({ visible, projects, defaultProjectId, 
     };
 
     const handleFile = async file => {
-        if (!file) return;
+        if (!file || busy) return;
+        setText('');
+        setFileName('');
         setError('');
         const name = String(file.name || '');
         const extension = name.split('.').pop().toLowerCase();
-        if (!['csv', 'json', 'txt'].includes(extension)) {
-            setError('仅支持 .csv / .json / .txt 文件');
+        if (!['xlsx', 'csv', 'json', 'txt'].includes(extension)) {
+            setError('仅支持 .xlsx / .csv / .json / .txt 文件');
             return;
         }
         if (file.size > 100 * 1024 * 1024) {
@@ -93,12 +97,15 @@ export default function AssetImportModal({ visible, projects, defaultProjectId, 
             return;
         }
         try {
-            const content = await file.text();
+            setBusy(true);
+            const content = extension === 'xlsx' ? await readAssetSheet(file, MAX_IMPORT_ROWS) : await file.text();
             setFormat(extension === 'json' ? 'json' : 'csv');
             setText(content);
             setFileName(name);
         } catch (readError) {
             setError(errorMessage(readError, t('assets.fileParseFailed', null, '无法解析文件，请确认文件格式正确')));
+        } finally {
+            setBusy(false);
         }
     };
 
@@ -169,7 +176,7 @@ export default function AssetImportModal({ visible, projects, defaultProjectId, 
                     <input
                         ref={fileInputRef}
                         type="file"
-                        accept=".csv,.json,.txt"
+                        accept=".xlsx,.csv,.json,.txt"
                         className="asset-library-file-input"
                         onChange={event => {
                             handleFile(event.target.files?.[0]);
@@ -182,6 +189,10 @@ export default function AssetImportModal({ visible, projects, defaultProjectId, 
                     >
                         {t('assets.downloadCsv', null, '下载 CSV 模板')}
                     </Button>
+                    <Button theme="borderless" onClick={() => writeWorkbook('asset-import-template.xlsx', [
+                        ['Assets', [IMPORT_COLUMNS]],
+                        [t('assets.instructionsSheet', null, '填写说明'), ['templateGuideRequired', 'templateGuideProject', 'templateGuideTags', 'templateGuideLimit'].map(key => [t('assets.' + key)])]
+                    ]).catch(err => setError(err.message))}>{t('assets.downloadXlsx', null, '下载 Excel 模板')}</Button>
                     {fileName && <Text type="tertiary" size="small">{fileName}</Text>}
                 </Space>
                 <TextArea

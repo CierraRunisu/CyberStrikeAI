@@ -8,9 +8,16 @@ import {
     SCAN_STATE_OPTIONS, SORT_OPTIONS, STATUS_OPTIONS
 } from './assetConstants';
 
+export const additionalFilters = {
+    country: 'country', province: 'province', city: 'city', responsible_person: 'responsiblePerson', department: 'department',
+    business_system: 'businessSystem', min_vulnerabilities: 'minVulnerabilityCount', first_seen_after: 'firstSeenStart',
+    first_seen_before: 'firstSeenEnd', last_seen_after: 'lastSeenStart', last_seen_before: 'lastSeenEnd'
+};
+
 const EMPTY_FILTERS = {
     q: '', protocol: '', source: '', tag: '',
     status: '', risk_level: '', environment: '', criticality: '',
+    ...Object.fromEntries(Object.keys(additionalFilters).map(key => [key, ''])),
     ip: '', domain: '', port: '', scan: '', sort: 'last_seen_at:desc'
 };
 
@@ -25,7 +32,7 @@ export default function AssetFilterBar({ scope, filters, onChange, onReset, disa
 
     useEffect(() => { setKeyword(filters.q || ''); }, [filters.q]);
 
-    const advancedCount = ['status', 'risk_level', 'environment', 'criticality', 'ip', 'domain', 'port', 'scan']
+    const advancedCount = ['status', 'risk_level', 'environment', 'criticality', 'ip', 'domain', 'port', 'scan', ...Object.keys(additionalFilters)]
         .filter(key => filters[key]).length;
 
     return (
@@ -85,6 +92,11 @@ export default function AssetFilterBar({ scope, filters, onChange, onReset, disa
                     header={`${t('assets.advancedFilters', null, '高级筛选')}${advancedCount ? `（${advancedCount}）` : ''}`}
                 >
                     <div className="asset-library-filter-grid">
+                        {Object.entries(additionalFilters).map(([key, label]) => (
+                            <Input key={key} value={filters[key]} aria-label={t('assets.' + label)} placeholder={t('assets.' + label)}
+                                type={key.includes('_seen_') ? 'date' : 'text'} disabled={disabled}
+                                onChange={value => onChange({ [key]: value })} />
+                        ))}
                         <Select
                             value={filters.status || undefined}
                             placeholder={t('assets.allStatuses', null, '全部状态')}

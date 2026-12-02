@@ -1,5 +1,5 @@
 /** 漏洞列表：服务端分页表格 + 行内操作 + 多选。 */
-import { Button, Select, Tag, Typography } from '@douyinfe/semi-ui';
+import { Button, Dropdown, Select, Tag, Typography } from '@douyinfe/semi-ui';
 import { formatDateTime } from '../../lib/format';
 import { DataTable, SeverityTag, StatusTag } from '../../components/ui';
 import { PAGE_SIZE_OPTIONS, shortId, sortOptions, statusText, targetText } from './shared';
@@ -100,13 +100,14 @@ export default function VulnTable({
                     <Button size="small" theme="borderless" onClick={event => { event.stopPropagation(); onOpen(record.id); }}>
                         {t('vulnerabilityPage.rowView', null, '详情')}
                     </Button>
-                    <Button
-                        size="small"
-                        theme="borderless"
-                        onClick={event => { event.stopPropagation(); onDownload(record); }}
-                    >
-                        {t('vulnerabilityPage.tableDownload', null, '下载')}
-                    </Button>
+                    <span onClick={event => event.stopPropagation()}>
+                        <Dropdown trigger="click" clickToHide menu={[
+                            { node: 'item', name: t('vulnerabilityDownload.markdown'), onClick: () => onDownload(record, 'md') },
+                            { node: 'item', name: t('vulnerabilityDownload.word'), onClick: () => onDownload(record, 'docx') }
+                        ]}>
+                            <Button size="small" theme="borderless">{t('vulnerabilityPage.tableDownload', null, '下载')}</Button>
+                        </Dropdown>
+                    </span>
                     {canWrite && (
                         <Button
                             size="small"

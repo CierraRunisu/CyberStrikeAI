@@ -74,13 +74,34 @@ export default function KnowledgeManagementPage() {
         }
     });
 
-    const buildIndex = async full => {
+    const [scanning, setScanning] = useState(false);
+    const scanDirectory = async () => {
+        setScanning(true);
         try {
-            await api.post('/knowledge/index', full ? { full: true } : {});
+            const result = await api.post('/knowledge/scan');
+            if (result?.error) throw new Error(result.error);
+            toastSuccess(result?.message || '知识目录扫描完成');
+            categories.reload();
+            refreshAll();
+        } catch (error) {
+            toastError(error, '扫描知识目录失败');
+        } finally {
+            setScanning(false);
+        }
+    };
+
+    const [indexing, setIndexing] = useState(false);
+    const buildIndex = async full => {
+        setIndexing(true);
+        try {
+            const result = await api.post('/knowledge/index', undefined, { query: { mode: full ? 'full' : 'missing' } });
+            if (result?.error) throw new Error(result.error);
             toastSuccess('索引任务已提交');
             indexStatus.reload();
         } catch (error) {
             toastError(error, '构建索引失败');
+        } finally {
+            setIndexing(false);
         }
     };
 
@@ -119,9 +140,9 @@ export default function KnowledgeManagementPage() {
                                 知识库设置
                             </Button>
                         )}
-                        <Button icon={<IconRefresh />} onClick={refreshAll}>刷新</Button>
-                        {canWrite && <Button disabled={knowledgeDisabled} onClick={() => buildIndex(false)}>构建索引</Button>}
-                        {canWrite && <Button disabled={knowledgeDisabled} onClick={() => buildIndex(true)}>全量重建</Button>}
+                        <Button icon={<IconRefresh />} onClick={canWrite && !knowledgeDisabled ? scanDirectory : refreshAll} loading={scanning}>刷新</Button>
+                        {canWrite && <Button disabled={knowledgeDisabled || indexing || scanning} onClick={() => buildIndex(false)}>构建索引</Button>}
+                        {canWrite && <Button disabled={knowledgeDisabled || indexing || scanning} onClick={() => buildIndex(true)}>全量重建</Button>}
                         {canWrite && <Button theme="solid" type="primary" icon={<IconPlus />} disabled={knowledgeDisabled} onClick={() => setEditor({ item: null, form: {} })}>新增知识</Button>}
                     </Space>
                 )}

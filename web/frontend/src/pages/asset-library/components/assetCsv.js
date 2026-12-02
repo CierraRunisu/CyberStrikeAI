@@ -1,6 +1,5 @@
 /**
  * 资产 CSV/JSON 导入解析与 CSV 导出。
- * 旧版支持 .xlsx/.csv；新前端不引入表格库，改为 CSV/JSON 文本与文件上传统一解析。
  */
 import {
     CRITICALITY_LABELS, ENVIRONMENT_LABELS, EXPORT_COLUMNS, IMPORT_COLUMNS,
@@ -11,6 +10,8 @@ import {
     assetDedupKey, assetTargetLabel, isIPv4, isIPv6, normalizeDomain, parseAssetTarget,
     splitTags, validateAssetPayload
 } from './assetTarget';
+
+import { matrixToCsv } from '../../../lib/table-files';
 
 const FIELD_LIMITS = {
     host: 500, title: 500, domain: 253, protocol: 32, server: 255, country: 255,
@@ -219,11 +220,6 @@ export function csvTemplate() {
     return `${IMPORT_COLUMNS.join(',')}\r\n`;
 }
 
-function csvCell(value) {
-    const text = String(value ?? '');
-    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
 function exportValue(asset, key) {
     if (key === 'target') return assetTargetLabel(asset);
     if (key === 'project') return asset.project_name || asset.project_id || '';
@@ -236,23 +232,15 @@ function exportValue(asset, key) {
     return asset[key] ?? '';
 }
 
-export function assetsToCsv(assets) {
-    const rows = [EXPORT_COLUMNS.map(([, label]) => csvCell(label)).join(',')];
-    (assets || []).forEach(asset => {
-        rows.push(EXPORT_COLUMNS.map(([key]) => csvCell(exportValue(asset, key))).join(','));
-    });
-    return `\uFEFF${rows.join('\r\n')}`;
+export function assetExportRows(assets) {
+    return [
+        EXPORT_COLUMNS.map(([, label]) => label),
+        ...assets.map(asset => EXPORT_COLUMNS.map(([key]) => exportValue(asset, key)))
+    ];
 }
 
-/** 触发浏览器下载（仅创建临时 a 元素，不查询 DOM）。 */
-export function downloadTextFile(filename, content, mime = 'text/csv;charset=utf-8') {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+export function assetsToCsv(assets) {
+    return matrixToCsv(assetExportRows(assets || []));
 }
+
+export { downloadTextFile } from '../../../lib/table-files';

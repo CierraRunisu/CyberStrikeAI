@@ -7,6 +7,7 @@ import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { Tabs } from '@douyinfe/semi-ui';
 import { PageHeader } from '../../components/ui';
 import { useT } from '../../lib/i18n';
+import RobotAlerts from '../../components/RobotAlerts';
 import BasicSection from './sections/BasicSection';
 import ModelsSection from './sections/ModelsSection';
 import KnowledgeSection from './sections/KnowledgeSection';
@@ -17,7 +18,7 @@ import AuditSection from './sections/AuditSection';
 import AppearanceSection from './sections/AppearanceSection';
 import './page.css';
 
-const SECTION_KEYS = ['basic', 'models', 'knowledge', 'token-usage', 'storage', 'update', 'audit', 'appearance'];
+const SECTION_KEYS = ['basic', 'models', 'knowledge', 'token-usage', 'storage', 'update', 'audit', 'alerts', 'appearance'];
 
 export default function SettingsPage() {
     const t = useT();
@@ -72,6 +73,9 @@ export default function SettingsPage() {
                 </Tabs.TabPane>
                 <Tabs.TabPane itemKey="audit" tab={t('settings.nav.audit', null, '审计日志')}>
                     <AuditSection />
+                </Tabs.TabPane>
+                <Tabs.TabPane itemKey="alerts" tab={t('vulnerabilityPage.alertTitle')}>
+                    {activeKey === 'alerts' && <RobotAlerts />}
                 </Tabs.TabPane>
                 <Tabs.TabPane itemKey="appearance" tab={t('settings.nav.appearance', null, '外观')}>
                     <AppearanceSection />

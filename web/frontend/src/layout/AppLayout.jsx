@@ -12,6 +12,7 @@ import { useTheme } from '../lib/theme';
 import { NAV_SECTIONS, NAV_TREE, findPage } from '../lib/nav';
 import { api } from '../lib/http';
 import { Drawer, toastError, toastSuccess } from '../components/ui';
+import RobotAlerts from '../components/RobotAlerts';
 import { formatDateTime } from '../lib/format';
 import { useInterval } from '../components/hooks';
 
@@ -199,6 +200,7 @@ function NotificationsBell({ navigate }) {
 function UserMenu({ navigate }) {
     const { user, logout, refresh } = useAuth();
     const t = useT();
+    const [alertsOpen, setAlertsOpen] = useState(false);
     const [passwordOpen, setPasswordOpen] = useState(false);
     const passwordFormId = useId();
     const [formApi, setFormApi] = useState(null);
@@ -233,6 +235,11 @@ function UserMenu({ navigate }) {
                         },
                         {
                             node: 'item',
+                            name: t('vulnerabilityPage.alertTitle'),
+                            onClick: () => setAlertsOpen(true)
+                        },
+                        {
+                            node: 'item',
                             name: t('auth.refreshSession', null, '刷新会话权限'),
                             onClick: () => refresh().then(() => toastSuccess(t('auth.sessionRefreshed', null, '会话已刷新'))).catch(error => toastError(error))
                         },
@@ -250,6 +257,9 @@ function UserMenu({ navigate }) {
                     <span className="cs-user-name">{user?.display_name || user?.username || 'admin'}</span>
                 </Button>
             </Dropdown>
+            <SideSheet visible={alertsOpen} width={480} title={t('vulnerabilityPage.alertTitle')} onCancel={() => setAlertsOpen(false)}>
+                {alertsOpen && <RobotAlerts />}
+            </SideSheet>
             <Drawer
                 title={t('auth.changePassword', null, '修改密码')}
                 visible={passwordOpen}
