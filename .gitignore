@@ -1,5 +1,6 @@
 # Runtime data
 data/
+docker-data/
 chat_uploads/
 *.db
 *.db-shm

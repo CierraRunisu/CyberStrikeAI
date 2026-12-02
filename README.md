@@ -78,6 +78,30 @@ The script builds the Pi worker, creates a Python virtual environment, installs 
 
 Without `--http`, `run.sh` starts with HTTPS + HTTP/2 and generates a reusable local self-signed certificate when none is configured. For shared team deployments, see the [deployment guide](docs/en-US/deployment.md) for bind addresses, TLS certificates, and access controls.
 
+<details>
+<summary><strong>Deploy with Docker / Docker Compose (<code>slim</code> standard &amp; <code>kali</code> full-tooling flavors)</strong></summary>
+
+CyberStrikeAI ships a multi-stage `Dockerfile` and `docker-compose.yml` so you can deploy without installing Go, Node.js, or Python on the host:
+
+```bash
+git clone --branch main https://github.com/Sycun/CyberStrikeAI.git
+cd CyberStrikeAI
+cp .env.example .env
+
+# Option A: Pull prebuilt multi-arch image from GHCR (set CSAI_IMAGE=ghcr.io/sycun/cyberstrikeai:kali for preinstalled Kali tools)
+docker compose up -d
+
+# Option B: Build locally (defaults to slim; set CSAI_DOCKER_TARGET=kali for the full security-tools image)
+docker compose up -d --build
+
+# View the initial admin password printed on first boot
+docker compose logs -f cyberstrike-ai
+```
+
+By default the container serves `https://localhost:8080/` (set `CYBERSTRIKE_HTTP=true` in `.env` for plain HTTP behind a reverse proxy). Configuration, SQLite databases, Pi sessions, uploads, and logs persist under `./docker-data/`. Upgrade anytime via `docker compose pull && docker compose up -d`. See [Deployment Guide · Docker Deployment](docs/en-US/deployment.md#docker-deployment) for details.
+
+</details>
+
 ### 3. Complete the initial setup
 
 1. Sign in with the initial `admin` password printed under `ADMIN SETUP REQUIRED` in the terminal, then change it.

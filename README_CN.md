@@ -78,6 +78,30 @@ bash run.sh --http
 
 不带 `--http` 时，`run.sh` 默认启用 HTTPS + HTTP/2（未配置证书时自动生成并复用本地自签证书）。团队共享部署的监听地址、TLS 证书与访问控制请参考[部署指南](docs/zh-CN/deployment.md)。
 
+<details>
+<summary><strong>使用 Docker / Docker Compose 部署（支持 slim 标准版与 kali 工具增强版）</strong></summary>
+
+仓库内置多阶段 `Dockerfile` 与 `docker-compose.yml`，无需在本机安装 Go、Node.js 或 Python：
+
+```bash
+git clone --branch main https://github.com/Sycun/CyberStrikeAI.git
+cd CyberStrikeAI
+cp .env.example .env
+
+# 方式 A：直接拉取 GHCR 预构建镜像启动（默认 slim 标准版；全量工具版可设 CSAI_IMAGE=ghcr.io/sycun/cyberstrikeai:kali）
+docker compose up -d
+
+# 方式 B：本地构建镜像启动（默认 slim；如需预装 Kali 安全工具链可加 CSAI_DOCKER_TARGET=kali）
+docker compose up -d --build
+
+# 查看首次启动输出的初始 admin 密码
+docker compose logs -f cyberstrike-ai
+```
+
+默认监听 `https://localhost:8080/`（若前置反向代理或仅需明文 HTTP，可在 `.env` 中设置 `CYBERSTRIKE_HTTP=true`）。配置、SQLite 数据库、Pi 会话、上传附件与日志均持久化在 `./docker-data/` 下；容器升级直接执行 `docker compose pull && docker compose up -d` 即可。完整说明见[部署指南 · Docker 部署](docs/zh-CN/deployment.md#docker-部署)。
+
+</details>
+
 ### 3. 完成首次配置
 
 1. 使用终端 `ADMIN SETUP REQUIRED` 输出的初始 `admin` 密码登录，并按提示修改密码。

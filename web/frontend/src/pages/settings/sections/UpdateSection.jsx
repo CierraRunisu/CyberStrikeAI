@@ -80,6 +80,7 @@ export default function UpdateSection() {
     const targetCommit = job?.result?.toCommit;
     const reloadStatus = consoleRes.reload;
     const needsRestart = consoleRes.data?.needsRestart;
+    const containerMode = Boolean(consoleRes.data?.containerMode);
     const source = consoleRes.data?.source;
     const sourceRepo = source?.repo || '';
     const sourceBranch = source?.branch || '';
@@ -133,7 +134,7 @@ export default function UpdateSection() {
     }, [watchedJob, previousBootID, targetCommit, reloadStatus, t]);
 
     const update = async () => {
-        if (!canManage || sourceBusy || sourceChanged) return;
+        if (!canManage || containerMode || sourceBusy || sourceChanged) return;
         setAction('checking');
         setActionError(null);
         setCheckResult(null);
@@ -275,7 +276,7 @@ export default function UpdateSection() {
                             type="primary"
                             icon={<IconDownload aria-hidden="true" />}
                             loading={Boolean(action)}
-                            disabled={!canManage || sourceBusy || sourceChanged}
+                            disabled={!canManage || containerMode || sourceBusy || sourceChanged}
                             onClick={update}
                         >
                             {t(action === 'checking' ? 'update.checking' : action === 'starting' ? 'updateUi.starting' : 'updateUi.updateButton')}
@@ -283,6 +284,19 @@ export default function UpdateSection() {
                     </Space>
                 )}
             >
+                {containerMode && (
+                    <Banner
+                        type="info"
+                        bordered
+                        closeIcon={null}
+                        style={{ marginBottom: 12 }}
+                        description={t(
+                            'updateUi.containerModeHint',
+                            null,
+                            '当前实例运行在 Docker 容器模式，容器内源码拉取与重编译已禁用。请通过拉取新镜像或重新构建升级（如 docker compose pull && docker compose up -d），挂载的数据卷与配置会自动保留。'
+                        )}
+                    />
+                )}
                 {!canManage && (
                     <Hint>{t('updateUi.updatePermission')}</Hint>
                 )}

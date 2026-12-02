@@ -438,3 +438,27 @@ func TestFailedUpdateSourceWriteKeepsActiveSource(t *testing.T) {
 		t.Fatalf("failed save changed live update source to %q", got)
 	}
 }
+
+func TestUpdateContainerModeRefusesInPlaceMutations(t *testing.T) {
+	t.Setenv("CYBERSTRIKE_CONTAINER", "docker")
+	t.Setenv("CYBERSTRIKE_BUILD_REVISION", "abc123456789")
+	root := t.TempDir()
+	writeFakeBinary(t, root, "v1")
+	router, _ := newUpdateRouter(root, func() { t.Error("container mode must never schedule self-restart") })
+
+	w := doUpdate(router, http.MethodGet, "/api/system/update", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/system/update status = %d body = %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `"containerMode":true`) || !strings.Contains(body, `"canRestart":false`) {
+		t.Fatalf("expected containerMode=true and canRestart=false, got: %s", body)
+	}
+
+	for _, endpoint := range []string{"apply", "adopt", "restart", "rollback"} {
+		w := doUpdate(router, http.MethodPost, "/api/system/update/"+endpoint, `{}`)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), update.ContainerModeReason) {
+			t.Fatalf("POST /api/system/update/%s status = %d body = %s, want 409 container_mode", endpoint, w.Code, w.Body)
+		}
+	}
+}

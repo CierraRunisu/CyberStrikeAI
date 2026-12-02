@@ -9,10 +9,12 @@ import (
 	"cyberstrike-ai/internal/processguard"
 	"cyberstrike-ai/internal/security"
 	"cyberstrike-ai/internal/termout"
+	"cyberstrike-ai/internal/update"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -44,9 +46,16 @@ func main() {
 		os.Exit(2)
 	}
 	if !*httpsBootstrap && !*httpBootstrap {
-		v := strings.TrimSpace(os.Getenv("CYBERSTRIKE_HTTPS"))
-		if v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes") {
+		envHTTPS := isTruthyEnv("CYBERSTRIKE_HTTPS")
+		envHTTP := isTruthyEnv("CYBERSTRIKE_HTTP")
+		if envHTTPS && envHTTP {
+			fmt.Fprintln(os.Stderr, "CYBERSTRIKE_HTTP and CYBERSTRIKE_HTTPS cannot be enabled together")
+			os.Exit(2)
+		}
+		if envHTTPS {
 			*httpsBootstrap = true
+		} else if envHTTP {
+			*httpBootstrap = true
 		}
 	}
 
@@ -63,6 +72,9 @@ func main() {
 	if err != nil {
 		fmt.Printf("Failed to load config: %v\n", err)
 		return
+	}
+	if !localConfig.Created && update.ContainerMode() {
+		syncContainerConfigVersion(cp)
 	}
 
 	cfg, err := config.Load(cp)
@@ -255,4 +267,33 @@ func readHiddenPassword(prompt string) (string, error) {
 func configureProcessIsolation(cfg *config.Config) error {
 	isolation := cfg.Security.ProcessIsolation
 	return processguard.Configure(processguard.Options{Mode: isolation.Mode, CgroupRoot: isolation.CgroupRoot, MaxProcesses: isolation.MaxProcesses, MemoryMaxBytes: isolation.MemoryMaxBytes, CPUQuotaMicros: isolation.CPUQuotaMicros})
+}
+
+func isTruthyEnv(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+}
+
+// syncContainerConfigVersion keeps the persisted config.yaml version aligned with the
+// shipped config.example.yaml when a container deployment upgrades to a newer image.
+func syncContainerConfigVersion(configPath string) {
+	candidates := []string{
+		filepath.Join(filepath.Dir(configPath), "config.example.yaml"),
+		"config.example.yaml",
+	}
+	var shipped string
+	for _, p := range candidates {
+		if v, err := config.FileVersion(p); err == nil && v != "" {
+			shipped = v
+			break
+		}
+	}
+	if shipped == "" {
+		return
+	}
+	current, err := config.FileVersion(configPath)
+	if err != nil || current == shipped {
+		return
+	}
+	_, _ = config.WriteVersion(configPath, shipped)
 }

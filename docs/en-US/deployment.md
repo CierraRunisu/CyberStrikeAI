@@ -37,7 +37,55 @@ chmod +x run.sh && ./run.sh
 
 `run.sh` is the most common startup path for local use, development, small temporary internal deployments, and quick post-upgrade verification.
 
-For long-running service, boot-time startup, managed logs, and crash recovery, prefer a binary managed by systemd.
+For long-running service, boot-time startup, managed logs, and crash recovery, prefer Docker Compose or a binary managed by systemd.
+
+## Docker Deployment
+
+CyberStrikeAI provides a multi-stage `Dockerfile` and `docker-compose.yml` with two image flavors (both published for `linux/amd64` and `linux/arm64`):
+
+| Flavor | Prebuilt Tag / Build Target | Runtime Contents | Best For |
+| --- | --- | --- | --- |
+| **Slim (default)** | `ghcr.io/sycun/cyberstrikeai:latest` (`--target slim`) | Debian Bookworm Slim + Go server + Node.js 22 (Pi 1.7.0) + Python `venv` + `nmap` / `curl` / `dig` / `nc` / `git` | Fast startup, compact footprint, external MCP servers or Python/HTTP assessments |
+| **Kali Full Tooling** | `ghcr.io/sycun/cyberstrikeai:kali` (`--target kali`) | Kali Rolling + platform runtime + preinstalled offensive CLI tools (`nmap`, `sqlmap`, `nuclei`, `ffuf`, `gobuster`, `subfinder`, `httpx-toolkit`, `hydra`, `nikto`, `whatweb`, `radare2`, etc.) | Turnkey containerized security testing environment |
+
+### 1. Start with Docker Compose
+
+```bash
+cp .env.example .env
+
+# Pull prebuilt image from GHCR (set CSAI_IMAGE=ghcr.io/sycun/cyberstrikeai:kali in .env for the Kali flavor)
+docker compose up -d
+
+# Or build locally from source (for Kali target: CSAI_DOCKER_TARGET=kali docker compose up -d --build)
+docker compose up -d --build
+
+# Check the initial admin password generated on first start
+docker compose logs -f cyberstrike-ai
+```
+
+### 2. Persistent Volumes and Config Handling
+
+By default, `docker-compose.yml` persists state under `./docker-data/` (customizable via `CSAI_DATA_DIR`):
+
+- `./docker-data/config -> /app/config`: Holds the live `config.yaml`. On first boot, `docker-entrypoint.sh` initializes `config.yaml` from `config.example.yaml` inside `/app/config` and links `/app/config.yaml` to it—avoiding Linux single-file bind-mount `EBUSY` errors when settings are saved atomically (`os.Rename`).
+- `./docker-data/data -> /app/data`: SQLite databases (`conversations.db`, `knowledge.db`), `pi-sessions/`, and the reusable `tls/self-signed.pem` certificate.
+- `./docker-data/chat_uploads -> /app/chat_uploads`: Uploaded chat attachments.
+- `./docker-data/knowledge_base -> /app/knowledge_base`: Knowledge base files (seeded non-destructively on first start).
+- `./docker-data/log -> /app/log` and `./docker-data/tmp -> /app/tmp`: Diagnostic logs and task workspaces.
+- Uncomment `./docker-data/{roles,skills,tools,agents}` in `docker-compose.yml` if you customize roles, skills, tool recipes, or sub-agents through the Web UI and want them persisted across image upgrades.
+
+### 3. Common Container Operations
+
+- **Behind a TLS reverse proxy (Nginx / Caddy / Traefik)**: Set `CSAI_BIND_HOST=127.0.0.1` and `CYBERSTRIKE_HTTP=true` in `.env` so the container serves plain HTTP locally while the proxy terminates HTTPS.
+- **Reaching host-side local LLMs or MCP servers**: `host.docker.internal` is mapped automatically on Linux, macOS, and Windows (e.g., `http://host.docker.internal:11434/v1` for Ollama on the host).
+- **Reset the built-in `admin` password**:
+  ```bash
+  docker compose exec -it cyberstrike-ai cyberstrike-ai --reset-admin-password
+  ```
+- **Upgrading**: In-container source pulls and recompilation are disabled in container mode to keep images lean and immutable. Upgrade by pulling or rebuilding the image; mounted volumes are preserved and `config.yaml`'s `version` badge syncs automatically:
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
 
 Source run:
 

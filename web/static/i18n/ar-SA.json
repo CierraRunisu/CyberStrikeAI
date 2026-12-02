@@ -4851,6 +4851,7 @@
     "auditSavedApplyFailed": "تم حفظ نموذج التدقيق، لكن فشل تطبيق الإعدادات."
   },
   "updateUi": {
+    "containerModeHint": "تعمل هذه النسخة في وضع حاوية Docker، حيث يتم تعطيل سحب الشيفرة المصدرية وإعادة البناء داخل الحاوية. قم بالترقية عبر سحب الصورة الجديدة أو إعادة بنائها (مثل: docker compose pull && docker compose up -d)، مع الاحتفاظ بوحدات التخزين والإعدادات تلقائيًا.",
     "targetBranch": "الفرع المستهدف",
     "branchSwitchPending": "بانتظار التبديل",
     "followDefaultBranch": "اتباع الفرع الافتراضي",

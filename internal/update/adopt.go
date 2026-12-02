@@ -107,6 +107,9 @@ type adoptionScan struct {
 // Preview builds an adoption plan without touching the directory: the fetch happens in a
 // throwaway bare repository outside it, so a failure cannot leave a half-adopted tree.
 func Preview(ctx context.Context, opts Options) (*AdoptPlan, error) {
+	if ContainerMode() {
+		return nil, ContainerModeError()
+	}
 	root, source, err := adoptPreflight(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -135,6 +138,9 @@ func Preview(ctx context.Context, opts Options) (*AdoptPlan, error) {
 // (the preview's throwaway fetch cannot be reused), and on any failure removes only the
 // .git it created itself, so a retry starts from the same pristine state.
 func Adopt(ctx context.Context, opts Options, onStep func(Step)) (*Result, error) {
+	if ContainerMode() {
+		return nil, ContainerModeError()
+	}
 	release, err := LockInstall(opts)
 	if err != nil {
 		return nil, err

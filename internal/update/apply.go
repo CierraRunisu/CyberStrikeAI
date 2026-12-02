@@ -184,6 +184,9 @@ func (e *Error) Error() string { return e.Message }
 // failed build leaves the tree updated (source and previous binary are both recoverable),
 // while a refused precondition leaves nothing touched at all.
 func Apply(ctx context.Context, opts Options, onStep func(Step)) (*Result, error) {
+	if ContainerMode() {
+		return nil, ContainerModeError()
+	}
 	release, err := LockInstall(opts)
 	if err != nil {
 		return nil, err
@@ -916,6 +919,9 @@ func untrackedUnder(ctx context.Context, root string, willWrite map[string]bool)
 // before the swap. It refuses unless HEAD is still exactly what the update wrote, so it
 // can never discard work done after that update.
 func Rollback(ctx context.Context, opts Options) (*Result, error) {
+	if ContainerMode() {
+		return nil, ContainerModeError()
+	}
 	release, err := LockInstall(opts)
 	if err != nil {
 		return nil, err

@@ -221,3 +221,44 @@ func extractShellFunction(t *testing.T, script, name string) string {
 	t.Fatalf("function %s has no closing brace", name)
 	return ""
 }
+
+func TestContainerModeCLIAndVersionSync(t *testing.T) {
+	t.Setenv("CYBERSTRIKE_CONTAINER", "docker")
+
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	examplePath := filepath.Join(dir, "config.example.yaml")
+	if err := os.WriteFile(examplePath, []byte("version: \"v2.0.0\"\nserver:\n  port: 8080\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	realCfg := filepath.Join(cfgDir, "config.yaml")
+	if err := os.WriteFile(realCfg, []byte("version: \"v1.8.0\"\nserver:\n  port: 9090\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkCfg := filepath.Join(dir, "config.yaml")
+	if err := os.Symlink(realCfg, linkCfg); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	syncContainerConfigVersion(linkCfg)
+
+	info, err := os.Lstat(linkCfg)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("config.yaml symlink must remain intact after version sync: err=%v mode=%v", err, info.Mode())
+	}
+	got, err := os.ReadFile(realCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `version: "v2.0.0"`) || !strings.Contains(string(got), "port: 9090") {
+		t.Fatalf("unexpected synced config:\n%s", got)
+	}
+
+	handled, code := updateCommandIfNeeded(linkCfg, false, true, false)
+	if !handled || code != 1 {
+		t.Fatalf("updateCommandIfNeeded in container mode = (%v, %d), want (true, 1)", handled, code)
+	}
+}

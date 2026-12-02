@@ -3280,6 +3280,7 @@
   },
   "updateUi": {
     "pageHint": "Select Update to check the source and install any available version automatically.",
+    "containerModeHint": "This instance is running in Docker container mode, where in-container source pulls and recompilation are disabled. Upgrade by pulling or rebuilding the image (for example: docker compose pull && docker compose up -d); mounted volumes and configuration are preserved automatically.",
     "sourceSaveOnly": "Saving changes update.repo in the configuration file. The next update uses the saved address.",
     "sourcePermission": "Saving a URL here requires update management permission. You can also change update.repo in the configuration file the service uses.",
     "sourceResponseMissing": "The server did not return the update source. Refresh to verify the configuration.",

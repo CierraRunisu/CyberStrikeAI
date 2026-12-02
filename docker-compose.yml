@@ -1,0 +1,49 @@
+services:
+  cyberstrike-ai:
+    image: ${CSAI_IMAGE:-ghcr.io/sycun/cyberstrikeai:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ${CSAI_DOCKER_TARGET:-slim}
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        BUILD_FRONTEND: ${BUILD_FRONTEND:-false}
+        KALI_EXTRA_PACKAGES: ${KALI_EXTRA_PACKAGES:-}
+        VCS_REF: ${VCS_REF:-}
+    container_name: ${CSAI_CONTAINER_NAME:-cyberstrike-ai}
+    restart: unless-stopped
+    ports:
+      - "${CSAI_BIND_HOST:-0.0.0.0}:${CSAI_PORT:-8080}:8080"
+      # Uncomment when built-in HTTP MCP server (mcp.enabled: true) is exposed externally:
+      # - "${CSAI_BIND_HOST:-127.0.0.1}:${CSAI_MCP_PORT:-8081}:8081"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # Set CYBERSTRIKE_HTTP=true to force plain HTTP (e.g. behind Nginx/Caddy/Traefik TLS reverse proxy).
+      # Leave empty to follow config.yaml (HTTPS with persistent self-signed cert by default).
+      CYBERSTRIKE_HTTP: ${CYBERSTRIKE_HTTP:-}
+      CYBERSTRIKE_HTTPS: ${CYBERSTRIKE_HTTPS:-}
+      # Optional cyberspace search API keys (override empty fields in config.yaml):
+      FOFA_API_KEY: ${FOFA_API_KEY:-}
+      ZOOMEYE_API_KEY: ${ZOOMEYE_API_KEY:-}
+      QUAKE_API_KEY: ${QUAKE_API_KEY:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+    volumes:
+      - ${CSAI_DATA_DIR:-./docker-data}/config:/app/config
+      - ${CSAI_DATA_DIR:-./docker-data}/data:/app/data
+      - ${CSAI_DATA_DIR:-./docker-data}/chat_uploads:/app/chat_uploads
+      - ${CSAI_DATA_DIR:-./docker-data}/log:/app/log
+      - ${CSAI_DATA_DIR:-./docker-data}/tmp:/app/tmp
+      - ${CSAI_DATA_DIR:-./docker-data}/knowledge_base:/app/knowledge_base
+      # Uncomment below if you customize roles, skills, tool recipes, or sub-agents via Web UI
+      # and want those edits persisted across image upgrades (seeded automatically on first start):
+      # - ${CSAI_DATA_DIR:-./docker-data}/roles:/app/roles
+      # - ${CSAI_DATA_DIR:-./docker-data}/skills:/app/skills
+      # - ${CSAI_DATA_DIR:-./docker-data}/tools:/app/tools
+      # - ${CSAI_DATA_DIR:-./docker-data}/agents:/app/agents
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_add:
+      - NET_RAW
+    shm_size: "256m"

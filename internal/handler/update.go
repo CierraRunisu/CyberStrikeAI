@@ -23,6 +23,10 @@ import (
 // before the process it is watching goes away. A variable so tests do not sleep for it.
 var updateRestartDelay = 2 * time.Second
 
+// defaultBuildRevision can be stamped at link time (-ldflags "-X ...defaultBuildRevision=...")
+// for container builds where .git metadata is omitted via .dockerignore.
+var defaultBuildRevision string
+
 // UpdateHandler is the "update my own source" surface: what this installation is, what
 // its remote has that it does not, and one action that moves the tree and rebuilds the
 // binary.
@@ -97,6 +101,12 @@ func NewUpdateHandler(root string, logger *zap.Logger, auditSvc *audit.Service, 
 				break
 			}
 		}
+	}
+	if revision == "" {
+		revision = strings.TrimSpace(defaultBuildRevision)
+	}
+	if revision == "" {
+		revision = strings.TrimSpace(os.Getenv("CYBERSTRIKE_BUILD_REVISION"))
 	}
 	return &UpdateHandler{
 		root:           root,
@@ -186,16 +196,19 @@ func (h *UpdateHandler) GetStatus(c *gin.Context) {
 		return
 	}
 	needsRestart, binaryBuiltAt := h.restartPending()
+	containerMode := update.ContainerMode()
+	canRestart := h.prepareRestart != nil && !containerMode
 	c.JSON(http.StatusOK, gin.H{
 		"status":             snap,
 		"job":                h.latest(),
-		"canRestart":         h.prepareRestart != nil,
-		"autoRestart":        h.prepareRestart != nil,
+		"containerMode":      containerMode,
+		"canRestart":         canRestart,
+		"autoRestart":        canRestart,
 		"bootID":             h.bootID,
 		"buildRevision":      h.buildRevision,
 		"activationTracking": true,
 		"supervised":         restartSupervised(),
-		"needsRestart":       needsRestart,
+		"needsRestart":       needsRestart && !containerMode,
 		"binaryBuiltAt":      binaryBuiltAt,
 		"source":             h.sourceView(),
 	})
@@ -319,6 +332,12 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 // preview (the fetch happens in a throwaway repository outside the install tree); with
 // confirm it starts the same kind of job an update does.
 func (h *UpdateHandler) Adopt(c *gin.Context) {
+	if update.ContainerMode() {
+		err := update.ContainerModeError()
+		h.record(c, "update.adopt", "failure", err.Message, map[string]interface{}{"reason": err.Reason})
+		c.JSON(statusForError(err), errorBody(err))
+		return
+	}
 	var body struct {
 		Confirm bool `json:"confirm"`
 		Restart bool `json:"restart"`
@@ -356,6 +375,12 @@ func (h *UpdateHandler) Adopt(c *gin.Context) {
 // a second concurrent apply is refused, because two processes moving the same working
 // tree and swapping the same binary is how an installation becomes unrecoverable.
 func (h *UpdateHandler) Apply(c *gin.Context) {
+	if update.ContainerMode() {
+		err := update.ContainerModeError()
+		h.record(c, "update.apply", "failure", err.Message, map[string]interface{}{"reason": err.Reason})
+		c.JSON(statusForError(err), errorBody(err))
+		return
+	}
 	var body struct {
 		Restart bool `json:"restart"`
 	}
@@ -385,6 +410,12 @@ func (h *UpdateHandler) Apply(c *gin.Context) {
 // answering requests. It refuses when there is nothing to activate, because a bounce that
 // cannot change anything is a dropped service for no reason.
 func (h *UpdateHandler) Restart(c *gin.Context) {
+	if update.ContainerMode() {
+		err := update.ContainerModeError()
+		h.record(c, "update.restart", "failure", err.Message, map[string]interface{}{"reason": err.Reason})
+		c.JSON(statusForError(err), errorBody(err))
+		return
+	}
 	release, err := update.LockInstall(h.options())
 	if err != nil {
 		c.JSON(statusForError(err), errorBody(err))
@@ -624,7 +655,7 @@ func statusForError(err error) int {
 		return http.StatusInternalServerError
 	}
 	switch ue.Reason {
-	case "local_source_edits", "diverged", "no_state", "moved_since_update", "no_binary", "already_a_repo", "update_busy", "content_path_conflict", "existing_git_metadata":
+	case "local_source_edits", "diverged", "no_state", "moved_since_update", "no_binary", "already_a_repo", "update_busy", "content_path_conflict", "existing_git_metadata", update.ContainerModeReason:
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest

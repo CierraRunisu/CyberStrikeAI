@@ -52,7 +52,63 @@ https://127.0.0.1:8080/
 - 小团队临时内网使用。
 - 升级后快速验证新版是否能启动。
 
-如果需要长期运行、开机自启、日志托管或进程崩溃自动恢复，建议改用 systemd 托管二进制。
+如果需要长期运行、开机自启、日志托管或进程崩溃自动恢复，建议改用 Docker Compose 或 systemd 托管二进制。
+
+## Docker 部署
+
+仓库内置多阶段 `Dockerfile` 与 `docker-compose.yml`，提供两种镜像档位（均支持 `linux/amd64` 与 `linux/arm64`）：
+
+| 镜像档位 | 预构建镜像标签 / 构建 target | 基础环境与预装范围 | 适用场景 |
+| --- | --- | --- | --- |
+| **标准轻量版（默认）** | `ghcr.io/sycun/cyberstrikeai:latest`（`--target slim`） | Debian Bookworm Slim + Go 服务 + Node.js 22（Pi 1.7.0）+ Python `venv` + `nmap` / `curl` / `dig` / `nc` / `git` | 体积小、启动快；通过外部 MCP 接入工具或仅用内置/Python 工具 |
+| **Kali 工具增强版** | `ghcr.io/sycun/cyberstrikeai:kali`（`--target kali`） | Kali Rolling + 上述平台运行时 + 常见渗透测试 CLI（`nmap`、`sqlmap`、`nuclei`、`ffuf`、`gobuster`、`subfinder`、`httpx-toolkit`、`hydra`、`nikto`、`whatweb`、`radare2` 等） | 开箱即用的容器化安全测试执行环境 |
+
+### 1. 使用 Docker Compose 启动
+
+```bash
+cp .env.example .env
+
+# 直接拉取 GHCR 预构建镜像启动（如需 Kali 全量工具版，修改 .env 中 CSAI_IMAGE=ghcr.io/sycun/cyberstrikeai:kali）
+docker compose up -d
+
+# 或在本地构建镜像并启动（如需构建 Kali 档位：CSAI_DOCKER_TARGET=kali docker compose up -d --build）
+docker compose up -d --build
+
+# 首次启动查看自动生成的初始 admin 密码
+docker compose logs -f cyberstrike-ai
+```
+
+国内网络环境在本地执行 `--build` 时，可在 `.env` 中取消注释镜像加速源：
+
+```dotenv
+GOPROXY=https://goproxy.cn,direct
+PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+NPM_REGISTRY=https://registry.npmmirror.com
+```
+
+### 2. 数据持久化与目录挂载设计
+
+`docker-compose.yml` 默认将运行数据统一映射到宿主机 `./docker-data/`（可通过 `CSAI_DATA_DIR` 修改）：
+
+- `./docker-data/config -> /app/config`：存放持久化的 `config.yaml`。首次启动若为空，容器入口脚本会自动从 `config.example.yaml` 初始化配置并建立符号链接，**避免单文件 bind mount 在 Web 端原子保存配置（`os.Rename`）时触发 `EBUSY` 错误**。
+- `./docker-data/data -> /app/data`：SQLite 数据库（`conversations.db`、`knowledge.db`）、`pi-sessions/` 原生会话记录及 `tls/self-signed.pem` 自签证书。
+- `./docker-data/chat_uploads -> /app/chat_uploads`：对话上传附件。
+- `./docker-data/knowledge_base -> /app/knowledge_base`：知识库文档（首次启动若挂载为空目录，自动拷入内置示例且不覆盖已有文件）。
+- `./docker-data/log -> /app/log` 与 `./docker-data/tmp -> /app/tmp`：诊断日志与任务工作区产物。
+- 若你会在 Web 控制台自定义 `roles`、`skills`、`tools`、`agents`，可取消 `docker-compose.yml` 中对应目录挂载的注释；容器首次启动会自动用内置种子文件初始化空目录，并在后续升级中保留你的改动。
+
+### 3. 常见容器运维操作
+
+- **前置 Nginx / Caddy / Traefik 反向代理**：在 `.env` 中设置 `CSAI_BIND_HOST=127.0.0.1` 与 `CYBERSTRIKE_HTTP=true`，由宿主机反向代理统一终结 HTTPS。
+- **访问宿主机本地模型或外部 MCP 服务**：`docker-compose.yml` 已配置 `host.docker.internal:host-gateway`，容器内可直接填写 `http://host.docker.internal:11434/v1`（如宿主机 Ollama）等地址。
+- **重置内置 `admin` 密码**：
+  ```bash
+  docker compose exec -it cyberstrike-ai cyberstrike-ai --reset-admin-password
+  ```
+- **升级容器版本**：容器模式默认禁用容器内拉取源码重编译（保持运行镜像无编译工具链、干净可复现）。升级时直接拉取新镜像或重建即可，数据卷与 `config.yaml` 会自动保留并同步新版本号：
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
 
 ## 源码运行
 

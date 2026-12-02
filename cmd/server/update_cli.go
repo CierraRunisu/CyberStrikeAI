@@ -21,6 +21,10 @@ func updateCommandIfNeeded(configPath string, check, apply, rollback bool) (bool
 	if !check && !apply && !rollback {
 		return false, 0
 	}
+	if update.ContainerMode() {
+		fmt.Fprintln(os.Stderr, update.ContainerModeMessage)
+		return true, 1
+	}
 	root := filepath.Dir(configPath)
 	repo, err := config.LoadUpdateRepo(configPath)
 	if err != nil {

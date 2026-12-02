@@ -3268,6 +3268,7 @@
   },
   "updateUi": {
     "pageHint": "点击「更新」会检查更新源，并自动安装可用版本。",
+    "containerModeHint": "当前实例运行在 Docker 容器模式，容器内源码拉取与重编译已禁用。请通过拉取新镜像或重新构建升级（如 docker compose pull && docker compose up -d），挂载的数据卷与配置会自动保留。",
     "sourceSaveOnly": "保存会修改配置文件中的 update.repo。下次点击「更新」时使用新地址。",
     "sourcePermission": "需要更新管理权限才能在这里保存地址。也可以在服务实际使用的配置文件中修改 update.repo。",
     "sourceResponseMissing": "服务端未返回更新源，刷新后可核对配置。",
