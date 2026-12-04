@@ -58,7 +58,7 @@ const STYLE = [
     { selector: '.hidden', style: { display: 'none' } }
 ];
 
-const COMPACT_KINDS = new Set(['goal', 'step', 'finding', 'guidance']);
+const COMPACT_KINDS = new Set(['goal', 'step', 'finding', 'guidance', 'hypothesis', 'capability']);
 
 function fitGraph(cy) {
     const nodes = cy.nodes(':visible');

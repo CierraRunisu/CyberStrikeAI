@@ -42,10 +42,34 @@ func TestReconcileSchemaUpgradesLegacyAssessmentCoverage(t *testing.T) {
 		var tables int
 		if err := db.QueryRow(`SELECT json_extract(payload,'$.criteria'),status,
 			(SELECT COUNT(*) FROM sqlite_master WHERE name IN ('deep_assessment_goals','deep_assessment_constraints',
-			'deep_assessment_coverage','deep_assessment_coverage_history','idx_deep_assessment_coverage_history_task','deep_assessment_plan_notes'))
+			'deep_assessment_coverage','deep_assessment_coverage_history','idx_deep_assessment_coverage_history_task','deep_assessment_plan_notes',
+			'deep_assessment_hypotheses','deep_assessment_capabilities','deep_assessment_discovery_artifacts','deep_assessment_credentials','vulnerability_case_blocks'))
 			FROM deep_assessments WHERE id='legacy'`).Scan(&criteria, &status, &tables); err != nil ||
-			criteria != "Original criteria" || status != "paused" || tables != 6 {
+			criteria != "Original criteria" || status != "paused" || tables != 11 {
 			t.Fatalf("legacy assessment: criteria=%q status=%q objects=%d err=%v", criteria, status, tables, err)
+		}
+	}
+}
+
+func TestReconcileSchemaUpgradesLegacyVulnerabilityCases(t *testing.T) {
+	db := rawSchemaDB(t)
+	schemaExec(t, db, `CREATE TABLE vulnerability_cases (
+		id TEXT PRIMARY KEY,
+		project_id TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	INSERT INTO vulnerability_cases(id,project_id,title,reason) VALUES('case-1','proj-1','Legacy Case','Same handler');`)
+	for i := 0; i < 2; i++ {
+		if err := db.reconcileSchema(applicationSchema); err != nil {
+			t.Fatal(err)
+		}
+		var title, assessmentID, report string
+		var version int
+		if err := db.QueryRow(`SELECT title,assessment_id,report_markdown,report_version FROM vulnerability_cases WHERE id='case-1'`).
+			Scan(&title, &assessmentID, &report, &version); err != nil || title != "Legacy Case" || assessmentID != "" || report != "" || version != 0 {
+			t.Fatalf("legacy case upgrade failed: title=%q assessment=%q report=%q version=%d err=%v", title, assessmentID, report, version, err)
 		}
 	}
 }

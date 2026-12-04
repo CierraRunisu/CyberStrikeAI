@@ -194,6 +194,34 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			builtin.ToolBatchTaskUpdateMetadata, builtin.ToolBatchTaskUpdateSchedule,
 			builtin.ToolBatchTaskScheduleEnabled, builtin.ToolBatchTaskAdd, builtin.ToolBatchTaskUpdate:
 			return resource("tasks:write", "batch_task", "queue_id")
+		case builtin.ToolDeepAssessmentList:
+			return require("assessments:read")
+		case builtin.ToolDeepAssessmentReview:
+			return resource("assessments:read", "deep_assessment", "assessment_id")
+		case builtin.ToolDeepAssessmentCreate:
+			if err := require("assessments:write"); err != nil {
+				return err
+			}
+			if autoStart, _ := args["auto_start"].(bool); autoStart {
+				if err := require("agent:execute"); err != nil {
+					return err
+				}
+			}
+			if projectID := mcpAuthorizationString(args, "project_id"); projectID != "" && (db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor("project:read"), "project", projectID)) {
+				return fmt.Errorf("no access to project %s", projectID)
+			}
+			return nil
+		case builtin.ToolDeepAssessmentSteer:
+			if err := resource("assessments:write", "deep_assessment", "assessment_id"); err != nil {
+				return err
+			}
+			act := strings.ToLower(strings.TrimSpace(mcpAuthorizationString(args, "action")))
+			if act == "start" || act == "reopen" || act == "continue_stopped" || act == "guidance" || act == "add_intent" {
+				if err := require("agent:execute"); err != nil {
+					return err
+				}
+			}
+			return nil
 		case builtin.ToolC2Listener:
 			return authorizeC2Action(ctx, principal, db, args, "c2_listener", "listener_id")
 		case builtin.ToolC2Session, builtin.ToolC2Task, builtin.ToolC2File:
@@ -337,7 +365,7 @@ func authorizeMCPProjectResourceBoundary(ctx context.Context, db *database.DB, r
 	if filter == database.ProjectFilterUnbound {
 		// Asset/vulnerability managers historically allow an unbound session to
 		// operate across its RBAC-visible records; bound sessions remain constrained.
-		if resourceType == "asset" || resourceType == "vulnerability" {
+		if resourceType == "asset" || resourceType == "vulnerability" || resourceType == "deep_assessment" {
 			return nil
 		}
 		if projectID != "" {
@@ -356,10 +384,12 @@ func authorizeMCPProjectResourceBoundary(ctx context.Context, db *database.DB, r
 
 func mcpResourceProjectID(db *database.DB, resourceType, resourceID string) (string, bool, error) {
 	switch resourceType {
-	case "asset", "vulnerability":
+	case "asset", "vulnerability", "deep_assessment":
 		table := "assets"
 		if resourceType == "vulnerability" {
 			table = "vulnerabilities"
+		} else if resourceType == "deep_assessment" {
+			table = "deep_assessments"
 		}
 		var projectID string
 		err := db.QueryRow(`SELECT COALESCE(project_id,'') FROM `+table+` WHERE id=?`, resourceID).Scan(&projectID)

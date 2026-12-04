@@ -1,12 +1,16 @@
-/** 关联漏洞：本测评登记的问题列表与独立复核详情。 */
+/** 关联漏洞：本测评登记的问题列表、AI 同根因自动归并案件与单漏洞溯源证据包导出。 */
 import { useState } from 'react';
 import { Button, Space, Tag, Typography } from '@douyinfe/semi-ui';
-import { api } from '../../lib/http';
+import { api, downloadFile } from '../../lib/http';
 import { useT } from '../../lib/i18n';
+import { useAuth } from '../../lib/auth';
 import { useResource } from '../../components/hooks';
-import { SectionCard, DataTable, ErrorBanner, SeverityTag, KeyValueList, JsonViewer, toastError, Drawer } from '../../components/ui';
+import {
+    SectionCard, DataTable, ErrorBanner, SeverityTag, KeyValueList, JsonViewer,
+    MarkdownView, toastError, toastSuccess, Drawer
+} from '../../components/ui';
 import { formatDateTime } from '../../lib/format';
-import { truncateText } from './labels';
+import { PERM_WRITE, truncateText } from './labels';
 
 const { Text, Paragraph } = Typography;
 
@@ -18,11 +22,20 @@ const VULN_STATUS = {
     ignored: '已忽略'
 };
 
-export default function FindingsTab({ id, reloadToken }) {
+export default function FindingsTab({ id, task, reloadToken }) {
     const t = useT();
+    const { hasPermission } = useAuth();
     const [offset, setOffset] = useState(0);
     const [detail, setDetail] = useState(null);
     const [detailLoading, setDetailLoading] = useState(false);
+    const [consolidating, setConsolidating] = useState(false);
+    const [exportingId, setExportingId] = useState('');
+    const [selectedCase, setSelectedCase] = useState(null);
+
+    const canConsolidate = hasPermission(PERM_WRITE)
+        && hasPermission('vulnerability:write')
+        && hasPermission('agent:execute')
+        && !task?.archived;
 
     const resource = useResource(
         () => api.get(`/deep-assessments/${id}/vulnerabilities`, { limit: 20, offset }),
@@ -30,6 +43,9 @@ export default function FindingsTab({ id, reloadToken }) {
     );
     const data = resource.data;
     const findings = data?.vulnerabilities || [];
+    const cases = Array.isArray(data?.cases) ? data.cases : [];
+    const distinctTotal = data?.distinct_total ?? findings.length;
+    const rawTotal = data?.raw_total ?? data?.total ?? findings.length;
 
     const openDetail = async record => {
         setDetailLoading(true);
@@ -43,6 +59,34 @@ export default function FindingsTab({ id, reloadToken }) {
         }
     };
 
+    const runConsolidation = async () => {
+        setConsolidating(true);
+        try {
+            const res = await api.post(`/deep-assessments/${id}/vulnerabilities/consolidate`, {});
+            toastSuccess(res?.summary || `已完成同根因核对（独立漏洞 ${res?.distinct_total ?? distinctTotal} 个）`);
+            resource.reload();
+        } catch (error) {
+            toastError(error, 'AI 自动归并失败');
+        } finally {
+            setConsolidating(false);
+        }
+    };
+
+    const exportFindingMarkdown = async (findingId, e) => {
+        e?.stopPropagation?.();
+        setExportingId(findingId);
+        try {
+            const name = await downloadFile(`/deep-assessments/${id}/vulnerabilities/${encodeURIComponent(findingId)}/export`, {
+                filename: `finding-${findingId}.md`
+            });
+            toastSuccess(`已导出 ${name}`);
+        } catch (error) {
+            toastError(error, '导出漏洞报告失败');
+        } finally {
+            setExportingId('');
+        }
+    };
+
     const vuln = detail?.vulnerability || null;
 
     const columns = [
@@ -51,7 +95,10 @@ export default function FindingsTab({ id, reloadToken }) {
             dataIndex: 'title',
             render: (value, record) => (
                 <div className="assessment-list-name">
-                    <Text strong ellipsis={{ showTooltip: true }}>{value || record.id}</Text>
+                    <Space spacing={6}>
+                        <Text strong ellipsis={{ showTooltip: true }}>{`#${String(record.id).slice(0, 8)} ${value || record.id}`}</Text>
+                        {record.case_id ? <Tag size="small" color="purple">已归并案件</Tag> : null}
+                    </Space>
                     {record.target ? <Text type="tertiary" size="small" className="assessment-ellipsis">{record.target}</Text> : null}
                 </div>
             )
@@ -71,21 +118,64 @@ export default function FindingsTab({ id, reloadToken }) {
         {
             title: '来源意图',
             dataIndex: 'assessment_step_title',
-            width: 220,
+            width: 200,
             render: (value, record) => value || record.assessment_step_id || '—'
         },
         {
             title: '登记时间',
             dataIndex: 'created_at',
-            width: 170,
+            width: 165,
             render: value => formatDateTime(value)
         },
         {
             title: '操作',
-            width: 90,
+            width: 170,
             render: (_, record) => (
-                <Button size="small" theme="borderless" onClick={() => openDetail(record)} loading={detailLoading}>
-                    详情
+                <Space>
+                    <Button size="small" theme="borderless" onClick={e => { e.stopPropagation(); openDetail(record); }} loading={detailLoading}>
+                        详情
+                    </Button>
+                    <Button
+                        size="small"
+                        theme="borderless"
+                        loading={exportingId === record.id}
+                        onClick={e => exportFindingMarkdown(record.id, e)}
+                    >
+                        导出 MD
+                    </Button>
+                </Space>
+            )
+        }
+    ];
+
+    const caseColumns = [
+        {
+            title: '独立根因案件',
+            dataIndex: 'title',
+            render: (val, row) => (
+                <div className="assessment-list-name">
+                    <Text strong>{val}</Text>
+                    <Text size="small" type="tertiary">{row.reason}</Text>
+                </div>
+            )
+        },
+        {
+            title: '统一评级',
+            dataIndex: 'severity',
+            width: 100,
+            render: val => val ? <SeverityTag severity={val} /> : <Tag size="small">待定级</Tag>
+        },
+        {
+            title: '归并成员数',
+            width: 110,
+            render: (_, row) => <Tag size="small" color="purple">{`${(row.member_ids || []).length} 条上报`}</Tag>
+        },
+        {
+            title: '统一报告',
+            width: 120,
+            render: (_, row) => (
+                <Button size="small" theme="borderless" onClick={() => setSelectedCase(row)}>
+                    {row.report_markdown ? `查看报告 (v${row.report_version})` : '查看案件'}
                 </Button>
             )
         }
@@ -93,10 +183,37 @@ export default function FindingsTab({ id, reloadToken }) {
 
     return (
         <div className="assessment-tab">
+            {cases.length > 0 ? (
+                <SectionCard
+                    title={`同根因漏洞归并案件（${cases.length} 组）`}
+                    description="保留每条原始上报与回执不变，将同一后端处理器/参数根因的多条发现聚合为独立漏洞案件。"
+                >
+                    <DataTable columns={caseColumns} dataSource={cases} rowKey="id" pagination={false} />
+                </SectionCard>
+            ) : null}
+
             <SectionCard
                 title={t('deepAssessments.findings', null, '关联漏洞')}
-                description="已登记的发现仍需要独立复现；报告记录不等于独立确认。"
-                extra={<Button size="small" onClick={() => resource.reload()} loading={resource.loading}>刷新</Button>}
+                description="已登记的发现仍需要独立复现；支持一键按共同根因归并并导出含 Mermaid 证据溯源图的单漏洞 Markdown。"
+                extra={(
+                    <Space>
+                        <Tag color="red">{`独立根因漏洞 · ${distinctTotal}`}</Tag>
+                        <Tag color="grey">{`原始上报记录 · ${rawTotal}`}</Tag>
+                        {canConsolidate ? (
+                            <Button
+                                size="small"
+                                theme="light"
+                                type="primary"
+                                loading={consolidating}
+                                disabled={rawTotal < 2}
+                                onClick={runConsolidation}
+                            >
+                                AI 自动归并
+                            </Button>
+                        ) : null}
+                        <Button size="small" onClick={() => resource.reload()} loading={resource.loading}>刷新</Button>
+                    </Space>
+                )}
             >
                 <ErrorBanner error={resource.error} onRetry={() => resource.reload()} />
                 <DataTable
@@ -124,9 +241,21 @@ export default function FindingsTab({ id, reloadToken }) {
             <Drawer
                 visible={Boolean(detail)}
                 onCancel={() => setDetail(null)}
-                title={vuln?.title || '漏洞详情'}
-                width={680}
-                footer={null}
+                title={vuln ? `#${String(vuln.id).slice(0, 8)} ${vuln.title || '漏洞详情'}` : '漏洞详情'}
+                width={700}
+                footer={vuln ? (
+                    <div className="assessment-form-actions">
+                        <Button onClick={() => setDetail(null)}>关闭</Button>
+                        <Button
+                            theme="solid"
+                            type="primary"
+                            loading={exportingId === vuln.id}
+                            onClick={e => exportFindingMarkdown(vuln.id, e)}
+                        >
+                            导出单漏洞 Markdown（含 Mermaid 溯源图）
+                        </Button>
+                    </div>
+                ) : null}
             >
                 {vuln ? (
                     <div className="assessment-drawer">
@@ -138,6 +267,7 @@ export default function FindingsTab({ id, reloadToken }) {
                                 { label: '类型', value: vuln.type || '—' },
                                 { label: '目标', value: vuln.target || '—' },
                                 { label: '来源意图', value: detail.step?.title || vuln.assessment_step_title || vuln.assessment_step_id || '—' },
+                                { label: '归并案件', value: vuln.case_title || vuln.case_id || '独立记录' },
                                 { label: '登记时间', value: formatDateTime(vuln.created_at) },
                                 { label: '漏洞 ID', value: vuln.id }
                             ]}
@@ -163,6 +293,37 @@ export default function FindingsTab({ id, reloadToken }) {
                             </section>
                         ) : null}
                         <JsonViewer title="原始漏洞记录" value={detail} collapsed />
+                    </div>
+                ) : null}
+            </Drawer>
+
+            <Drawer
+                visible={Boolean(selectedCase)}
+                onCancel={() => setSelectedCase(null)}
+                title={selectedCase?.title || '归并案件统一报告'}
+                width={720}
+                footer={null}
+            >
+                {selectedCase ? (
+                    <div className="assessment-drawer">
+                        <KeyValueList
+                            columns={2}
+                            items={[
+                                { label: '案件 ID', value: selectedCase.id },
+                                { label: '统一评级', value: selectedCase.severity ? <SeverityTag severity={selectedCase.severity} /> : '待定级' },
+                                { label: '包含成员数', value: `${(selectedCase.member_ids || []).length} 条` },
+                                { label: '报告版本', value: `v${selectedCase.report_version || 0}` },
+                                { label: '归并理由', value: selectedCase.reason || '—' },
+                                { label: '定级依据', value: selectedCase.severity_reason || '—' }
+                            ]}
+                        />
+                        {selectedCase.report_markdown ? (
+                            <section className="assessment-section">
+                                <MarkdownView content={selectedCase.report_markdown} />
+                            </section>
+                        ) : (
+                            <Paragraph type="tertiary">统一综合报告待生成，各成员原始报告仍独立保留。</Paragraph>
+                        )}
                     </div>
                 ) : null}
             </Drawer>

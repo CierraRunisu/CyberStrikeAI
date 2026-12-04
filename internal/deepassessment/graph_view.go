@@ -159,7 +159,7 @@ func projectGraph(nodes []Node, edges []Edge, scope, view string, coldEligible m
 			representatives[n.ID] = ""
 			continue
 		}
-		if n.Kind != "finding" && n.Kind != "goal" && n.Kind != "guidance" && n.StepID != "" && archived[n.StepID] != "" {
+		if n.Kind != "finding" && n.Kind != "goal" && n.Kind != "guidance" && n.Kind != "hypothesis" && n.Kind != "capability" && n.StepID != "" && archived[n.StepID] != "" {
 			representatives[n.ID] = archived[n.StepID]
 			folded++
 			continue

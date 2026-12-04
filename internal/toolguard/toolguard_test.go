@@ -229,3 +229,38 @@ func TestManagerConcurrentUpdatesAndChecks(t *testing.T) {
 	}
 	workers.Wait()
 }
+
+func TestDefaultEducationAndDestructiveHTTPPathProtection(t *testing.T) {
+	policy, err := Compile(DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, blocked := range []struct {
+		input  string
+		ruleID string
+	}{
+		{"https://portal.tsinghua.edu.cn/login", "education-domains"},
+		{"https://mit.edu/research", "education-domains"},
+		{"curl 'http://target.example/api/user/delete?id=1'", "destructive-http-paths"},
+		{"https://target.example/v1/orders/remove/42", "destructive-http-paths"},
+		{"https://target.example/admin/destroy", "destructive-http-paths"},
+		{"https://target.example/files/unlink#confirm", "destructive-http-paths"},
+	} {
+		match := policy.Check("http_request", map[string]interface{}{"url": blocked.input})
+		if match == nil || match.RuleID != blocked.ruleID {
+			t.Fatalf("Check(%q) = %+v, want rule %q", blocked.input, match, blocked.ruleID)
+		}
+	}
+	for _, safe := range []string{
+		"https://target.example/api/delivery/status",
+		"https://target.example/api/user/details?id=1",
+		"https://target.example/v1/sync/delta",
+		"https://target.example/api/removable_media",
+		"https://education.example.com/courses",
+		"/tmp/del/output.txt",
+	} {
+		if match := policy.Check("http_request", map[string]interface{}{"url": safe}); match != nil {
+			t.Fatalf("false positive on safe input %q: %+v", safe, match)
+		}
+	}
+}

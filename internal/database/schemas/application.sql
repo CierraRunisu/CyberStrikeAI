@@ -627,9 +627,24 @@ CREATE TABLE vulnerability_retests (
 CREATE TABLE vulnerability_cases (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL DEFAULT '',
+    assessment_id TEXT NOT NULL DEFAULT '',
     title TEXT NOT NULL,
     reason TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT '',
+    severity_reason TEXT NOT NULL DEFAULT '',
+    report_markdown TEXT NOT NULL DEFAULT '',
+    report_version INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vulnerability_case_blocks (
+    left_id TEXT NOT NULL REFERENCES vulnerabilities(id) ON DELETE CASCADE,
+    right_id TEXT NOT NULL REFERENCES vulnerabilities(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (left_id, right_id)
 );
 
 CREATE TABLE vulnerability_case_events (
@@ -1109,6 +1124,71 @@ CREATE TABLE IF NOT EXISTS deep_assessment_finding_reviews (
  reason TEXT NOT NULL, evidence_json TEXT NOT NULL, created_at DATETIME NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_assessment_finding_reviews ON deep_assessment_finding_reviews(vulnerability_id,created_at,id);
+
+CREATE TABLE IF NOT EXISTS deep_assessment_hypotheses (
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES deep_assessments(id) ON DELETE CASCADE,
+ hypothesis TEXT NOT NULL,
+ direction TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed')),
+ close_reason TEXT NOT NULL DEFAULT '',
+ new_evidence TEXT NOT NULL DEFAULT '',
+ reopen_reason TEXT NOT NULL DEFAULT '',
+ updated_round INTEGER NOT NULL DEFAULT 0,
+ updated_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assessment_hypotheses_task ON deep_assessment_hypotheses(task_id,status,updated_at);
+
+CREATE TABLE IF NOT EXISTS deep_assessment_capabilities (
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES deep_assessments(id) ON DELETE CASCADE,
+ step_id TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'held' CHECK(status IN ('held','required','closed')),
+ holder TEXT NOT NULL,
+ verb TEXT NOT NULL,
+ object TEXT NOT NULL,
+ precondition TEXT NOT NULL DEFAULT '',
+ evidence_note TEXT NOT NULL,
+ confidence TEXT NOT NULL CHECK(confidence IN ('observed','inferred')),
+ verified INTEGER NOT NULL DEFAULT 0,
+ proving_json TEXT NOT NULL DEFAULT '[]',
+ assets_json TEXT NOT NULL DEFAULT '[]',
+ close_reason TEXT NOT NULL DEFAULT '',
+ updated_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assessment_capabilities_task ON deep_assessment_capabilities(task_id,status,updated_at);
+
+CREATE TABLE IF NOT EXISTS deep_assessment_discovery_artifacts (
+ task_id TEXT NOT NULL REFERENCES deep_assessments(id) ON DELETE CASCADE,
+ surface TEXT NOT NULL,
+ host TEXT NOT NULL DEFAULT '',
+ wordlist TEXT NOT NULL DEFAULT '',
+ entries_tested INTEGER NOT NULL DEFAULT 0,
+ nested_paths_json TEXT NOT NULL DEFAULT '[]',
+ parameters_tested_json TEXT NOT NULL DEFAULT '[]',
+ method_matrix_json TEXT NOT NULL DEFAULT '[]',
+ static_docs_js_json TEXT NOT NULL DEFAULT '[]',
+ evidence_receipt_id TEXT NOT NULL DEFAULT '',
+ step_id TEXT NOT NULL DEFAULT '',
+ updated_at DATETIME NOT NULL,
+ PRIMARY KEY(task_id,surface)
+);
+
+CREATE TABLE IF NOT EXISTS deep_assessment_credentials (
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES deep_assessments(id) ON DELETE CASCADE,
+ label TEXT NOT NULL,
+ role_tag TEXT NOT NULL DEFAULT '',
+ auth_kind TEXT NOT NULL DEFAULT 'password' CHECK(auth_kind IN ('password','cookie','bearer','header','api_key','other')),
+ username TEXT NOT NULL DEFAULT '',
+ target_scope TEXT NOT NULL DEFAULT '',
+ secret_ciphertext TEXT NOT NULL,
+ secret_hint TEXT NOT NULL DEFAULT '',
+ notes TEXT NOT NULL DEFAULT '',
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assessment_credentials_task ON deep_assessment_credentials(task_id,updated_at);
 
 -- A collection is a named set of existing assets. It does not copy asset rows.
 CREATE TABLE IF NOT EXISTS asset_collections (

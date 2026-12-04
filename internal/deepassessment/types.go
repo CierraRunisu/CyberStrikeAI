@@ -4,6 +4,7 @@ package deepassessment
 
 import (
 	"context"
+	"cyberstrike-ai/internal/config"
 	"fmt"
 	"sort"
 	"strings"
@@ -39,9 +40,16 @@ type Task struct {
 	Criteria       string                    `json:"criteria"`
 	// AcceptanceMode is "per_item" only when this task was created with its own
 	// acceptance lines. Older tasks leave it empty and keep the previous verdict rule.
-	AcceptanceMode   string     `json:"acceptance_mode,omitempty"`
-	NoiseProfile     string     `json:"noise_profile,omitempty"`
-	DecomposeGoals   bool       `json:"decompose_goals,omitempty"`
+	AcceptanceMode         string              `json:"acceptance_mode,omitempty"`
+	NoiseProfile           string              `json:"noise_profile,omitempty"`
+	CapabilityPolicy       string              `json:"capability_policy,omitempty"`
+	FallbackModels         []string            `json:"fallback_models,omitempty"`
+	NoYieldMinutes         int                 `json:"no_yield_minutes,omitempty"`
+	NoYieldMinSeverity     string              `json:"no_yield_min_severity,omitempty"`
+	NoYieldBaselineSeconds int64               `json:"no_yield_baseline_seconds,omitempty"`
+	ProxyMode              string              `json:"proxy_mode,omitempty"`
+	ProxyPolicy            *config.ProxyConfig `json:"proxy_policy,omitempty"`
+	DecomposeGoals         bool                `json:"decompose_goals,omitempty"`
 	GoalsDecomposed  bool       `json:"goals_decomposed,omitempty"`
 	Role             string     `json:"role"`
 	Model            string     `json:"model"`
@@ -69,6 +77,11 @@ type Step struct {
 	Priority        int      `json:"priority,omitempty"`
 	Sources         []string `json:"source_ids,omitempty"`
 	Evidence        []string `json:"evidence,omitempty"`
+	HypothesisID    string   `json:"hypothesis_id,omitempty"`
+	NewEvidence     string   `json:"new_evidence,omitempty"`
+	ReopenReason    string   `json:"reopen_reason,omitempty"`
+	Consumes        []string `json:"consumes,omitempty"`
+	Gains           []string `json:"gains,omitempty"`
 	LastProgress    string   `json:"last_progress,omitempty"`
 	StalledSegments int      `json:"stalled_segments"`
 	ID              string   `json:"id"`
@@ -169,14 +182,46 @@ func (t *Task) Validate() error {
 			return fmt.Errorf("%s is required (maximum %d characters)", f.name, f.max)
 		}
 	}
-	if t.Concurrency < 1 || t.Concurrency > 4 {
-		return fmt.Errorf("invalid concurrency")
+	if t.Concurrency < 1 || t.Concurrency > 16 {
+		return fmt.Errorf("invalid concurrency (must be 1..16)")
 	}
 	switch strings.TrimSpace(t.NoiseProfile) {
 	case "", "off", "quiet", "balanced", "aggressive":
 		t.NoiseProfile = strings.TrimSpace(t.NoiseProfile)
 	default:
 		return fmt.Errorf("invalid noise_profile")
+	}
+	switch strings.ToLower(strings.TrimSpace(t.CapabilityPolicy)) {
+	case "", CapabilityPolicyShadow, CapabilityPolicyStrict:
+		t.CapabilityPolicy = strings.ToLower(strings.TrimSpace(t.CapabilityPolicy))
+	default:
+		return fmt.Errorf("invalid capability_policy (must be shadow or strict)")
+	}
+	if t.NoYieldMinutes < 0 || t.NoYieldMinutes > 10080 {
+		return fmt.Errorf("invalid no_yield_minutes (must be 0..10080)")
+	}
+	switch strings.ToLower(strings.TrimSpace(t.NoYieldMinSeverity)) {
+	case "", "low", "medium", "high", "critical":
+		t.NoYieldMinSeverity = strings.ToLower(strings.TrimSpace(t.NoYieldMinSeverity))
+	default:
+		return fmt.Errorf("invalid no_yield_min_severity")
+	}
+	switch strings.ToLower(strings.TrimSpace(t.ProxyMode)) {
+	case "", "inherit", "direct":
+		t.ProxyMode = strings.ToLower(strings.TrimSpace(t.ProxyMode))
+	case "fixed", "pool":
+		t.ProxyMode = strings.ToLower(strings.TrimSpace(t.ProxyMode))
+		if t.ProxyPolicy == nil {
+			return fmt.Errorf("proxy_policy is required when proxy_mode is %s", t.ProxyMode)
+		}
+		p := *t.ProxyPolicy
+		p.Mode = t.ProxyMode
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		t.ProxyPolicy = &p
+	default:
+		return fmt.Errorf("invalid proxy_mode (must be inherit, direct, fixed, or pool)")
 	}
 	return nil
 }

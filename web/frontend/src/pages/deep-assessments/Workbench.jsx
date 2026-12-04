@@ -12,8 +12,9 @@ import {
 import { formatDateTime, formatNumber } from '../../lib/format';
 import {
     PERM_DELETE, PERM_WRITE, canArchive, canCancel, canContinueStopped, canDeleteTask, canPause,
-    canRestore, canStart, needsReview, statusText, truncateText
+    canReopen, canRestore, canStart, needsReview, statusText, truncateText
 } from './labels';
+import { ReopenAssessmentDrawer, RuntimeConfigDrawer } from './RuntimeConfigDrawers';
 import OverviewTab from './OverviewTab';
 import IntentsTab from './IntentsTab';
 import FactsTab from './FactsTab';
@@ -56,6 +57,8 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
     const [intentFilter, setIntentFilter] = useState('');
     const [messageMode, setMessageMode] = useState('');
     const [messageText, setMessageText] = useState('');
+    const [configOpen, setConfigOpen] = useState(false);
+    const [reopenOpen, setReopenOpen] = useState(false);
     const messageTitle = messageMode === 'answer' ? '答复并继续' : '补充线索或调整方向';
     const lastEventRef = useRef(0);
     const eventsBusyRef = useRef(false);
@@ -226,6 +229,16 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                 继续测评
             </Button>
         ) : null,
+        canReopen(task) ? (
+            <Button key="reopen" theme="light" type="primary" disabled={!canWrite || !canExecute || Boolean(busy)} onClick={() => setReopenOpen(true)}>
+                重开并追加目标
+            </Button>
+        ) : null,
+        task && !task.archived ? (
+            <Button key="runtime-cfg" disabled={!canWrite || Boolean(busy)} onClick={() => setConfigOpen(true)}>
+                运行配置
+            </Button>
+        ) : null,
         <Button
             key="archive"
             disabled={!canWrite || Boolean(busy) || (task?.archived ? !canRestore(task) : !canArchive(task))}
@@ -258,6 +271,8 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     {task?.archived ? <StatusTag status="archived" label={statusText(t, 'archived')} /> : null}
                     {task && needsReview(task) ? <StatusTag status="needs_review" label={statusText(t, 'needs_review')} /> : null}
                     {task ? <Text type="tertiary">模型 {resource.data?.model_channel_name || task.model || '系统默认'}</Text> : null}
+                    {task ? <Text type="tertiary">并发 {task.concurrency || 2}</Text> : null}
+                    {task?.proxy_mode ? <Text type="tertiary">代理 {task.proxy_mode}</Text> : null}
                     {task?.role ? <Text type="tertiary">角色 {task.role}</Text> : null}
                     {task ? <Text type="tertiary">规划轮次 {formatNumber(task.rounds || 0)}</Text> : null}
                     {task ? <Text type="tertiary">累计 Token {formatNumber(task.tokens_used || 0)}</Text> : null}
@@ -414,6 +429,32 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     placeholder="例如：优先验证登录接口的越权风险，并附上原始请求回执。"
                 />
             </Drawer>
+
+            <RuntimeConfigDrawer
+                visible={configOpen}
+                task={task}
+                onCancel={() => setConfigOpen(false)}
+                onSaved={updated => {
+                    setConfigOpen(false);
+                    if (updated) resource.setData(previous => ({ ...previous, task: updated }));
+                    setReloadToken(value => value + 1);
+                    loadEvents(true);
+                    resource.reload({ silent: true });
+                }}
+            />
+
+            <ReopenAssessmentDrawer
+                visible={reopenOpen}
+                task={task}
+                onCancel={() => setReopenOpen(false)}
+                onSaved={updated => {
+                    setReopenOpen(false);
+                    if (updated) resource.setData(previous => ({ ...previous, task: updated }));
+                    setReloadToken(value => value + 1);
+                    loadEvents(true);
+                    resource.reload({ silent: true });
+                }}
+            />
         </div>
     );
 }

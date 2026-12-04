@@ -1,7 +1,7 @@
 import { graphParents } from '../../components/graph-parents.js';
 
 const RELATION_STYLES = [
-    { label: '规划与依赖', color: '#548df0', relations: ['plans', 'depends_on'] },
+    { label: '规划与依赖', color: '#548df0', relations: ['plans', 'hypothesizes', 'depends_on'] },
     { label: '产出与证据', color: '#24aa94', relations: ['produces', 'supports', 'derives', 'reviews'] },
     { label: '线索与引用', color: '#aa78e8', relations: ['guides', 'informs'] },
     { label: '执行与记录', color: '#dc913a', relations: ['executes', 'records', 'summarizes'] },
@@ -15,7 +15,7 @@ function edgePriority(edge, nodes) {
     const target = nodes.get(edge.target);
     if (edge.projection) return 4;
     if (source.kind === 'step' && source.step_id && source.step_id === target.step_id) return 0;
-    if (['plans', 'depends_on', 'contains', 'archives'].includes(edge.relation)) return 1;
+    if (['plans', 'hypothesizes', 'depends_on', 'contains', 'archives'].includes(edge.relation)) return 1;
     if (['informs', 'supports', 'derives'].includes(edge.relation)) return 3;
     return 2;
 }

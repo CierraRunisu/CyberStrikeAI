@@ -49,6 +49,8 @@
 | Pi 摘要 | 原生 `compaction_end` 产生的会话摘要，关联原生会话条目 |
 | 历史归档 | 冷历史的引用索引，可展开原步骤和相关证据 |
 | 人工线索 | 已保存的用户补充，作为用户输入单独标识 |
+| 规划假设 | 规划器 `open/closed` 假设账本；关闭需理由，未给新证据禁止派发同方向变体 |
+| 利用能力 | 目标上已获取（`held`）/ 待获取（`required`）/ 不可达（`closed`）能力三元组 |
 
 步骤通过 `depends_on` 建立执行依赖，通过 `source_ids` 引用启发本次探索的观察、回执或摘要。源节点必须属于同一测评。状态变化和观察节点在同一 SQLite 事务提交；原始调用回执和对应节点也在同一事务提交。
 
@@ -133,6 +135,10 @@ Agent 可调用：
 | `assessment_review_finding` | 记录另一意图实际复现后的 confirmed/refuted/inconclusive 结论（判 refuted 需给齐五维反证与正常对照组验证） |
 | `record_coverage` / `assessment_coverage_ledger` | Worker 记录测试面与风险类别的覆盖结果（含阴性证据与排除理由）/ 读取结构化覆盖账本与待补缺口 |
 | `assessment_plan_notes` | 规划器跨轮读写多步串行验证路线草稿（带 revision 乐观锁，Worker 只读） |
+| `assessment_upsert_hypothesis` / `assessment_hypotheses` | 规划器维护 `open/closed` 假设账本（关闭路由穷尽须通过五维 Discovery Gate；已关闭假设防变体复发） / 分页读取假设账本 |
+| `assessment_record_capability` / `assessment_capabilities` | 登记目标利用能力三元组（`holder + verb + object`，支持 Shadow 引导与 Strict 强门禁） / 分页读取能力账本 |
+| `assessment_record_discovery` | Worker 登记目标面的五维路由发现工件（真实字典≥50条+原始回执、嵌套路径、参数探测、方法矩阵≥2种、静态JS/文档审查） |
+| `assessment_credentials` | Worker 按需读取本测评静态加密存储的多角色测试凭据（Planner/Reviewer 仅见脱敏角色元数据，回执自动脱敏） |
 | `set_goals` / `set_constraints` | 首次启动前拆解可独立核验的交付子目标与去指代化的任务操作边界（失败自动降级沿用原目标） |
 
 新资产登记继续复用 `create_asset`，写入的是资产库中的项目资产，并自动关联到本次测评。漏洞登记继续复用 `record_vulnerability`。深度测评登记漏洞须传 `evidence_receipt_ids`；普通对话与批量任务保持原来的字段要求。新的测评漏洞先显示已登记、待独立复核；独立复核不能由原报告意图自证，也不能引用原意图回执冒充自己的复现。确认或否定结果同步现有漏洞状态，并保留追加的复核历史。尚有待复核或复核未定的新增漏洞时，测评不能自动验收完成。
@@ -186,7 +192,7 @@ Pi `SessionManager` 管理会话上下文、原生压缩、工具搜索、Skills
 | `GET / POST /api/deep-assessments` | 查询列表（`archived=true` 查看归档）/ 创建草稿 |
 | `GET / DELETE /api/deep-assessments/:id` | 详情 / 删除非活动测评 |
 | `GET /api/deep-assessments/:id?step_limit=50&step_offset=0&runtime=true` | 分页详情与运行概览；`step_order=queue&step_status=needs_review` 定位待核对步骤 |
-| `POST /api/deep-assessments/:id/control/:action` | start、continue-stopped、pause、cancel、guidance、answer、retry、reconcile、archive、restore，以及 intent-pause、intent-resume、intent-priority、intent-guidance |
+| `POST /api/deep-assessments/:id/control/:action` | start、continue-stopped、reopen（终态原地重开并追加目标/验收/意图）、runtime-config（热调并发 1–16、备用模型链、能力门禁、无成果止损与出口代理）、pause、cancel、guidance、answer、retry、reconcile、archive、restore，以及 intent-pause、intent-resume、intent-priority、intent-guidance |
 | `GET / POST /api/deep-assessments/:id/assets` | 查看共享/关联攻击面图，或关联资产；`asset_id` 查询服务端点；关联视图支持 `observation=observed` 或 `observation=missing` |
 | `GET /api/deep-assessments/:id/intents?status=&offset=0` | 优先级队列和状态计数 |
 | `GET /api/deep-assessments/:id/facts?confidence=&offset=0` | 分页读取观察/推断事实，可用 `asset_id` 按可读的关联资产筛选 |
@@ -199,8 +205,12 @@ Pi `SessionManager` 管理会话上下文、原生压缩、工具搜索、Skills
 | `PUT /api/deep-assessments/:id/endpoint-evidence` | 保存 `asset_id`、`endpoint_id`、`fact_id` 与布尔值 `linked` |
 | `GET /api/deep-assessments/:id/graph?scope=&view=summary&limit=80&offset=0` | 主链路或 `view=full` 执行记录；包含分页边界计数及引用 |
 | `GET /api/deep-assessments/:id/graph/node?node_id=…&offset=0&links_offset=0` | 原文及独立分页的上下游关系 |
-| `GET /api/deep-assessments/:id/vulnerabilities?limit=20&offset=0` | 当前账号可读的关联漏洞 |
+| `GET /api/deep-assessments/:id/vulnerabilities?limit=20&offset=0` | 当前账号可读的关联漏洞、独立根因/原始上报双统计与归并案件 |
+| `POST /api/deep-assessments/:id/vulnerabilities/consolidate` | AI 自动按共同后端处理器/参数根因归并漏洞（尊重人工拆分屏蔽 `vulnerability_case_blocks`） |
 | `GET /api/deep-assessments/:id/vulnerabilities/:vulnerabilityId` | 属于该测评的漏洞详情和来源步骤 |
+| `GET /api/deep-assessments/:id/vulnerabilities/:vulnerabilityId/export` | 导出含 Mermaid 攻击溯源图与完整证据链的单漏洞 Markdown |
+| `GET /api/deep-assessments/:id/ledger` | 读取假设账本、利用能力账本与五维路由发现工件 |
+| `GET / POST / PUT / DELETE /api/deep-assessments/:id/credentials` | 管理任务专属 AES-256-GCM 静态加密测试凭据库（列表仅返回掩码） |
 | `GET /api/deep-assessments/:id/steps/:stepId` | 单个步骤，用于跨分页定位 |
 | `GET /api/deep-assessments/:id/events?after=0` | 增量事件 |
 | `GET /api/deep-assessments/:id/receipts?offset=0` | 工具回执，或用 `receipt_id` 查看单条 |

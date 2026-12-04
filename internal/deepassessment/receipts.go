@@ -159,7 +159,8 @@ func (s *Store) BeginCall(task, step string, call agentruntime.ToolCall) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.Exec(`INSERT INTO deep_assessment_calls(id,task_id,step_id,tool,arguments,status,updated_at,session_entry_id,provider_id) VALUES(?,?,?,?,?,'running',?,?,?)`, call.ID, task, step, call.Name, string(b), time.Now().UTC(), call.SessionEntryID, call.ProviderID)
+	sanitizedArgs := s.RedactTaskSecrets(task, string(b))
+	_, err = s.DB.Exec(`INSERT INTO deep_assessment_calls(id,task_id,step_id,tool,arguments,status,updated_at,session_entry_id,provider_id) VALUES(?,?,?,?,?,'running',?,?,?)`, call.ID, task, step, call.Name, sanitizedArgs, time.Now().UTC(), call.SessionEntryID, call.ProviderID)
 	return err
 }
 func (s *Store) FinishCall(call agentruntime.ToolCall, result agentruntime.ToolResult, uncertain bool) error {
@@ -179,7 +180,10 @@ func (s *Store) finishCall(call agentruntime.ToolCall, result agentruntime.ToolR
 		return err
 	}
 	defer tx.Rollback()
-	changed, err := tx.Exec(`UPDATE deep_assessment_calls SET status=?,execution_id=?,result=?,updated_at=? WHERE id=? AND (?=0 OR status IN ('running','uncertain')) AND NOT (?='uncertain' AND status IN ('completed','failed','cancelled','reconciled'))`, state, result.ExecutionID, Clip(result.Content, 16000), time.Now().UTC(), call.ID, repair, state)
+	var callTaskID string
+	_ = tx.QueryRow(`SELECT task_id FROM deep_assessment_calls WHERE id=?`, call.ID).Scan(&callTaskID)
+	sanitizedContent := s.redactTaskSecretsQuerier(tx, callTaskID, Clip(result.Content, 16000))
+	changed, err := tx.Exec(`UPDATE deep_assessment_calls SET status=?,execution_id=?,result=?,updated_at=? WHERE id=? AND (?=0 OR status IN ('running','uncertain')) AND NOT (?='uncertain' AND status IN ('completed','failed','cancelled','reconciled'))`, state, result.ExecutionID, sanitizedContent, time.Now().UTC(), call.ID, repair, state)
 	if err != nil {
 		return err
 	}

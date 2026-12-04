@@ -16,8 +16,8 @@ import CreateAssessmentDrawer from './CreateDrawer';
 const { Text } = Typography;
 
 const STATUS_OPTIONS = [
-    'draft', 'running', 'paused', 'blocked', 'failed', 'waiting_input', 'waiting_retry',
-    'recovering', 'uncertain', 'cleanup_unconfirmed', 'completed', 'cancelled'
+    'draft', 'running', 'paused', 'waiting_progress', 'blocked', 'failed', 'waiting_input', 'waiting_retry',
+    'recovering', 'uncertain', 'cleanup_unconfirmed', 'stopped_no_yield', 'completed', 'cancelled'
 ]
     .map(value => ({ value, label: STATUS_LABEL[value] }));
 

@@ -10,6 +10,7 @@ import { SectionCard, StatGrid, DataTable, ErrorBanner, KeyValueList, JsonViewer
 import { formatDateTime } from '../../lib/format';
 import { PERM_WRITE } from './labels';
 import SurfaceItems from './SurfaceItems';
+import TaskCredentialsCard from './TaskCredentialsCard';
 import AssetDag from './AssetDag';
 
 const { Text } = Typography;
@@ -284,6 +285,7 @@ export default function AssetsTab({ id, task, observation, reloadToken }) {
             </SectionCard>
 
             <SurfaceItems id={id} canWrite={canWrite && !task?.archived} reloadToken={reloadToken} />
+            <TaskCredentialsCard id={id} canWrite={canWrite && !task?.archived} reloadToken={reloadToken} />
             <AssetPicker
                 visible={pickerOpen}
                 task={task}

@@ -271,6 +271,22 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 	if planNotes.Revision > 0 {
 		situation["plan_notes_revision"] = planNotes.Revision
 	}
+	if openHyps, hypErr := r.h.deepAssessments.Store.ListHypotheses(t.ID, "open", 0, 12); hypErr == nil && len(openHyps) > 0 {
+		situation["open_hypotheses"] = openHyps
+	}
+	if closedHyps, hypErr := r.h.deepAssessments.Store.ListHypotheses(t.ID, "closed", 0, 12); hypErr == nil && len(closedHyps) > 0 {
+		situation["closed_hypotheses"] = closedHyps
+	}
+	if caps, capErr := r.h.deepAssessments.Store.ListCapabilities(t.ID, "", 0, 16); capErr == nil && len(caps) > 0 {
+		situation["capabilities"] = caps
+	}
+	if disc, discErr := r.h.deepAssessments.Store.ListDiscoveryArtifacts(t.ID); discErr == nil && len(disc) > 0 {
+		situation["discovery_artifacts"] = disc
+	}
+	if creds, credErr := r.h.deepAssessments.Store.ListCredentials(t.ID); credErr == nil && len(creds) > 0 {
+		situation["test_credentials"] = creds
+	}
+	situation["capability_policy"] = map[bool]string{true: deepassessment.CapabilityPolicyStrict, false: deepassessment.CapabilityPolicyShadow}[strings.EqualFold(t.CapabilityPolicy, deepassessment.CapabilityPolicyStrict)]
 	state, _ := json.Marshal(situation)
 	env := promptguard.NewEnvelope()
 	policyBlock := deepassessment.RenderTaskExecutionPolicy(t, ledger.Goals, ledger.Constraints, projectScopeJSON)

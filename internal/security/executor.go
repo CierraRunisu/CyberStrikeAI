@@ -185,7 +185,7 @@ func (e *Executor) ExecuteTool(ctx context.Context, toolName string, args map[st
 		}, nil
 	}
 
-	proxySnapshot := e.proxySnapshot(toolName)
+	proxySnapshot := e.proxySnapshotForContext(ctx, toolName)
 	// 执行命令
 	cmd := exec.CommandContext(ctx, toolConfig.Command, cmdArgs...)
 	applyDefaultTerminalEnv(cmd)

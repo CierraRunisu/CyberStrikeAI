@@ -154,19 +154,25 @@ func (h *AgentHandler) DeepAssessmentOptions(c *gin.Context) {
 
 func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 	var req struct {
-		Name         string `json:"name"`
-		Objective    string `json:"objective"`
-		Scope        string `json:"scope"`
-		Criteria     string `json:"criteria"`
-		ProjectID    string `json:"project_id"`
-		CollectionID string `json:"collection_id"`
-		Role         string `json:"role"`
-		Model        string `json:"model"`
-		HITLPolicy     string `json:"hitl_policy"`
-		NoiseProfile   string `json:"noise_profile"`
-		DecomposeGoals *bool  `json:"decompose_goals"`
-		Concurrency    int    `json:"concurrency"`
-		AutoResume     *bool  `json:"auto_resume"`
+		Name               string              `json:"name"`
+		Objective          string              `json:"objective"`
+		Scope              string              `json:"scope"`
+		Criteria           string              `json:"criteria"`
+		ProjectID          string              `json:"project_id"`
+		CollectionID       string              `json:"collection_id"`
+		Role               string              `json:"role"`
+		Model              string              `json:"model"`
+		FallbackModels     []string            `json:"fallback_models"`
+		HITLPolicy         string              `json:"hitl_policy"`
+		NoiseProfile       string              `json:"noise_profile"`
+		CapabilityPolicy   string              `json:"capability_policy"`
+		NoYieldMinutes     int                 `json:"no_yield_minutes"`
+		NoYieldMinSeverity string              `json:"no_yield_min_severity"`
+		ProxyMode          string              `json:"proxy_mode"`
+		ProxyPolicy        *config.ProxyConfig `json:"proxy_policy"`
+		DecomposeGoals     *bool               `json:"decompose_goals"`
+		Concurrency        int                 `json:"concurrency"`
+		AutoResume         *bool               `json:"auto_resume"`
 	}
 	if !deepAssessmentBody(c, &req) {
 		return
@@ -222,7 +228,39 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 		decomposeGoals = *req.DecomposeGoals
 	}
 	now := time.Now().UTC()
-	t := &deepassessment.Task{ID: uuid.NewString(), AutoResume: autoResume, DecomposeGoals: decomposeGoals, NoiseProfile: strings.TrimSpace(req.NoiseProfile), OwnerID: session.UserID, ExecutorID: session.UserID, Name: req.Name, Objective: req.Objective, Scope: strings.TrimSpace(req.Scope), Criteria: strings.TrimSpace(req.Criteria), ProjectID: req.ProjectID, CollectionID: strings.TrimSpace(req.CollectionID), Role: req.Role, Model: req.Model, HITLPolicy: req.HITLPolicy, Concurrency: req.Concurrency, Status: "draft", Steps: []deepassessment.Step{}, Guidance: []string{}, CreatedAt: now, UpdatedAt: now}
+	proxyMode := strings.ToLower(strings.TrimSpace(req.ProxyMode))
+	if proxyMode == "inherit" {
+		proxyMode = ""
+	}
+	t := &deepassessment.Task{
+		ID:                 uuid.NewString(),
+		AutoResume:         autoResume,
+		DecomposeGoals:     decomposeGoals,
+		NoiseProfile:       strings.TrimSpace(req.NoiseProfile),
+		CapabilityPolicy:   strings.ToLower(strings.TrimSpace(req.CapabilityPolicy)),
+		FallbackModels:     req.FallbackModels,
+		NoYieldMinutes:     req.NoYieldMinutes,
+		NoYieldMinSeverity: strings.ToLower(strings.TrimSpace(req.NoYieldMinSeverity)),
+		ProxyMode:          proxyMode,
+		ProxyPolicy:        req.ProxyPolicy,
+		OwnerID:            session.UserID,
+		ExecutorID:         session.UserID,
+		Name:               req.Name,
+		Objective:          req.Objective,
+		Scope:              strings.TrimSpace(req.Scope),
+		Criteria:           strings.TrimSpace(req.Criteria),
+		ProjectID:          req.ProjectID,
+		CollectionID:       strings.TrimSpace(req.CollectionID),
+		Role:               req.Role,
+		Model:              req.Model,
+		HITLPolicy:         req.HITLPolicy,
+		Concurrency:        req.Concurrency,
+		Status:             "draft",
+		Steps:              []deepassessment.Step{},
+		Guidance:           []string{},
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
 	if suppliedCriteria != "" && suppliedCriteria != strings.TrimSpace(req.Objective) {
 		t.AcceptanceMode = deepassessment.AcceptanceModePerItem
 	}
@@ -436,12 +474,25 @@ func (h *AgentHandler) DeleteDeepAssessment(c *gin.Context) {
 
 func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 	var req struct {
-		Revision         *int64 `json:"revision"`
-		CleanupConfirmed bool   `json:"cleanup_confirmed"`
-		Message          string `json:"message"`
-		StepID           string `json:"step_id"`
-		Reconciled       bool   `json:"reconciled"`
-		Priority         int    `json:"priority"`
+		Revision           *int64              `json:"revision"`
+		CleanupConfirmed   bool                `json:"cleanup_confirmed"`
+		Message            string              `json:"message"`
+		StepID             string              `json:"step_id"`
+		Reconciled         bool                `json:"reconciled"`
+		Priority           int                 `json:"priority"`
+		AppendObjective    string              `json:"append_objective"`
+		AppendCriteria     string              `json:"append_criteria"`
+		AutoStart          *bool               `json:"auto_start"`
+		NewStep            *deepassessment.Step `json:"new_step"`
+		Concurrency        *int                `json:"concurrency"`
+		Model              *string             `json:"model"`
+		FallbackModels     *[]string           `json:"fallback_models"`
+		NoiseProfile       *string             `json:"noise_profile"`
+		CapabilityPolicy   *string             `json:"capability_policy"`
+		NoYieldMinutes     *int                `json:"no_yield_minutes"`
+		NoYieldMinSeverity *string             `json:"no_yield_min_severity"`
+		ProxyMode          *string             `json:"proxy_mode"`
+		ProxyPolicy        *config.ProxyConfig `json:"proxy_policy"`
 	}
 	if !deepAssessmentBody(c, &req) {
 		return
@@ -485,14 +536,14 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 			return
 		}
 	}
-	if action == "start" || action == "continue-stopped" || action == "answer" {
+	if action == "start" || action == "continue-stopped" || action == "reopen" || action == "answer" {
 		if err = h.syncAssessmentAssets(assessmentActorFromSession(session), t); err != nil {
 			deepAssessmentError(c, err)
 			return
 		}
 	}
-	if action == "start" || action == "continue-stopped" || action == "answer" || action == "guidance" {
-		if action == "continue-stopped" && !security.SessionHasPermission(c, "agent:execute") {
+	if action == "start" || action == "continue-stopped" || action == "reopen" || action == "answer" || action == "guidance" {
+		if (action == "continue-stopped" || action == "reopen") && !security.SessionHasPermission(c, "agent:execute") {
 			c.JSON(403, gin.H{"error": "缺少执行权限"})
 			return
 		}
@@ -545,6 +596,42 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		err = h.deepAssessments.Start(id, session.UserID, *req.Revision)
 	case "continue-stopped":
 		err = h.deepAssessments.ContinueStopped(id, session.UserID, *req.Revision)
+	case "reopen":
+		autoStart := true
+		if req.AutoStart != nil {
+			autoStart = *req.AutoStart
+		}
+		err = h.deepAssessments.ReopenTask(id, session.UserID, *req.Revision, deepassessment.ReopenInput{
+			AppendObjective: req.AppendObjective,
+			AppendCriteria:  req.AppendCriteria,
+			Guidance:        req.Message,
+			NewStep:         req.NewStep,
+			AutoStart:       autoStart,
+		})
+	case "runtime-config":
+		if req.Model != nil && strings.TrimSpace(*req.Model) != "" {
+			probe := *t
+			probe.Model = strings.TrimSpace(*req.Model)
+			if _, cfgErr := h.deepAssessmentRuntime.configuration(&probe); cfgErr != nil {
+				deepAssessmentError(c, cfgErr)
+				return
+			}
+		}
+		upd := deepassessment.RuntimeConfigUpdate{
+			Concurrency:        req.Concurrency,
+			Model:              req.Model,
+			NoiseProfile:       req.NoiseProfile,
+			CapabilityPolicy:   req.CapabilityPolicy,
+			NoYieldMinutes:     req.NoYieldMinutes,
+			NoYieldMinSeverity: req.NoYieldMinSeverity,
+			ProxyMode:          req.ProxyMode,
+			ProxyPolicy:        req.ProxyPolicy,
+		}
+		if req.FallbackModels != nil {
+			upd.HasFallbackModels = true
+			upd.FallbackModels = *req.FallbackModels
+		}
+		err = h.deepAssessments.UpdateRuntimeConfig(id, *req.Revision, upd)
 	case "pause", "cancel":
 		err = h.deepAssessments.Stop(id, *req.Revision, action == "cancel")
 	case "retry":

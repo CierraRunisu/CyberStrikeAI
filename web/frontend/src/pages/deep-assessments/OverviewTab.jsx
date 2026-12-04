@@ -8,6 +8,7 @@ import { SectionCard, StatGrid, ErrorBanner, KeyValueList } from '../../componen
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { countsProgress, eventText, formatElapsed, isActive, statusText } from './labels';
 import CoverageLedger from './CoverageLedger';
+import PlannerLedgerCard from './PlannerLedgerCard';
 
 const { Text, Paragraph } = Typography;
 
@@ -16,6 +17,8 @@ const TIMELINE_TYPE = {
     waiting_input: 'warning',
     completed: 'success',
     stop_requested: 'warning',
+    stopped_no_yield: 'warning',
+    model_failover: 'warning',
     retry: 'warning'
 };
 
@@ -170,6 +173,8 @@ export default function OverviewTab({
                     打开页面不会自动启动任务；自动续跑只针对服务重启前的执行，草稿、手动暂停和待核对任务不会自动开始。
                 </Paragraph>
             </SectionCard>
+
+            <PlannerLedgerCard key={`ledger-${task.id}`} id={task.id} reloadToken={reloadToken} />
 
             <CoverageLedger key={task.id} id={task.id} reloadToken={reloadToken} onView={() => onGoTab?.('acceptance')} />
 

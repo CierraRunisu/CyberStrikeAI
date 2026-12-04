@@ -13,6 +13,7 @@ export const STATUS_LABEL = {
     pausing: '暂停中',
     cancelling: '停止中',
     cancelled: '已停止',
+    stopped_no_yield: '无成果止损',
     recovering: '待恢复',
     waiting_retry: '等待模型恢复',
     waiting_input: '待答复',
@@ -28,7 +29,7 @@ export const STATUS_LABEL = {
 };
 
 export const ACTIVE_STATUSES = ['running', 'pausing', 'cancelling'];
-export const TERMINAL_STATUSES = ['completed', 'cancelled'];
+export const TERMINAL_STATUSES = ['completed', 'cancelled', 'stopped_no_yield'];
 export const REVIEW_STATUSES = ['needs_review', 'uncertain', 'cleanup_unconfirmed'];
 
 export const KIND_LABEL = {
@@ -40,7 +41,9 @@ export const KIND_LABEL = {
     digest: '历史归档',
     guidance: '人工线索',
     fact: '事实',
-    finding: '漏洞'
+    finding: '漏洞',
+    hypothesis: '规划假设',
+    capability: '利用能力'
 };
 
 export const STATE_LABEL = {
@@ -66,12 +69,21 @@ export const STATE_LABEL = {
     error: '执行失败',
     missing: '缺证据',
     needs_review: '待复核',
-    has_evidence: '已有证据'
+    has_evidence: '已有证据',
+    open: '开启中',
+    closed: '已关闭',
+    held: '已持有',
+    required: '待获取',
+    unverified: '持有待验证'
 };
 
 export const EVENT_LABEL = {
     started: '开始/继续测评',
-    reopened: '继续已停止的测评',
+    reopened: '原地重开/继续测评',
+    runtime_config: '热更新运行配置',
+    model_failover: '切换备用模型渠道',
+    stopped_no_yield: '触发无成果止损',
+    intent_added: '注入新探索意图',
     step_started: '意图开始执行',
     planning: '更新计划',
     plan_updated: '计划已更新',
@@ -170,7 +182,11 @@ export function canCancel(task) {
 }
 
 export function canContinueStopped(task) {
-    return Boolean(task) && task.status === 'cancelled' && !task.archived;
+    return Boolean(task) && ['cancelled', 'stopped_no_yield'].includes(task.status) && !task.archived;
+}
+
+export function canReopen(task) {
+    return Boolean(task) && ['completed', 'cancelled', 'stopped_no_yield'].includes(task.status) && !task.archived;
 }
 
 export function canArchive(task) {
@@ -239,5 +255,7 @@ export const GRAPH_KIND_COLOR = {
     receipt: '#86909c',
     memory: '#ff7d00',
     digest: '#c9cdd4',
-    guidance: '#eb2f96'
+    guidance: '#eb2f96',
+    hypothesis: '#3491fa',
+    capability: '#9fdb1d'
 };

@@ -48,7 +48,17 @@ func (h *AgentHandler) DeepAssessmentFindings(c *gin.Context) {
 	for _, v := range items {
 		decorateAssessmentNavigation(h.db, c, v)
 	}
-	c.JSON(200, gin.H{"vulnerabilities": items, "total": total, "next_offset": offset + len(items), "has_more": offset+len(items) < total})
+	distinctTotal, rawTotal, _ := h.db.CountDistinctAssessmentFindings(c.Param("id"), "", access)
+	cases, _ := h.db.ListAssessmentCases(c.Param("id"), access)
+	c.JSON(200, gin.H{
+		"vulnerabilities": items,
+		"total":           total,
+		"distinct_total":  distinctTotal,
+		"raw_total":       rawTotal,
+		"cases":           cases,
+		"next_offset":     offset + len(items),
+		"has_more":        offset+len(items) < total,
+	})
 }
 func (h *AgentHandler) DeepAssessmentFinding(c *gin.Context) {
 	session, ok := security.CurrentSession(c)

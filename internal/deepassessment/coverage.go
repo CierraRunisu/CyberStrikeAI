@@ -81,6 +81,11 @@ func (s *Store) SaveCoverage(task string, entry CoverageRecord) error {
 	default:
 		return fmt.Errorf("invalid coverage outcome")
 	}
+	if IsRouteDiscoveryRiskArea(entry.RiskArea) && (entry.Outcome == coverageNoIssueFound || entry.Outcome == coverageRuledOut) {
+		if err := s.ValidateDiscoveryGateForSurface(task, entry.Surface); err != nil {
+			return err
+		}
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err

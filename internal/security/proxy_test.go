@@ -32,3 +32,28 @@ func TestProxySnapshotIsolation(t *testing.T) {
 		t.Fatal("policy leaked to other tool")
 	}
 }
+
+func TestDynamicProxyOverrideDirectAndTaskPool(t *testing.T) {
+	e := NewExecutor(&config.SecurityConfig{}, nil, zap.NewNop())
+	e.SetProxyConfig(config.ProxyConfig{Mode: "fixed", URL: "http://global:8080"})
+
+	// 1. Direct override suppresses global proxy.
+	directCtx := WithDynamicProxyOverride(t.Context(), func() (string, *config.ProxyConfig) {
+		return "direct", nil
+	})
+	if snap := e.proxySnapshotForContext(directCtx, "http-framework-test"); snap != "" {
+		t.Fatalf("expected empty snapshot for direct override, got: %s", snap)
+	}
+
+	// 2. Task-specific fixed/pool override replaces global proxy without mutating Executor.
+	taskCtx := WithDynamicProxyOverride(t.Context(), func() (string, *config.ProxyConfig) {
+		return "fixed", &config.ProxyConfig{URL: "socks5://task-node:1080"}
+	})
+	snap := e.proxySnapshotForContext(taskCtx, "http-framework-test")
+	if !strings.Contains(snap, "socks5://task-node:1080") || strings.Contains(snap, "global:8080") {
+		t.Fatalf("unexpected task proxy snapshot: %s", snap)
+	}
+	if !strings.Contains(e.proxySnapshot("http-framework-test"), "global:8080") {
+		t.Fatal("global proxy was mutated")
+	}
+}

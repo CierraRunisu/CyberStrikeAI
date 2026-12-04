@@ -2,6 +2,7 @@ package deepassessment
 
 import (
 	"context"
+	"cyberstrike-ai/internal/config"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,6 +42,186 @@ func (e *Engine) ContinueStopped(id, executor string, revision int64) error {
 	return e.startWithReopen(id, executor, revision, false, true)
 }
 
+type ReopenInput struct {
+	AppendObjective string
+	AppendCriteria  string
+	Guidance        string
+	NewStep         *Step
+	AutoStart       bool
+}
+
+type RuntimeConfigUpdate struct {
+	Concurrency        *int
+	Model              *string
+	HasFallbackModels  bool
+	FallbackModels     []string
+	NoiseProfile       *string
+	CapabilityPolicy   *string
+	NoYieldMinutes     *int
+	NoYieldMinSeverity *string
+	ProxyMode          *string
+	ProxyPolicy        *config.ProxyConfig
+}
+
+func isStoppedStatus(status string) bool {
+	return status == "cancelled" || status == "stopped_no_yield"
+}
+
+// ReopenTask reopens a completed, cancelled, or no-yield-stopped task in place,
+// preserving its exploration graph, cold archives, facts, coverage ledger, and Pi sessions.
+func (e *Engine) ReopenTask(id, executor string, revision int64, in ReopenInput) error {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return fmt.Errorf("task service is shutting down")
+	}
+	if _, active := e.active[id]; active {
+		e.mu.Unlock()
+		return ErrBusy
+	}
+	e.mu.Unlock()
+
+	hasAddition := strings.TrimSpace(in.AppendObjective) != "" || strings.TrimSpace(in.AppendCriteria) != "" ||
+		strings.TrimSpace(in.Guidance) != "" || in.NewStep != nil
+	var targetRev int64
+	err := e.Store.Change(id, "", "reopened", "原地重开测评，保留既有探索图与证据上下文。", func(t *Task) error {
+		if t.Archived {
+			return fmt.Errorf("请先恢复归档，再重开测评")
+		}
+		if t.Revision != revision || Active(t.Status) {
+			return ErrConflict
+		}
+		if t.Status == "completed" && !hasAddition {
+			return fmt.Errorf("重开已完成测评请补充新目标、新验收条件、补充方向或新增意图")
+		}
+		if t.Status != "completed" && t.Status != "cancelled" && t.Status != "stopped_no_yield" && t.Status != "paused" && t.Status != "blocked" && t.Status != "waiting_progress" {
+			return ErrConflict
+		}
+		wasInheritedSingle := t.AcceptanceMode != AcceptanceModePerItem && strings.TrimSpace(t.Criteria) == strings.TrimSpace(t.Objective)
+		if extraObj := strings.TrimSpace(in.AppendObjective); extraObj != "" {
+			t.Objective = strings.TrimSpace(t.Objective) + "\n" + extraObj
+			if wasInheritedSingle && strings.TrimSpace(in.AppendCriteria) == "" {
+				t.Criteria = t.Objective
+			}
+		}
+		if extraCrit := strings.TrimSpace(in.AppendCriteria); extraCrit != "" {
+			t.Criteria = strings.TrimSpace(t.Criteria) + "\n" + extraCrit
+			t.AcceptanceMode = AcceptanceModePerItem
+		}
+		if note := strings.TrimSpace(in.Guidance); note != "" {
+			t.Guidance = append(t.Guidance, note)
+		}
+		if in.NewStep != nil {
+			ns := *in.NewStep
+			if strings.TrimSpace(ns.ID) == "" {
+				ns.ID = fmt.Sprintf("reopen-%d", len(t.Steps)+1)
+			}
+			if ns.DependsOn == nil {
+				ns.DependsOn = []string{}
+			}
+			if err := ApplyProposal(t, Proposal{
+				Strategy: t.Strategy,
+				Summary:  "已追加新探索意图，等待调度执行。",
+				Steps:    []Step{ns},
+				Question: t.Question,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := t.Validate(); err != nil {
+			return err
+		}
+		accountTime(t)
+		t.RunStartedAt = nil
+		t.NoYieldBaselineSeconds = t.ActiveSeconds
+		t.Status = "paused"
+		t.Summary = "已重开并合并补充目标，准备继续探索。"
+		t.RestartPending = false
+		t.NextWake = nil
+		if executor != "" {
+			t.ExecutorID = executor
+		}
+		targetRev = t.Revision + 1
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if in.AutoStart {
+		return e.Start(id, executor, targetRev)
+	}
+	return nil
+}
+
+// UpdateRuntimeConfig hot-updates concurrency, model/fallback chain, capability policy,
+// no-yield stop-loss, and task-scoped proxy settings without interrupting in-flight segments.
+func (e *Engine) UpdateRuntimeConfig(id string, revision int64, upd RuntimeConfigUpdate) error {
+	return e.Store.Change(id, "", "runtime_config", "热更新测评运行配置。", func(t *Task) error {
+		if t.Archived || (revision > 0 && revision != t.Revision) {
+			return ErrConflict
+		}
+		if upd.Concurrency != nil {
+			t.Concurrency = *upd.Concurrency
+		}
+		if upd.Model != nil {
+			t.Model = strings.TrimSpace(*upd.Model)
+		}
+		if upd.HasFallbackModels {
+			cleaned := make([]string, 0, len(upd.FallbackModels))
+			seen := map[string]bool{}
+			for _, m := range upd.FallbackModels {
+				m = strings.TrimSpace(m)
+				if m != "" && !seen[m] && m != t.Model {
+					seen[m] = true
+					cleaned = append(cleaned, m)
+				}
+			}
+			t.FallbackModels = cleaned
+		}
+		if upd.NoiseProfile != nil {
+			t.NoiseProfile = strings.TrimSpace(*upd.NoiseProfile)
+		}
+		if upd.CapabilityPolicy != nil {
+			t.CapabilityPolicy = strings.ToLower(strings.TrimSpace(*upd.CapabilityPolicy))
+		}
+		if upd.NoYieldMinutes != nil {
+			prev := t.NoYieldMinutes
+			t.NoYieldMinutes = *upd.NoYieldMinutes
+			if prev == 0 && t.NoYieldMinutes > 0 {
+				live := t.ActiveSeconds
+				if t.RunStartedAt != nil {
+					if d := int64(time.Since(*t.RunStartedAt).Seconds()); d > 0 {
+						live += d
+					}
+				}
+				t.NoYieldBaselineSeconds = live
+			}
+		}
+		if upd.NoYieldMinSeverity != nil {
+			t.NoYieldMinSeverity = strings.ToLower(strings.TrimSpace(*upd.NoYieldMinSeverity))
+		}
+		if upd.ProxyMode != nil {
+			mode := strings.ToLower(strings.TrimSpace(*upd.ProxyMode))
+			if mode == "inherit" {
+				mode = ""
+			}
+			t.ProxyMode = mode
+			if mode == "" || mode == "direct" {
+				t.ProxyPolicy = nil
+			} else if upd.ProxyPolicy != nil {
+				cp := *upd.ProxyPolicy
+				cp.Mode = mode
+				t.ProxyPolicy = &cp
+			}
+		} else if upd.ProxyPolicy != nil && (t.ProxyMode == "fixed" || t.ProxyMode == "pool") {
+			cp := *upd.ProxyPolicy
+			cp.Mode = t.ProxyMode
+			t.ProxyPolicy = &cp
+		}
+		return t.Validate()
+	})
+}
+
 func (e *Engine) startWithReopen(id, executor string, revision int64, automatic, reopen bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -57,7 +238,7 @@ func (e *Engine) startWithReopen(id, executor string, revision int64, automatic,
 	if err != nil {
 		return err
 	}
-	if current.Revision != revision || current.Archived || Active(current.Status) || current.Status == "completed" || current.Status == "cancelled" && !reopen || reopen && current.Status != "cancelled" {
+	if current.Revision != revision || current.Archived || Active(current.Status) || current.Status == "completed" || isStoppedStatus(current.Status) && !reopen || reopen && !isStoppedStatus(current.Status) {
 		return ErrConflict
 	}
 	if automatic && current.Status != "recovering" && current.Status != "waiting_retry" && current.Status != "waiting_progress" {
@@ -81,7 +262,7 @@ func (e *Engine) startWithReopen(id, executor string, revision int64, automatic,
 		if t.Archived {
 			return fmt.Errorf("请先恢复归档，再开始任务")
 		}
-		if t.Revision != revision || Active(t.Status) || t.Status == "completed" || t.Status == "cancelled" && !reopen || reopen && t.Status != "cancelled" {
+		if t.Revision != revision || Active(t.Status) || t.Status == "completed" || isStoppedStatus(t.Status) && !reopen || reopen && !isStoppedStatus(t.Status) {
 			return ErrConflict
 		}
 		if automatic && t.Status != "recovering" && t.Status != "waiting_retry" && t.Status != "waiting_progress" {
@@ -134,6 +315,9 @@ func (e *Engine) startWithReopen(id, executor string, revision int64, automatic,
 		t.ExecutorID = executor
 		now := time.Now().UTC()
 		t.RunStartedAt = &now
+		if reopen {
+			t.NoYieldBaselineSeconds = t.ActiveSeconds
+		}
 		t.RestartPending = false
 		t.NextWake = nil
 		return nil
@@ -238,7 +422,7 @@ func (e *Engine) SetArchived(id string, revision int64, archived bool) error {
 			}
 			now := time.Now().UTC()
 			t.ArchivedAt = &now
-			if t.Status != "draft" && t.Status != "completed" && t.Status != "cancelled" {
+			if t.Status != "draft" && t.Status != "completed" && t.Status != "cancelled" && t.Status != "stopped_no_yield" {
 				t.Status = "paused"
 				if t.Question != "" {
 					t.Status = "waiting_input"
@@ -359,6 +543,12 @@ func (e *Engine) run(parent context.Context, id string) {
 		}
 		if ctx.Err() != nil || t.Status != "running" {
 			return
+		}
+		if t.NoYieldMinutes > 0 && len(workers) == 0 && !planning && !reviewing && !decomposing {
+			stoppedNoYield, checkErr := e.Store.CheckAndApplyNoYieldStop(id)
+			if checkErr == nil && stoppedNoYield {
+				return
+			}
 		}
 		if hasAssetSyncer && !planning && !reviewing && !decomposing {
 			if err := assetSyncer.SyncAssets(t); err != nil {

@@ -54,6 +54,9 @@ func configureSQLitePragmas(db *sql.DB) error {
 // DB 数据库连接
 type DB struct {
 	*sql.DB
+	dbPath                   string
+	ephemeralSecretKey       []byte
+	secretKeyMu              sync.Mutex
 	logger                   *zap.Logger
 	conversationArtifactsDir string
 	agentPlantaskBaseDir     string // skills_dir + plantask_rel_dir (per-conversation subdirs)
@@ -148,6 +151,7 @@ func NewDB(dbPath string, logger *zap.Logger) (*DB, error) {
 
 	database := &DB{
 		DB:     db,
+		dbPath: dbPath,
 		logger: logger,
 	}
 	// Keep conversation-scoped artifacts near database files, so cleanup can follow conversation lifecycle.
@@ -198,6 +202,14 @@ func (db *DB) SetChatUploadsDir(dir string) {
 		return
 	}
 	db.chatUploadsDir = strings.TrimSpace(dir)
+}
+
+// DBPath returns the configured SQLite database path (empty or :memory: for in-memory instances).
+func (db *DB) DBPath() string {
+	if db == nil {
+		return ""
+	}
+	return db.dbPath
 }
 
 // initTables 初始化数据库表

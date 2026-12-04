@@ -21,8 +21,10 @@ const (
 	MaxMessageLength = 4096
 
 	// The named group keeps surrounding boundary punctuation out of the reminder.
-	governmentDomainPattern = `(?i)(?:^|[^\p{L}\p{M}\p{N}_.-])(?P<match>(?:(?:[\p{L}\p{M}\p{N}_*-]+\.)+gov(?:\.[\p{L}\p{M}\p{N}_*-]+)*|gov(?:\.[\p{L}\p{M}\p{N}_*-]+)+|\.gov(?:\.[\p{L}\p{M}\p{N}_*-]+)*)\.?)(?:$|[^\p{L}\p{M}\p{N}_.-])`
-	defaultMessage          = "识别到 {match}，工具调用已被安全规则「{rule}」拦截，请检查目标与授权范围后再试。"
+	governmentDomainPattern    = `(?i)(?:^|[^\p{L}\p{M}\p{N}_.-])(?P<match>(?:(?:[\p{L}\p{M}\p{N}_*-]+\.)+gov(?:\.[\p{L}\p{M}\p{N}_*-]+)*|gov(?:\.[\p{L}\p{M}\p{N}_*-]+)+|\.gov(?:\.[\p{L}\p{M}\p{N}_*-]+)*)\.?)(?:$|[^\p{L}\p{M}\p{N}_.-])`
+	educationDomainPattern     = `(?i)(?:^|[^\p{L}\p{M}\p{N}_.-])(?P<match>(?:(?:[\p{L}\p{M}\p{N}_*-]+\.)+edu(?:\.[\p{L}\p{M}\p{N}_*-]+)*|edu(?:\.[\p{L}\p{M}\p{N}_*-]+)+|\.edu(?:\.[\p{L}\p{M}\p{N}_*-]+)*)\.?)(?:$|[^\p{L}\p{M}\p{N}_.-])`
+	destructiveHTTPPathPattern = `(?i)https?://[^\s"'<>?#]+(?P<match>/(?:delete|del|remove|unlink|erase|destroy))(?:[/?#&"'\s]|$)`
+	defaultMessage             = "识别到 {match}，工具调用已被安全规则「{rule}」拦截，请检查目标与授权范围后再试。"
 )
 
 type Config struct {
@@ -62,13 +64,29 @@ type Policy struct {
 func DefaultConfig() Config {
 	return Config{
 		Enabled: true,
-		Rules: []Rule{{
-			ID:      "government-domains",
-			Name:    "政府网站保护",
-			Enabled: true,
-			Pattern: governmentDomainPattern,
-			Message: "识别到 {match}，禁止攻击政府网站。请检查目标与授权范围，并更换为已获授权的非政府目标。",
-		}},
+		Rules: []Rule{
+			{
+				ID:      "government-domains",
+				Name:    "政府网站保护",
+				Enabled: true,
+				Pattern: governmentDomainPattern,
+				Message: "识别到 {match}，禁止攻击政府网站。请检查目标与授权范围，并更换为已获授权的非政府目标。",
+			},
+			{
+				ID:      "education-domains",
+				Name:    "教育与高校网站保护",
+				Enabled: true,
+				Pattern: educationDomainPattern,
+				Message: "识别到 {match}，默认拦截教育网及高校站点测试。如已获书面授权，可在「工具守卫」设置中调整规则。",
+			},
+			{
+				ID:      "destructive-http-paths",
+				Name:    "删除类接口路径保护",
+				Enabled: true,
+				Pattern: destructiveHTTPPathPattern,
+				Message: "识别到疑似删除类接口路径 {match}，已拦截该请求以防误删目标业务数据（可在「工具守卫」设置中按需放行）。",
+			},
+		},
 	}
 }
 

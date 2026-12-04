@@ -135,7 +135,7 @@ func (s *Store) change(id, step, kind, message string, version *int64, fn func(*
 		if err = syncGraph(tx, &t, step, kind, message, eventID); err != nil {
 			return err
 		}
-		if strings.HasPrefix(kind, "intent_") || kind == "guidance" {
+		if strings.HasPrefix(kind, "intent_") || kind == "guidance" || kind == "reopened" || kind == "runtime_config" {
 			if err = Signal(tx, id); err != nil {
 				return err
 			}
@@ -321,6 +321,106 @@ func accountTime(t *Task) {
 		}
 	}
 	t.RunStartedAt = nil
+}
+
+func minSeverityRank(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "low":
+		return 1
+	default:
+		return 2
+	}
+}
+
+// CheckAndApplyNoYieldStop atomically checks inside a single SQLite write transaction
+// whether active runtime exceeded NoYieldMinutes without producing any distinct finding
+// at or above NoYieldMinSeverity.
+func (s *Store) CheckAndApplyNoYieldStop(id string) (bool, error) {
+	stopped := false
+	satisfied := false
+	err := s.change(id, "", "", "", nil, func(tx *sql.Tx, t *Task) error {
+		if t.Status != "running" || t.NoYieldMinutes <= 0 {
+			return ErrConflict
+		}
+		totalActive := t.ActiveSeconds
+		if t.RunStartedAt != nil {
+			if d := int64(time.Since(*t.RunStartedAt).Seconds()); d > 0 {
+				totalActive += d
+			}
+		}
+		if totalActive-t.NoYieldBaselineSeconds < int64(t.NoYieldMinutes)*60 {
+			return ErrConflict
+		}
+		minSev := strings.ToLower(strings.TrimSpace(t.NoYieldMinSeverity))
+		if minSev == "" {
+			minSev = "medium"
+		}
+		rank := minSeverityRank(minSev)
+		rows, qErr := tx.Query(`SELECT v.id, COALESCE(v.case_id,''), v.severity
+			FROM vulnerabilities v JOIN vulnerability_assessment_sources src ON src.vulnerability_id=v.id
+			WHERE src.assessment_id=? AND v.status NOT IN ('false_positive','ignored') AND v.manually_archived=0`, id)
+		if qErr != nil {
+			return qErr
+		}
+		distinct := map[string]bool{}
+		for rows.Next() {
+			var vid, cid, sev string
+			if err := rows.Scan(&vid, &cid, &sev); err != nil {
+				rows.Close()
+				return err
+			}
+			var r int
+			switch strings.ToLower(strings.TrimSpace(sev)) {
+			case "critical":
+				r = 4
+			case "high":
+				r = 3
+			case "medium":
+				r = 2
+			case "low":
+				r = 1
+			}
+			if r >= rank {
+				key := "row:" + vid
+				if cid != "" {
+					key = "case:" + cid
+				}
+				distinct[key] = true
+			}
+		}
+		rows.Close()
+		if len(distinct) > 0 {
+			t.NoYieldBaselineSeconds = totalActive
+			satisfied = true
+			return nil
+		}
+		accountTime(t)
+		t.Status = "stopped_no_yield"
+		msg := fmt.Sprintf("无成果止损：有效运行满 %d 分钟且尚未产出 %s 及以上独立漏洞，已自动收尾保存全部探索图与证据（可随时继续或补充目标重开）。", t.NoYieldMinutes, minSev)
+		t.Summary = msg
+		t.RestartPending = false
+		t.NextWake = nil
+		now := time.Now().UTC()
+		event, insErr := tx.Exec(`INSERT INTO deep_assessment_events(task_id,step_id,kind,message,created_at) VALUES(?,?,?,?,?)`, id, "", "stopped_no_yield", msg, now)
+		if insErr != nil {
+			return insErr
+		}
+		eid, _ := event.LastInsertId()
+		if syncErr := syncGraph(tx, t, "", "stopped_no_yield", msg, eid); syncErr != nil {
+			return syncErr
+		}
+		stopped = true
+		return nil
+	})
+	if errors.Is(err, ErrConflict) {
+		return false, nil
+	}
+	_ = satisfied
+	return stopped, err
 }
 
 // Upgrade old saved budgets to continuous tasks without starting paused work.

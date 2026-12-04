@@ -66,6 +66,12 @@ const (
 	ToolBatchTaskUpdate          = "batch_task_update_task"
 	ToolBatchTaskRemove          = "batch_task_remove_task"
 
+	// 深度测评协同与复盘工具（主对话与 MCP 编排）
+	ToolDeepAssessmentList   = "deep_assessment_list"
+	ToolDeepAssessmentReview = "deep_assessment_review"
+	ToolDeepAssessmentCreate = "deep_assessment_create"
+	ToolDeepAssessmentSteer  = "deep_assessment_steer"
+
 	// C2 工具集（合并同类项，8 个统一工具）
 	ToolC2Listener   = "c2_listener"    // 监听器管理（create/start/stop/list/get/update/delete）
 	ToolC2Session    = "c2_session"     // 会话管理（list/get/set_sleep/kill/delete）
@@ -125,6 +131,10 @@ func IsBuiltinTool(toolName string) bool {
 		ToolBatchTaskAdd,
 		ToolBatchTaskUpdate,
 		ToolBatchTaskRemove,
+		ToolDeepAssessmentList,
+		ToolDeepAssessmentReview,
+		ToolDeepAssessmentCreate,
+		ToolDeepAssessmentSteer,
 		// C2 工具
 		ToolC2Listener,
 		ToolC2Session,
@@ -188,6 +198,10 @@ func GetAllBuiltinTools() []string {
 		ToolBatchTaskAdd,
 		ToolBatchTaskUpdate,
 		ToolBatchTaskRemove,
+		ToolDeepAssessmentList,
+		ToolDeepAssessmentReview,
+		ToolDeepAssessmentCreate,
+		ToolDeepAssessmentSteer,
 		// C2 工具
 		ToolC2Listener,
 		ToolC2Session,

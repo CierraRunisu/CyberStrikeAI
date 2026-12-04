@@ -231,6 +231,15 @@ func (h *AgentHandler) ingestAssessmentSurface(actor assessmentAssetActor, t *de
 		}
 		hits, _ := deepassessment.ExtractSurface(content, seeds)
 		hits = deepassessment.WithoutExcluded(hits, h.assessmentExclusions(t))
+		if guard := h.taskExclusionGuard(t); !guard.Empty() {
+			filtered := hits[:0]
+			for _, hit := range hits {
+				if guard.CheckHostOrIP(hit.Domain) == nil && guard.CheckHostOrIP(hit.IP) == nil {
+					filtered = append(filtered, hit)
+				}
+			}
+			hits = filtered
+		}
 		created, err := h.resolveOrApplySurfaceHits(actor, t, tool, hits)
 		if err != nil {
 			return err

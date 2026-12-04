@@ -1,6 +1,7 @@
 package security
 
 import (
+	"context"
 	"encoding/json"
 	"os/exec"
 	"strings"
@@ -8,21 +9,21 @@ import (
 	"cyberstrike-ai/internal/config"
 )
 
-func (e *Executor) SetProxyConfig(cfg config.ProxyConfig) {
-	e.proxyMu.Lock()
-	defer e.proxyMu.Unlock()
-	e.proxyConfig = cfg
+type proxyOverrideKey struct{}
+
+// WithDynamicProxyOverride attaches a per-task/conversation HTTP proxy resolver
+// ("inherit"/"" | "direct" | "fixed" | "pool") without mutating global Executor config.
+func WithDynamicProxyOverride(ctx context.Context, fn func() (string, *config.ProxyConfig)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, proxyOverrideKey{}, fn)
 }
-func (e *Executor) proxySnapshot(tool string) string {
-	if tool != "http-framework-test" {
+
+func serializeProxyPolicy(policy config.ProxyConfig) string {
+	if policy.Mode == "" || policy.Mode == "manual" {
 		return ""
 	}
-	e.proxyMu.RLock()
-	defer e.proxyMu.RUnlock()
-	if e.proxyConfig.Mode == "" || e.proxyConfig.Mode == "manual" {
-		return ""
-	}
-	policy := e.proxyConfig
 	if policy.Mode == "fixed" {
 		policy.Pool, policy.Source = "", ""
 	} else {
@@ -30,6 +31,43 @@ func (e *Executor) proxySnapshot(tool string) string {
 	}
 	raw, _ := json.Marshal(policy)
 	return string(raw)
+}
+
+func (e *Executor) SetProxyConfig(cfg config.ProxyConfig) {
+	e.proxyMu.Lock()
+	defer e.proxyMu.Unlock()
+	e.proxyConfig = cfg
+}
+
+func (e *Executor) proxySnapshot(tool string) string {
+	if tool != "http-framework-test" {
+		return ""
+	}
+	e.proxyMu.RLock()
+	defer e.proxyMu.RUnlock()
+	return serializeProxyPolicy(e.proxyConfig)
+}
+
+func (e *Executor) proxySnapshotForContext(ctx context.Context, tool string) string {
+	if tool != "http-framework-test" {
+		return ""
+	}
+	if ctx != nil {
+		if fn, ok := ctx.Value(proxyOverrideKey{}).(func() (string, *config.ProxyConfig)); ok && fn != nil {
+			mode, cfg := fn()
+			switch strings.ToLower(strings.TrimSpace(mode)) {
+			case "direct":
+				return ""
+			case "fixed", "pool":
+				if cfg != nil {
+					cp := *cfg
+					cp.Mode = strings.ToLower(strings.TrimSpace(mode))
+					return serializeProxyPolicy(cp)
+				}
+			}
+		}
+	}
+	return e.proxySnapshot(tool)
 }
 func applyHTTPProxySnapshot(cmd *exec.Cmd, snapshot string) {
 	// Never mutate os.Environ or HTTP_PROXY: models and other tools are isolated.

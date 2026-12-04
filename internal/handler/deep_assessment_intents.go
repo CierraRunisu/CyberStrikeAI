@@ -253,6 +253,17 @@ func assessmentPhaseTools(phase string) []agentruntime.Tool {
 		{Name: "assessment_facts", Description: "Read immutable observed/inferred facts and their original receipt IDs. Inferred facts and Pi summaries are not proof. Paginated newest first.", Parameters: assessmentObject(map[string]any{"confidence": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}}), Annotations: map[string]bool{"readOnlyHint": true}},
 		{Name: "assessment_findings", Description: "Read this assessment's accessible registered findings for independent verification. A reported finding is not independently confirmed. Use finding_id to read reproduction/evidence/reviews.", Parameters: assessmentObject(map[string]any{"finding_id": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}}), Annotations: map[string]bool{"readOnlyHint": true}},
 		{Name: "assessment_coverage_ledger", Description: "Read the structured coverage ledger (records, outcome counts, decomposed goals/constraints, and remaining coverage gaps). Absent records never prove a target is clean.", Parameters: assessmentObject(map[string]any{}), Annotations: map[string]bool{"readOnlyHint": true}},
+		{Name: "assessment_hypotheses", Description: "Read the planner hypothesis ledger (open/closed hypotheses and close/reopen reasons). Closed hypotheses block duplicate variant intents unless reopened with new_evidence + reopen_reason.", Parameters: assessmentObject(map[string]any{"status": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}}), Annotations: map[string]bool{"readOnlyHint": true}},
+		{Name: "assessment_capabilities", Description: "Read the exploitation capability ledger (held/required/closed capabilities over target objects and verification status).", Parameters: assessmentObject(map[string]any{"status": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}}), Annotations: map[string]bool{"readOnlyHint": true}},
+	}
+	if worker {
+		defs = append(defs,
+			agentruntime.Tool{Name: "assessment_credentials", Description: "List masked test credentials configured for this assessment, or pass credential_id to retrieve the decrypted credential for authenticated/IDOR comparison testing. Never echo raw secrets into summaries.", Parameters: assessmentObject(map[string]any{"credential_id": assessmentString()}), Annotations: map[string]bool{"readOnlyHint": true}},
+		)
+	} else {
+		defs = append(defs,
+			agentruntime.Tool{Name: "assessment_credentials", Description: "List masked test credential roles/metadata configured for this assessment (secrets are hidden outside worker execution).", Parameters: assessmentObject(map[string]any{}), Annotations: map[string]bool{"readOnlyHint": true}},
+		)
 	}
 	if worker || reviewer {
 		defs = append(defs,
@@ -266,10 +277,16 @@ func assessmentPhaseTools(phase string) []agentruntime.Tool {
 	if planner {
 		defs = append(defs,
 			agentruntime.Tool{Name: "assessment_plan_notes", Description: "Read or update durable cross-round multi-step verification workflow notes for this assessment. Omit body to read; pass body and current revision to update optimistically (max 8000 chars). Notes do not replace the intent queue.", Parameters: assessmentObject(map[string]any{"body": assessmentString(), "revision": map[string]any{"type": "integer", "minimum": 0}})},
+			agentruntime.Tool{Name: "assessment_upsert_hypothesis", Description: "Create, update, close, or reopen a planner hypothesis. Closing requires close_reason (route/endpoint exhaustion claims require completed Discovery Gate artifacts). Reopening a closed hypothesis requires both new_evidence and reopen_reason.", Parameters: assessmentObject(map[string]any{"id": assessmentString(), "hypothesis": assessmentString(), "direction": assessmentString(), "status": map[string]any{"type": "string", "enum": []string{"open", "closed"}}, "close_reason": assessmentString(), "new_evidence": assessmentString(), "reopen_reason": assessmentString()})},
 		)
 	} else {
 		defs = append(defs,
 			agentruntime.Tool{Name: "assessment_plan_notes", Description: "Read the planner's cross-round verification workflow notes (read-only).", Parameters: assessmentObject(map[string]any{}), Annotations: map[string]bool{"readOnlyHint": true}},
+		)
+	}
+	if planner || worker {
+		defs = append(defs,
+			agentruntime.Tool{Name: "assessment_record_capability", Description: "Record an exploitation capability (held, required, or closed) in the capability ledger: holder + verb + object. Held capabilities require proving_ids (completed original receipt IDs, observed fact IDs, or finding IDs) with confidence=observed to become verified.", Parameters: assessmentObject(map[string]any{"id": assessmentString(), "status": map[string]any{"type": "string", "enum": []string{"held", "required", "closed"}}, "holder": assessmentString(), "verb": assessmentString(), "object": assessmentString(), "precondition": assessmentString(), "evidence_note": assessmentString(), "confidence": map[string]any{"type": "string", "enum": []string{"observed", "inferred"}}, "proving_ids": assessmentStrings(), "asset_ids": assessmentStrings(), "close_reason": assessmentString()}, "holder", "verb", "object", "evidence_note", "confidence")},
 		)
 	}
 	if worker {
@@ -277,7 +294,8 @@ func assessmentPhaseTools(phase string) []agentruntime.Tool {
 			agentruntime.Tool{Name: "assessment_anchor_assets", Description: "Link existing shared asset IDs to this assessment, without scanning. Create new assets with the existing create_asset tool first.", Parameters: assessmentObject(map[string]any{"asset_ids": assessmentStrings()}, "asset_ids")},
 			agentruntime.Tool{Name: "assessment_fact", Description: "Persist an observed or inferred fact. Observed requires successful original receipts from THIS intent; inferred requires source nodes or receipts. Pass optional criteria (1..N) to automatically bind this fact to matching acceptance item(s). Facts are immutable and wake the planner.", Parameters: assessmentObject(map[string]any{"confidence": map[string]any{"type": "string", "enum": []string{"observed", "inferred"}}, "summary": assessmentString(), "body": assessmentString(), "evidence": assessmentStrings(), "asset_ids": assessmentStrings(), "source_ids": assessmentStrings(), "criteria": assessmentInts()}, "confidence", "summary", "body")},
 			agentruntime.Tool{Name: "assessment_endpoint", Description: "Register an observed endpoint under a linked shared asset. Requires asset:write. Store the HTTP method and relative path only, without query values/tokens; no network execution.", Parameters: assessmentObject(map[string]any{"asset_id": assessmentString(), "method": assessmentString(), "path": assessmentString(), "title": assessmentString(), "evidence": assessmentStrings()}, "asset_id", "method", "path", "evidence")},
-			agentruntime.Tool{Name: "record_coverage", Description: "Record tested coverage for one surface and risk_area (prefer standard IDs from lookup_security_taxonomy such as WSTG-ATHZ-02 or CWE-89), including negative outcomes. no_issue_found requires an original receipt ID or observed fact ID in evidence; ruled_out and not_applicable require reason.", Parameters: assessmentObject(map[string]any{"surface": assessmentString(), "risk_area": assessmentString(), "outcome": map[string]any{"type": "string", "enum": []string{"reported", "no_issue_found", "ruled_out", "not_applicable", "needs_follow_up"}}, "evidence": assessmentString(), "reason": assessmentString()}, "surface", "risk_area", "outcome")},
+			agentruntime.Tool{Name: "record_coverage", Description: "Record tested coverage for one surface and risk_area (prefer standard IDs from lookup_security_taxonomy such as WSTG-ATHZ-02 or CWE-89), including negative outcomes. no_issue_found requires an original receipt ID or observed fact ID in evidence; ruled_out and not_applicable require reason. Route/endpoint discovery exhaustion requires assessment_record_discovery first.", Parameters: assessmentObject(map[string]any{"surface": assessmentString(), "risk_area": assessmentString(), "outcome": map[string]any{"type": "string", "enum": []string{"reported", "no_issue_found", "ruled_out", "not_applicable", "needs_follow_up"}}, "evidence": assessmentString(), "reason": assessmentString()}, "surface", "risk_area", "outcome")},
+			agentruntime.Tool{Name: "assessment_record_discovery", Description: "Record the 5-part Discovery Gate artifact for a target surface before declaring route/endpoint space exhausted: (a) wordlist + entries_tested>=50 + evidence_receipt_id, (b) nested_paths, (c) parameters_tested, (d) method_matrix (>=2 HTTP methods), (e) static_docs_js.", Parameters: assessmentObject(map[string]any{"surface": assessmentString(), "wordlist": assessmentString(), "entries_tested": map[string]any{"type": "integer", "minimum": 0}, "nested_paths": assessmentStrings(), "parameters_tested": assessmentStrings(), "method_matrix": assessmentStrings(), "static_docs_js": assessmentStrings(), "evidence_receipt_id": assessmentString()}, "surface", "wordlist", "entries_tested", "evidence_receipt_id")},
 			agentruntime.Tool{Name: "assessment_review_finding", Description: "Record an independent actual reproduction verdict for an existing finding. Requires vulnerability:read/write; this intent must differ from the reporting intent, with its own original successful receipts. Reading/rephrasing a report is not a retest. refuted requires the five counterevidence fields plus a reachable benign control whose vulnerable mechanism no longer works. A single failed request, missing login or WAF block can only be inconclusive (set blocked_by). Older calls may omit the new fields except for refuted.", Parameters: assessmentObject(map[string]any{"finding_id": assessmentString(), "verdict": map[string]any{"type": "string", "enum": []string{"confirmed", "refuted", "inconclusive"}}, "reason": assessmentString(), "evidence": assessmentStrings(), "reachability": assessmentString(), "preconditions": assessmentString(), "reproducibility": assessmentString(), "scope": assessmentString(), "impact": assessmentString(), "control_reachable": map[string]any{"type": "boolean"}, "mechanism_invalid": map[string]any{"type": "boolean"}, "blocked_by": map[string]any{"type": "string", "enum": []string{"waf", "missing_login", "single_failure"}}}, "finding_id", "verdict", "reason", "evidence")},
 		)
 	}
@@ -290,7 +308,10 @@ func assessmentPhaseTools(phase string) []agentruntime.Tool {
 }
 func assessmentIntentTool(name string) bool {
 	switch name {
-	case "assessment_intents", "assessment_assets", "assessment_facts", "assessment_findings", "assessment_coverage_ledger", "assessment_acceptance", "assessment_plan_notes", "assessment_anchor_assets", "assessment_fact", "assessment_endpoint", "record_coverage", "assessment_review_finding":
+	case "assessment_intents", "assessment_assets", "assessment_facts", "assessment_findings", "assessment_coverage_ledger",
+		"assessment_hypotheses", "assessment_capabilities", "assessment_upsert_hypothesis", "assessment_record_capability", "assessment_record_discovery",
+		"assessment_credentials",
+		"assessment_acceptance", "assessment_plan_notes", "assessment_anchor_assets", "assessment_fact", "assessment_endpoint", "record_coverage", "assessment_review_finding":
 		return true
 	}
 	return false
@@ -325,6 +346,75 @@ func (r *deepAssessmentRuntime) intentOperation(t *deepassessment.Task, step str
 		return store.Facts(t.ID, str("confidence"), offset)
 	case "assessment_coverage_ledger":
 		return store.Coverage(t.ID)
+	case "assessment_credentials":
+		cid := strings.TrimSpace(str("credential_id"))
+		if cid == "" || step == "" || step == "planner" || step == "reviewer" {
+			if cid != "" {
+				return nil, fmt.Errorf("credential secret retrieval is restricted to active worker intents")
+			}
+			items, err := store.ListCredentials(t.ID)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"credentials": items}, nil
+		}
+		return store.RevealCredentialForWorker(t.ID, cid)
+	case "assessment_hypotheses":
+		list, err := store.ListHypotheses(t.ID, str("status"), offset, 20)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"hypotheses": list, "next_offset": offset + len(list), "has_more": len(list) == 20}, nil
+	case "assessment_capabilities":
+		list, err := store.ListCapabilities(t.ID, str("status"), offset, 20)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"capabilities": list, "next_offset": offset + len(list), "has_more": len(list) == 20}, nil
+	case "assessment_upsert_hypothesis":
+		if step != "planner" {
+			return nil, fmt.Errorf("assessment_upsert_hypothesis is restricted to the planner")
+		}
+		return store.UpsertHypothesis(t.ID, deepassessment.HypothesisInput{
+			ID:           str("id"),
+			Hypothesis:   str("hypothesis"),
+			Direction:    str("direction"),
+			Status:       str("status"),
+			CloseReason:  str("close_reason"),
+			NewEvidence:  str("new_evidence"),
+			ReopenReason: str("reopen_reason"),
+		})
+	case "assessment_record_capability":
+		if step == "reviewer" {
+			return nil, fmt.Errorf("assessment_record_capability is restricted to planner or worker")
+		}
+		return store.RecordCapability(t.ID, step, deepassessment.CapabilityInput{
+			ID:           str("id"),
+			Status:       str("status"),
+			Holder:       str("holder"),
+			Verb:         str("verb"),
+			Object:       str("object"),
+			Precondition: str("precondition"),
+			EvidenceNote: str("evidence_note"),
+			Confidence:   str("confidence"),
+			ProvingIDs:   intentStringList(args["proving_ids"]),
+			AssetIDs:     intentStringList(args["asset_ids"]),
+			CloseReason:  str("close_reason"),
+		})
+	case "assessment_record_discovery":
+		if step == "" || step == "planner" || step == "reviewer" {
+			return nil, fmt.Errorf("assessment_record_discovery requires an active worker intent")
+		}
+		return store.SaveDiscoveryArtifact(t.ID, step, deepassessment.DiscoveryArtifact{
+			Surface:           str("surface"),
+			Wordlist:          str("wordlist"),
+			EntriesTested:     intentInt(args["entries_tested"]),
+			NestedPaths:       intentStringList(args["nested_paths"]),
+			ParametersTested:  intentStringList(args["parameters_tested"]),
+			MethodMatrix:      intentStringList(args["method_matrix"]),
+			StaticDocsJS:      intentStringList(args["static_docs_js"]),
+			EvidenceReceiptID: str("evidence_receipt_id"),
+		})
 	case "assessment_acceptance":
 		current, err := store.Get(t.ID)
 		if err != nil {
@@ -523,8 +613,12 @@ func (r *deepAssessmentRuntime) validateIntentAssets(t *deepassessment.Task, ste
 	if err != nil {
 		return err
 	}
+	guard := r.h.taskExclusionGuard(t)
 	for i := range steps {
 		st := &steps[i]
+		if v := guard.CheckText(st.Title + "\n" + st.Instruction); v != nil {
+			return v
+		}
 		for _, source := range st.Sources {
 			if strings.HasPrefix(source, "finding:") && (!p.HasPermission("vulnerability:read") || !r.h.db.UserCanAccessResource(p.UserID, p.ScopeFor("vulnerability:read"), "vulnerability", findingNodeID(source))) {
 				return fmt.Errorf("无权引用该漏洞")
@@ -557,6 +651,11 @@ func (r *deepAssessmentRuntime) validateIntentAssets(t *deepassessment.Task, ste
 			if getErr == nil {
 				if t.ProjectID != "" && a.ProjectID != t.ProjectID {
 					return fmt.Errorf("资产不属于测评关联项目")
+				}
+				for _, cand := range []string{a.Domain, a.Host, a.IP} {
+					if v := guard.CheckHostOrIP(cand); v != nil {
+						return v
+					}
 				}
 				addResolved(a.ID)
 				continue

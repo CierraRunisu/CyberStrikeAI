@@ -9,6 +9,7 @@ import { modelChannelOptions, selectedModelChannelName } from '../../lib/model-c
 import { useResource } from '../../components/hooks';
 import { Drawer, ErrorBanner, toastError, toastSuccess } from '../../components/ui';
 import ProjectFormModal from '../projects/project-form';
+import { CAPABILITY_POLICY_OPTIONS, NO_YIELD_SEVERITY_OPTIONS, PROXY_MODE_OPTIONS } from './RuntimeConfigDrawers';
 
 const HITL_OPTIONS = [
     { value: '', label: '系统默认' },
@@ -126,6 +127,7 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
     const [saving, setSaving] = useState(false);
     const [projectFormOpen, setProjectFormOpen] = useState(false);
     const [projectId, setProjectId] = useState('');
+    const [proxyMode, setProxyMode] = useState('inherit');
     const busy = saving || projectFormOpen;
 
     const loadOptions = useCallback(() => {
@@ -150,6 +152,13 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
         if (busy) return;
         setSaving(true);
         try {
+            const pMode = values.proxy_mode || 'inherit';
+            let proxyPolicy = undefined;
+            if (pMode === 'fixed') {
+                proxyPolicy = { mode: 'fixed', proxy_url: String(values.proxy_url || '').trim() };
+            } else if (pMode === 'pool') {
+                proxyPolicy = { mode: 'pool', proxy_pool: String(values.proxy_pool || '').trim(), strategy: 'round_robin' };
+            }
             const body = {
                 name: String(values.name || '').trim(),
                 objective: String(values.objective || '').trim(),
@@ -158,8 +167,14 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
                 project_id: values.project_id || '',
                 role: values.role || '',
                 model: values.model || '',
+                fallback_models: Array.isArray(values.fallback_models) ? values.fallback_models : [],
                 hitl_policy: values.hitl_policy || '',
                 noise_profile: values.noise_profile || '',
+                capability_policy: values.capability_policy || 'shadow',
+                no_yield_minutes: Math.max(0, Number(values.no_yield_minutes) || 0),
+                no_yield_min_severity: values.no_yield_min_severity || 'medium',
+                proxy_mode: pMode,
+                proxy_policy: proxyPolicy,
                 concurrency: Number(values.concurrency) || 2,
                 auto_resume: values.auto_resume !== false
             };
@@ -225,7 +240,7 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
                 <Form
                     id={formId}
                     getFormApi={instance => { formApi.current = instance; }}
-                    initValues={{ concurrency: 2, auto_resume: true, hitl_policy: '', noise_profile: '', role: '' }}
+                    initValues={{ concurrency: 2, auto_resume: true, hitl_policy: '', noise_profile: '', capability_policy: 'shadow', proxy_mode: 'inherit', no_yield_minutes: 0, no_yield_min_severity: 'medium', role: '' }}
                     labelPosition="top"
                     autoScrollToError
                     onSubmit={submit}
@@ -301,9 +316,17 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
                         {projectId && <ProjectAssetScope key={projectId} projectId={projectId} />}
                         <Form.InputNumber
                             field="concurrency"
-                            label={t('deepAssessments.concurrency', null, '并行步骤')}
+                            label={t('deepAssessments.concurrency', null, '并行步骤（1–16）')}
                             min={1}
-                            max={4}
+                            max={16}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.Select
+                            field="fallback_models"
+                            label="安全拒答/配额备用模型链（选填）"
+                            multiple
+                            optionList={models}
+                            placeholder="主模型拒答或超额时自动按序降级"
                             style={{ width: '100%' }}
                         />
                     </div>
@@ -320,7 +343,50 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
                             optionList={NOISE_PROFILE_OPTIONS}
                             style={{ width: '100%' }}
                         />
+                        <Form.Select
+                            field="capability_policy"
+                            label="利用能力账本门禁"
+                            optionList={CAPABILITY_POLICY_OPTIONS}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.Select
+                            field="proxy_mode"
+                            label="任务 HTTP 出口代理"
+                            optionList={PROXY_MODE_OPTIONS}
+                            onChange={v => setProxyMode(v || 'inherit')}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.InputNumber
+                            field="no_yield_minutes"
+                            label="无成果止损（分钟，0 关闭）"
+                            min={0}
+                            max={10080}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.Select
+                            field="no_yield_min_severity"
+                            label="止损达标最低等级"
+                            optionList={NO_YIELD_SEVERITY_OPTIONS}
+                            style={{ width: '100%' }}
+                        />
                     </div>
+                    {proxyMode === 'fixed' ? (
+                        <Form.Input
+                            field="proxy_url"
+                            label="固定代理地址"
+                            placeholder="例如 http://127.0.0.1:8080 或 socks5://127.0.0.1:1080"
+                            rules={[{ required: true, message: '请填写代理地址' }]}
+                        />
+                    ) : null}
+                    {proxyMode === 'pool' ? (
+                        <Form.TextArea
+                            field="proxy_pool"
+                            label="任务独立代理池（每行一个代理端点）"
+                            rows={2}
+                            placeholder={'http://127.0.0.1:8081\nsocks5://127.0.0.1:1080'}
+                            rules={[{ required: true, message: '请至少填写一个代理节点' }]}
+                        />
+                    ) : null}
                     <Form.Switch
                         field="auto_resume"
                         label={t('deepAssessments.autoResume', null, '服务重启后自动恢复结果明确的步骤')}
