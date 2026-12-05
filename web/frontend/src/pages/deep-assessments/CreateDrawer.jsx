@@ -115,7 +115,7 @@ function ProjectAssetScope({ projectId }) {
     );
 }
 
-export default function CreateAssessmentDrawer({ visible, onCancel, onCreated }) {
+export default function CreateAssessmentDrawer({ visible, initialProjectId = '', onCancel, onCreated }) {
     const t = useT();
     const title = t('deepAssessments.create', null, '新建测评');
     const { hasPermission } = useAuth();
@@ -133,11 +133,11 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
     const loadOptions = useCallback(() => {
         setOptions(null);
         setError(null);
-        setProjectId('');
+        setProjectId(initialProjectId || '');
         api.get('/deep-assessments/options')
             .then(data => setOptions(data || {}))
             .catch(err => setError(err));
-    }, []);
+    }, [initialProjectId]);
 
     useEffect(() => {
         if (!visible) return;
@@ -240,7 +240,7 @@ export default function CreateAssessmentDrawer({ visible, onCancel, onCreated })
                 <Form
                     id={formId}
                     getFormApi={instance => { formApi.current = instance; }}
-                    initValues={{ concurrency: 2, auto_resume: true, hitl_policy: '', noise_profile: '', capability_policy: 'shadow', proxy_mode: 'inherit', no_yield_minutes: 0, no_yield_min_severity: 'medium', role: '' }}
+                    initValues={{ concurrency: 2, auto_resume: true, hitl_policy: '', noise_profile: '', capability_policy: 'shadow', proxy_mode: 'inherit', no_yield_minutes: 0, no_yield_min_severity: 'medium', role: '', project_id: initialProjectId || '' }}
                     labelPosition="top"
                     autoScrollToError
                     onSubmit={submit}

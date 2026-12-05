@@ -17,6 +17,21 @@ const (
 	ToolDeleteAsset       = "delete_asset"
 	ToolCompleteAssetScan = "complete_asset_scan"
 
+	// 外部 ASM 统一适配工具（ARL / XingRin / ScopeSentry）及资产/漏洞入库联动
+	ToolASMListResources         = "asm_list_resources"
+	ToolASMTestConnection        = "asm_test_connection"
+	ToolASMGetTaskProfile        = "asm_get_task_profile"
+	ToolASMListTaskOptions       = "asm_list_task_options"
+	ToolASMCreateTemplate        = "asm_create_template"
+	ToolASMCreateTask            = "asm_create_task"
+	ToolASMListTasks             = "asm_list_tasks"
+	ToolASMGetTask               = "asm_get_task"
+	ToolASMListAssets            = "asm_list_assets"
+	ToolASMStopTask              = "asm_stop_task"
+	ToolASMManageTask            = "asm_manage_task"
+	ToolASMImportAssets          = "asm_import_assets"
+	ToolASMImportVulnerabilities = "asm_import_vulnerabilities"
+
 	// 项目黑板（事实）工具
 	ToolUpsertProjectFact    = "upsert_project_fact"
 	ToolGetProjectFact       = "get_project_fact"
@@ -96,6 +111,19 @@ func IsBuiltinTool(toolName string) bool {
 		ToolUpdateAsset,
 		ToolDeleteAsset,
 		ToolCompleteAssetScan,
+		ToolASMListResources,
+		ToolASMTestConnection,
+		ToolASMGetTaskProfile,
+		ToolASMListTaskOptions,
+		ToolASMCreateTemplate,
+		ToolASMCreateTask,
+		ToolASMListTasks,
+		ToolASMGetTask,
+		ToolASMListAssets,
+		ToolASMStopTask,
+		ToolASMManageTask,
+		ToolASMImportAssets,
+		ToolASMImportVulnerabilities,
 		ToolUpsertProjectFact,
 		ToolGetProjectFact,
 		ToolListProjectFacts,
@@ -163,6 +191,19 @@ func GetAllBuiltinTools() []string {
 		ToolUpdateAsset,
 		ToolDeleteAsset,
 		ToolCompleteAssetScan,
+		ToolASMListResources,
+		ToolASMTestConnection,
+		ToolASMGetTaskProfile,
+		ToolASMListTaskOptions,
+		ToolASMCreateTemplate,
+		ToolASMCreateTask,
+		ToolASMListTasks,
+		ToolASMGetTask,
+		ToolASMListAssets,
+		ToolASMStopTask,
+		ToolASMManageTask,
+		ToolASMImportAssets,
+		ToolASMImportVulnerabilities,
 		ToolUpsertProjectFact,
 		ToolGetProjectFact,
 		ToolListProjectFacts,

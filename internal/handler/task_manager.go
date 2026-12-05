@@ -299,6 +299,27 @@ func (m *AgentTaskManager) BindAgentTurnLoopInterrupt(conversationID string, pus
 	}
 }
 
+// PushAgentTurnLoopSafePoint injects a deferred system prompt into an active Pi session
+// at its next tool/turn safe point without cancelling the foreground run.
+func (m *AgentTaskManager) PushAgentTurnLoopSafePoint(conversationID, prompt string) bool {
+	conversationID = strings.TrimSpace(conversationID)
+	prompt = strings.TrimSpace(prompt)
+	if m == nil || conversationID == "" || prompt == "" {
+		return false
+	}
+	m.mu.RLock()
+	t := m.tasks[conversationID]
+	var push func(string) bool
+	if t != nil && t.Status == "running" && !t.cancelRequested && t.finishing == nil {
+		push = t.agentTurnLoopInterrupt
+	}
+	m.mu.RUnlock()
+	if push == nil {
+		return false
+	}
+	return push(prompt)
+}
+
 // ActiveMCPExecutionID 返回当前会话进行中的工具 executionId，无则空串。
 func (m *AgentTaskManager) ActiveMCPExecutionID(conversationID string) string {
 	conversationID = strings.TrimSpace(conversationID)
@@ -330,6 +351,7 @@ type CompletedTask struct {
 type AgentTaskManager struct {
 	mu               sync.RWMutex
 	tasks            map[string]*AgentTask
+	idleWaiters      map[string][]chan struct{}
 	completedTasks   []*CompletedTask // 最近完成的任务历史
 	maxHistorySize   int              // 最大历史记录数
 	historyRetention time.Duration    // 历史记录保留时间
@@ -354,6 +376,7 @@ const (
 func NewAgentTaskManager() *AgentTaskManager {
 	m := &AgentTaskManager{
 		tasks:            make(map[string]*AgentTask),
+		idleWaiters:      make(map[string][]chan struct{}),
 		shutdown:         make(chan struct{}),
 		completedTasks:   make([]*CompletedTask, 0),
 		maxHistorySize:   50,             // 最多保留50条历史记录
@@ -446,6 +469,11 @@ func (m *AgentTaskManager) cleanupStuckCancelling() {
 
 // StartTask 注册并开始一个新的任务
 func (m *AgentTaskManager) StartTask(conversationID, message string, cancel context.CancelCauseFunc) (*AgentTask, error) {
+	return m.StartTaskAt(conversationID, message, cancel, time.Time{})
+}
+
+// StartTaskAt 注册并开始一个新任务，允许保留逻辑起始时间（如 ASM 异步续跑）。
+func (m *AgentTaskManager) StartTaskAt(conversationID, message string, cancel context.CancelCauseFunc, startedAt time.Time) (*AgentTask, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -455,13 +483,16 @@ func (m *AgentTaskManager) StartTask(conversationID, message string, cancel cont
 	if _, exists := m.tasks[conversationID]; exists {
 		return nil, ErrTaskAlreadyRunning
 	}
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
 
 	scope := security.NewProcessScope()
 	task := &AgentTask{
 		RunID: scope.ID, processes: scope, workers: runlease.New(),
 		ConversationID: conversationID,
 		Message:        message,
-		StartedAt:      time.Now(),
+		StartedAt:      startedAt,
 		Status:         "running",
 		cancel: func(err error) {
 			if cancel != nil {
@@ -473,6 +504,39 @@ func (m *AgentTaskManager) StartTask(conversationID, message string, cancel cont
 	m.tasks[conversationID] = task
 	task.hitlCognition = &hitlCognitionState{UserMessage: strings.TrimSpace(message)}
 	return task, nil
+}
+
+// WaitConversationIdle blocks until conversationID has no active task in the manager.
+func (m *AgentTaskManager) WaitConversationIdle(ctx context.Context, conversationID string) error {
+	conversationID = strings.TrimSpace(conversationID)
+	if m == nil || conversationID == "" {
+		return nil
+	}
+	for {
+		m.mu.Lock()
+		if m.shuttingDown {
+			m.mu.Unlock()
+			return errors.New("task manager is shutting down")
+		}
+		if _, busy := m.tasks[conversationID]; !busy {
+			m.mu.Unlock()
+			return nil
+		}
+		waitCh := make(chan struct{})
+		if m.idleWaiters == nil {
+			m.idleWaiters = make(map[string][]chan struct{})
+		}
+		m.idleWaiters[conversationID] = append(m.idleWaiters[conversationID], waitCh)
+		m.mu.Unlock()
+
+		select {
+		case <-waitCh:
+		case <-m.shutdown:
+			return errors.New("task manager is shutting down")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // CancelTask 取消指定会话的任务。若任务已在取消中，仍返回 (true, nil) 以便接口幂等、前端不报错。
@@ -712,6 +776,12 @@ func (m *AgentTaskManager) FinishTaskRun(conversationID, runID, finalStatus stri
 	})
 	m.cleanupHistory()
 	delete(m.tasks, conversationID)
+	if waiters := m.idleWaiters[conversationID]; len(waiters) > 0 {
+		delete(m.idleWaiters, conversationID)
+		for _, ch := range waiters {
+			close(ch)
+		}
+	}
 	return cleanupErr
 }
 

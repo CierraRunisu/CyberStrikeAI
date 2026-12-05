@@ -7,7 +7,7 @@ import { CopyButton, KeyValueList } from '../../../components/ui';
 import { formatDateTime } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
 import { AssetStatusTag, ProtocolTag, RiskTag, TagList } from './AssetBits';
-import { criticalityLabel, environmentLabel, riskLabel } from './assetConstants';
+import { criticalityLabel, environmentLabel, riskLabel, sourceLabel } from './assetConstants';
 import { assetServiceLabel, assetTargetLabel } from './assetTarget';
 
 const { Text } = Typography;
@@ -29,8 +29,9 @@ export default function AssetDetailDrawer({ asset, visible, onClose, onEdit, onD
     }, [visible, asset?.id]);
     if (!asset) return null;
 
+    const isASMScanTask = String(asset.last_scan_task_id || '').startsWith('asmtask_');
     const openVulnerabilities = () => {
-        if (asset.last_scan_task_id) {
+        if (asset.last_scan_task_id && !isASMScanTask) {
             navigate(`/vulnerabilities?task_id=${encodeURIComponent(asset.last_scan_task_id)}`);
             return;
         }
@@ -39,7 +40,13 @@ export default function AssetDetailDrawer({ asset, visible, onClose, onEdit, onD
             return;
         }
         const host = asset.host || asset.domain || asset.ip || '';
-        navigate(host ? `/vulnerabilities?host_q=${encodeURIComponent(host)}` : '/vulnerabilities');
+        const qs = new URLSearchParams();
+        if (asset.project_id) qs.set('project_id', asset.project_id);
+        if (host) {
+            if (isASMScanTask) qs.set('q', host);
+            else qs.set('host_q', host);
+        }
+        navigate(qs.toString() ? `/vulnerabilities?${qs}` : '/vulnerabilities');
     };
 
     const items = [
@@ -61,7 +68,7 @@ export default function AssetDetailDrawer({ asset, visible, onClose, onEdit, onD
         { label: t('assets.businessSystem', null, '业务系统'), value: asset.business_system || '—' },
         { label: t('assets.title', null, '标题/指纹'), value: asset.title || '—' },
         { label: t('assets.server', null, '服务指纹'), value: asset.server || '—' },
-        { label: t('assets.source', null, '来源'), value: asset.source || '—' },
+        { label: t('assets.source', null, '来源'), value: sourceLabel(asset.source) || '—' },
         {
             label: t('assets.sourceQuery', null, '来源查询'),
             value: asset.source_query ? <Text code size="small">{asset.source_query}</Text> : '—'
@@ -140,10 +147,18 @@ export default function AssetDetailDrawer({ asset, visible, onClose, onEdit, onD
                 </div>
             ))}
             <Divider margin="12px" />
-            <Space>
+            <Space wrap>
                 <Button theme="light" onClick={openVulnerabilities}>
                     {t('assets.viewRelatedVulnerabilities', null, '查看关联漏洞')}
                 </Button>
+                {isASMScanTask && (
+                    <Button
+                        theme="borderless"
+                        onClick={() => navigate(`/asm-scan?task=${encodeURIComponent(asset.last_scan_task_id)}`)}
+                    >
+                        查看 ASM 扫描记录
+                    </Button>
+                )}
                 {asset.project_id && (
                     <Button
                         theme="borderless"

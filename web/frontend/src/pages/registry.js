@@ -11,6 +11,7 @@ export const PAGES = {
     'asset-overview': lazy(() => import('./asset-overview')),
     'asset-library': lazy(() => import('./asset-library')),
     'info-collect': lazy(() => import('./info-collect')),
+    'asm-scan': lazy(() => import('./asm-scan')),
     vulnerabilities: lazy(() => import('./vulnerabilities')),
     tasks: lazy(() => import('./tasks')),
     workflows: lazy(() => import('./workflows')),

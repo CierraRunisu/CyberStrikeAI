@@ -1,5 +1,6 @@
 /** 深度测评列表：筛选、进度、新建、删除与进入工作台。 */
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button, Input, Progress, RadioGroup, Select, Space, Typography } from '@douyinfe/semi-ui';
 import { IconDelete, IconPlus, IconRefresh, IconSearch } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
@@ -24,16 +25,31 @@ const STATUS_OPTIONS = [
 export default function AssessmentList({ onOpen }) {
     const t = useT();
     const { hasPermission } = useAuth();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [query, setQuery] = useState('');
     const [status, setStatus] = useState('');
     const [archived, setArchived] = useState(false);
     const [page, setPage] = useState(0);
     const [createOpen, setCreateOpen] = useState(false);
+    const [initialProjectId, setInitialProjectId] = useState('');
     const [summaries, setSummaries] = useState({});
     const debouncedQuery = useDebounced(query, 300);
 
     const canWrite = hasPermission(PERM_WRITE);
     const canDelete = hasPermission(PERM_DELETE);
+
+    useEffect(() => {
+        if (searchParams.get('create') !== '1') return;
+        const requestedProject = searchParams.get('project_id') || '';
+        if (canWrite) {
+            setInitialProjectId(requestedProject);
+            setCreateOpen(true);
+        }
+        const next = new URLSearchParams(searchParams);
+        next.delete('create');
+        next.delete('project_id');
+        setSearchParams(next, { replace: true });
+    }, [canWrite, searchParams, setSearchParams]);
 
     const listQuery = useMemo(() => ({
         q: debouncedQuery,
@@ -253,9 +269,11 @@ export default function AssessmentList({ onOpen }) {
             </SectionCard>
             <CreateAssessmentDrawer
                 visible={createOpen}
-                onCancel={() => setCreateOpen(false)}
+                initialProjectId={initialProjectId}
+                onCancel={() => { setCreateOpen(false); setInitialProjectId(''); }}
                 onCreated={task => {
                     setCreateOpen(false);
+                    setInitialProjectId('');
                     resource.reload();
                     if (task?.id) onOpen?.(task.id);
                 }}

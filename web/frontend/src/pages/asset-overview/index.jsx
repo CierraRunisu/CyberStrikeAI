@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Banner, Button, Empty, Progress, RadioGroup, Space, Typography } from '@douyinfe/semi-ui';
-import { IconArrowRight, IconRefresh, IconSearch } from '@douyinfe/semi-icons';
+import { IconArrowRight, IconBolt, IconRefresh, IconSearch } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useAuth } from '../../lib/auth';
 import { formatNumber, relativeTime } from '../../lib/format';
@@ -12,6 +12,7 @@ import {
     DataTable, ErrorBanner, PageHeader, SectionCard, StatGrid
 } from '../../components/ui';
 import { ProtocolTag, RiskTag, TooltipText } from '../asset-library/components/AssetBits';
+import { sourceLabel } from '../asset-library/components/assetConstants';
 import { assetTargetLabel } from '../asset-library/components/assetTarget';
 import './page.css';
 
@@ -36,6 +37,7 @@ export default function AssetOverviewPage() {
     const { hasPermission, hasAnyPermission } = useAuth();
     const canRead = hasPermission('asset:read');
     const canCollect = hasAnyPermission(['asset:read', 'fofa:execute']);
+    const canASM = hasPermission('mcp:read');
     const [days, setDays] = useState(30);
 
     const statsRes = useResource(() => api.get('/assets/stats', { days }), [days], { skip: !canRead });
@@ -123,8 +125,8 @@ export default function AssetOverviewPage() {
         {
             title: t('assets.source', null, '来源'),
             dataIndex: 'source',
-            width: 120,
-            render: value => <TooltipText text={value} max={14} />
+            width: 150,
+            render: value => <TooltipText text={sourceLabel(value)} max={22} />
         },
         {
             title: t('assets.riskLevel', null, '风险等级'),
@@ -176,6 +178,11 @@ export default function AssetOverviewPage() {
                         <Button icon={<IconArrowRight />} onClick={() => navigate('/asset-library')}>
                             {t('assets.viewLibrary', null, '查看资产库')}
                         </Button>
+                        {canASM && (
+                            <Button icon={<IconBolt />} onClick={() => navigate('/asm-scan')}>
+                                {t('nav.asmScan', null, 'ASM 扫描')}
+                            </Button>
+                        )}
                         {canCollect && (
                             <Button theme="solid" type="primary" icon={<IconSearch />} onClick={() => navigate('/info-collect')}>
                                 {t('nav.infoCollect', null, '信息收集')}

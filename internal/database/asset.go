@@ -613,6 +613,7 @@ func parseAssetScanTime(value interface{}) (time.Time, bool) {
 
 const assetEffectiveLastScanExpr = `COALESCE(
 		(SELECT bt.completed_at FROM batch_tasks bt WHERE bt.id=assets.last_scan_task_id AND bt.completed_at IS NOT NULL LIMIT 1),
+		(SELECT t.last_synced_at FROM asm_tasks t WHERE t.id=assets.last_scan_task_id AND t.status='completed' AND t.last_synced_at IS NOT NULL LIMIT 1),
 		(SELECT MAX(m.updated_at) FROM messages m WHERE m.conversation_id=assets.last_scan_conversation_id AND m.role='assistant'),
 		assets.last_scan_at
 	)`
@@ -621,6 +622,15 @@ const assetVulnerabilityMatchExpr = `(
 	(COALESCE(assets.last_scan_conversation_id,'')<>'' AND v.conversation_id=assets.last_scan_conversation_id)
 	OR (COALESCE(assets.last_scan_task_id,'')<>'' AND EXISTS (
 		SELECT 1 FROM batch_tasks bt WHERE bt.id=assets.last_scan_task_id AND bt.conversation_id=v.conversation_id
+	))
+	OR (COALESCE(v.task_tag,'') LIKE 'ASM:%' AND COALESCE(v.project_id,'')=COALESCE(assets.project_id,'') AND EXISTS (
+		SELECT 1 FROM json_each(v.targets_json) jt
+		WHERE LOWER(COALESCE(json_extract(jt.value,'$.host'),'')) <> ''
+		  AND (
+			LOWER(json_extract(jt.value,'$.host')) = LOWER(assets.host)
+			OR LOWER(json_extract(jt.value,'$.host')) = LOWER(assets.ip)
+			OR LOWER(json_extract(jt.value,'$.host')) = LOWER(assets.domain)
+		  )
 	))
 )`
 
@@ -836,6 +846,91 @@ func (db *DB) RefreshAssetRiskCacheForConversations(conversationIDs ...string) e
 func (db *DB) refreshAssetRiskCacheForConversationsBestEffort(conversationIDs ...string) {
 	if err := db.RefreshAssetRiskCacheForConversations(conversationIDs...); err != nil && db.logger != nil {
 		db.logger.Warn("刷新资产风险缓存失败", zap.Error(err))
+	}
+}
+
+// RecordASMTaskAssetScans stamps unified assets with the completed ASM task scan timestamp
+// and refreshes their vulnerability_count and risk_level caches.
+func (db *DB) RecordASMTaskAssetScans(assetIDs []string, asmTaskID, conversationID string, scannedAt time.Time) error {
+	asmTaskID = strings.TrimSpace(asmTaskID)
+	conversationID = strings.TrimSpace(conversationID)
+	if scannedAt.IsZero() {
+		scannedAt = time.Now().UTC()
+	}
+	now := time.Now().UTC()
+	for _, id := range assetIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if conversationID != "" {
+			_, _ = db.Exec(`UPDATE assets SET last_scan_at=?, last_scan_task_id=?, last_scan_conversation_id=?, updated_at=? WHERE id=?`,
+				scannedAt, asmTaskID, conversationID, now, id)
+		} else {
+			_, _ = db.Exec(`UPDATE assets SET last_scan_at=?, last_scan_task_id=?, updated_at=? WHERE id=?`,
+				scannedAt, asmTaskID, now, id)
+		}
+		if err := db.RefreshAssetRiskCache(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RefreshAssetRiskCacheForVulnerabilityTargets refreshes unified assets matching a
+// vulnerability's normalized host targets so ASM and conversationless findings keep
+// asset risk badges and counts globally accurate across create/update/retest/delete.
+func (db *DB) RefreshAssetRiskCacheForVulnerabilityTargets(projectID string, rawTargets ...string) {
+	if db == nil {
+		return
+	}
+	hosts := map[string]bool{}
+	for _, raw := range rawTargets {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var parsed []VulnerabilityTarget
+		if err := json.Unmarshal([]byte(vulnerabilityTargetsJSON(raw)), &parsed); err == nil {
+			for _, t := range parsed {
+				if h := strings.ToLower(strings.TrimSpace(t.Host)); h != "" {
+					hosts[h] = true
+				}
+			}
+		}
+	}
+	if len(hosts) == 0 {
+		return
+	}
+	hostList := make([]interface{}, 0, len(hosts)*3+1)
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(hosts)), ",")
+	for h := range hosts {
+		hostList = append(hostList, h)
+	}
+	args := make([]interface{}, 0, len(hosts)*3+1)
+	args = append(args, hostList...)
+	args = append(args, hostList...)
+	args = append(args, hostList...)
+
+	query := `SELECT id FROM assets WHERE (LOWER(host) IN (` + placeholders + `) OR LOWER(ip) IN (` + placeholders + `) OR LOWER(domain) IN (` + placeholders + `))`
+	if pid := strings.TrimSpace(projectID); pid != "" {
+		query += ` AND COALESCE(project_id,'') = ?`
+		args = append(args, pid)
+	}
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	for _, id := range ids {
+		_ = db.RefreshAssetRiskCache(id)
 	}
 }
 

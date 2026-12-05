@@ -302,6 +302,7 @@ CREATE TABLE messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     mcp_execution_ids TEXT,
+    turn_started_at DATETIME,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
     reasoning_content TEXT,
@@ -1381,3 +1382,139 @@ CREATE TABLE IF NOT EXISTS plugin_model_usage (
     finished_at DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_plugin_model_usage_budget ON plugin_model_usage(install_id,day);
+
+-- External ASM resource integrations, task snapshots, localized results, and Agent continuations.
+CREATE TABLE IF NOT EXISTS asm_resources (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    secret_ciphertext TEXT NOT NULL DEFAULT '',
+    auth_type TEXT NOT NULL DEFAULT 'password',
+    verify_tls INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'unknown',
+    last_error TEXT NOT NULL DEFAULT '',
+    last_test_at DATETIME,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asm_resources_provider ON asm_resources(provider);
+CREATE INDEX IF NOT EXISTS idx_asm_resources_enabled ON asm_resources(enabled);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_asm_resources_name ON asm_resources(name);
+
+CREATE TABLE IF NOT EXISTS asm_tasks (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL DEFAULT '',
+    batch_index INTEGER NOT NULL DEFAULT 0,
+    batch_size INTEGER NOT NULL DEFAULT 1,
+    resource_id TEXT NOT NULL,
+    resource_name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    project_id TEXT NOT NULL DEFAULT '',
+    conversation_id TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    auto_ingest INTEGER NOT NULL DEFAULT 1,
+    ingested_assets INTEGER NOT NULL DEFAULT 0,
+    ingested_vulns INTEGER NOT NULL DEFAULT 0,
+    collection_id TEXT NOT NULL DEFAULT '',
+    creation_source TEXT NOT NULL DEFAULT 'legacy',
+    remote_task_id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    target TEXT NOT NULL DEFAULT '',
+    options_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'submitted',
+    progress INTEGER NOT NULL DEFAULT 0,
+    stage TEXT NOT NULL DEFAULT '',
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    last_error TEXT NOT NULL DEFAULT '',
+    last_synced_at DATETIME,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_asm_tasks_remote ON asm_tasks(resource_id, remote_task_id);
+CREATE INDEX IF NOT EXISTS idx_asm_tasks_created_at ON asm_tasks(created_at);
+CREATE INDEX IF NOT EXISTS idx_asm_tasks_batch ON asm_tasks(batch_id, batch_index);
+CREATE INDEX IF NOT EXISTS idx_asm_tasks_provider ON asm_tasks(provider);
+CREATE INDEX IF NOT EXISTS idx_asm_tasks_status ON asm_tasks(status);
+CREATE INDEX IF NOT EXISTS idx_asm_tasks_project ON asm_tasks(project_id, created_at);
+
+CREATE TABLE IF NOT EXISTS asm_agent_continuations (
+    id TEXT PRIMARY KEY,
+    task_ids_json TEXT NOT NULL DEFAULT '[]',
+    conversation_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    trigger_source TEXT NOT NULL DEFAULT 'agent_mcp',
+    behavior TEXT NOT NULL DEFAULT 'auto',
+    delivery_mode TEXT NOT NULL DEFAULT 'after_turn',
+    running_prompt TEXT NOT NULL DEFAULT '',
+    idle_prompt TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'waiting',
+    agent_was_running INTEGER NOT NULL DEFAULT 0,
+    agent_started_at DATETIME,
+    consumed_task_ids_json TEXT NOT NULL DEFAULT '[]',
+    consumed_at DATETIME,
+    consumed_tool TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    ready_at DATETIME,
+    completed_at DATETIME,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asm_agent_continuations_status ON asm_agent_continuations(status, updated_at);
+
+CREATE TABLE IF NOT EXISTS asm_task_results (
+    task_id TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (task_id, asset_type),
+    FOREIGN KEY (task_id) REFERENCES asm_tasks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS asm_result_items (
+    task_id TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    provider_key TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    search_text TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (task_id, asset_type, item_key),
+    FOREIGN KEY (task_id) REFERENCES asm_tasks(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_asm_result_items_page ON asm_result_items(task_id, asset_type, sort_order);
+CREATE INDEX IF NOT EXISTS idx_asm_result_items_provider_key ON asm_result_items(task_id, asset_type, provider_key);
+
+CREATE TABLE IF NOT EXISTS asm_result_sync_states (
+    task_id TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    started_at DATETIME,
+    synced_at DATETIME,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (task_id, asset_type),
+    FOREIGN KEY (task_id) REFERENCES asm_tasks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS asm_screenshots (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    file_path TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL,
+    FOREIGN KEY (task_id) REFERENCES asm_tasks(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_asm_screenshots_source ON asm_screenshots(task_id, source_url);
+CREATE INDEX IF NOT EXISTS idx_asm_screenshots_task ON asm_screenshots(task_id);

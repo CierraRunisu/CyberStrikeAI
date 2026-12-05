@@ -4,6 +4,7 @@ import { formatDateTime } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
 import { DataTable, confirmAction, toastError } from '../../../components/ui';
 import { AssetStatusTag, ProtocolTag, RiskTag, TooltipText } from './AssetBits';
+import { sourceLabel } from './assetConstants';
 import { assetTargetLabel } from './assetTarget';
 
 const { Text } = Typography;
@@ -54,8 +55,8 @@ export default function AssetTable({
         {
             title: t('assets.source', null, '来源'),
             dataIndex: 'source',
-            width: 120,
-            render: value => <TooltipText text={value} max={14} />
+            width: 150,
+            render: value => <TooltipText text={sourceLabel(value)} max={22} />
         },
         {
             title: t('assets.riskLevel', null, '风险等级'),

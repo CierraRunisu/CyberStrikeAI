@@ -22,11 +22,12 @@ export const NAV_TREE = [
     { id: 'projects', i18n: 'nav.projects', fallback: '项目管理', icon: IconBriefcase },
     {
         id: 'assets', i18n: 'nav.assets', fallback: '资产管理', icon: IconFlag,
-        anyPermission: ['asset:read', 'fofa:execute'],
+        anyPermission: ['asset:read', 'fofa:execute', 'mcp:read'],
         children: [
             { id: 'asset-overview', i18n: 'nav.assetOverview', fallback: '资产概览' },
             { id: 'asset-library', i18n: 'nav.assetLibrary', fallback: '资产库' },
-            { id: 'info-collect', i18n: 'nav.infoCollect', fallback: '信息收集' }
+            { id: 'info-collect', i18n: 'nav.infoCollect', fallback: '信息收集' },
+            { id: 'asm-scan', i18n: 'nav.asmScan', fallback: 'ASM 扫描', permission: 'mcp:read' }
         ]
     },
     { id: 'vulnerabilities', i18n: 'nav.vulnerabilities', fallback: '漏洞管理', icon: IconShield },

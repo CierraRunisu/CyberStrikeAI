@@ -159,6 +159,9 @@ function makeReads(session) {
         '/api/assets': { assets: [], total: 0, page: 1, page_size: 20 },
         '/api/assets/stats': { total: 0, ips: 0, domains: 0, ports: 0, recent: 0, protocols: [], coverage: { scanned: 0, scanned_30d: 0, never_scanned: 0, stale: 0 }, observation: { total: 0, observed: 0, rate: 0 } },
         '/api/assets/collections': { collections: [] },
+        '/api/asm/resources': { resources: [], providers: [] },
+        '/api/asm/tasks': { tasks: [], total: 0, page: 1, page_size: 20 },
+        '/api/asm/agent-continuations': { items: [], total: 0, page: 1, page_size: 20, status_counts: {} },
         '/api/workflows': { workflows: [] },
         '/api/workflows/runs/pending': { runs: [] },
         '/api/rbac/metadata': { permissions: Object.fromEntries(UI_PERMISSIONS.map(key => [key, key])) },
@@ -274,7 +277,7 @@ class MockApi {
         // Only local Vite modules/documents and static visual assets may reach the dev server.
         // fetch/XHR outside the explicitly mocked endpoints is never passed through.
         const staticPath = url.pathname.startsWith('/static/app/')
-            || /^\/static\/(logo\.png|favicon\.ico|site\.webmanifest)$/.test(url.pathname);
+            || /^\/static\/(logo\.png|favicon\.ico|site\.webmanifest|images\/asm\/(arl|xingrin|scopesentry)\.png)$/.test(url.pathname);
         const assetType = ['document', 'script', 'stylesheet', 'image', 'font', 'manifest', 'other'].includes(request.resourceType());
         if (method === 'GET' && staticPath && assetType) return route.continue();
         this.unexpected.push(`Blocked non-fixture request: ${method} ${url.href}`);

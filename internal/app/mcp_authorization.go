@@ -172,6 +172,44 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			return require("knowledge:read")
 		case builtin.ToolAnalyzeImage:
 			return require("agent:execute")
+		case builtin.ToolASMListResources, builtin.ToolASMTestConnection,
+			builtin.ToolASMGetTaskProfile, builtin.ToolASMListTaskOptions,
+			builtin.ToolASMCreateTemplate, builtin.ToolASMCreateTask, builtin.ToolASMListTasks,
+			builtin.ToolASMGetTask, builtin.ToolASMListAssets, builtin.ToolASMStopTask,
+			builtin.ToolASMManageTask, builtin.ToolASMImportAssets, builtin.ToolASMImportVulnerabilities:
+			if err := require("mcp:external:execute"); err != nil {
+				return err
+			}
+			if principal.ScopeFor("mcp:external:execute") != database.RBACScopeAll {
+				return fmt.Errorf("ASM invocation requires global scope")
+			}
+			if toolName == builtin.ToolASMImportAssets {
+				if err := require("asset:write"); err != nil {
+					return err
+				}
+				if projectID := mcpAuthorizationString(args, "project_id"); projectID != "" {
+					if bound := mcpEffectiveProjectFilter(ctx, db); bound != "" && bound != projectID {
+						return fmt.Errorf("asset destination is outside the current project")
+					}
+					if db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor("asset:write"), "project", projectID) {
+						return fmt.Errorf("no access to project %s", projectID)
+					}
+				}
+			}
+			if toolName == builtin.ToolASMImportVulnerabilities {
+				if err := require("vulnerability:write"); err != nil {
+					return err
+				}
+				if projectID := mcpAuthorizationString(args, "project_id"); projectID != "" {
+					if bound := mcpEffectiveProjectFilter(ctx, db); bound != "" && bound != projectID {
+						return fmt.Errorf("vulnerability destination is outside the current project")
+					}
+					if db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor("vulnerability:write"), "project", projectID) {
+						return fmt.Errorf("no access to project %s", projectID)
+					}
+				}
+			}
+			return nil
 		case builtin.ToolGetToolExecution, builtin.ToolWaitToolExecution:
 			return toolExecutionResource("monitor:read")
 		case builtin.ToolCancelToolExecution:

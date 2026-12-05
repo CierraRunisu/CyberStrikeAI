@@ -17,6 +17,7 @@ import (
 
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
+	"cyberstrike-ai/internal/asm"
 	"cyberstrike-ai/internal/audit"
 	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/c2"
@@ -71,7 +72,8 @@ type App struct {
 	slackCancel        context.CancelFunc        // Slack Socket Mode 取消函数
 	discordCancel      context.CancelFunc        // Discord Gateway 取消函数
 	qqCancel           context.CancelFunc        // QQ WebSocket 取消函数
-	alertCancel        context.CancelFunc        // 漏洞提醒持久化投递 worker
+	alertCancel         context.CancelFunc // 漏洞提醒持久化投递 worker
+	asmResultSyncCancel context.CancelFunc // ASM 任务进度与结果同步 worker
 	c2Manager          *c2.Manager               // C2 管理器（未启用 C2 时为 nil）
 	c2Watchdog         *c2.SessionWatchdog       // C2 会话看门狗
 	c2WatchdogCancel   context.CancelFunc        // 看门狗取消函数
@@ -125,6 +127,10 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	db, err := database.NewDB(dbPath, log.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("初始化数据库失败: %w", err)
+	}
+	asmService, err := asm.NewService(db, dbPath, log.Logger)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 ASM 资源服务失败: %w", err)
 	}
 
 	// 认证管理器（数据库初始化后挂载 RBAC）
@@ -190,6 +196,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	registerAssetTools(mcpServer, db, log.Logger)
 	registerProjectFactTools(mcpServer, db, cfg, log.Logger)
 	registerVisionTools(mcpServer, cfg, log.Logger)
+	registerASMTools(mcpServer, asmService, db, log.Logger)
 
 	// 创建外部MCP管理器（使用与内部MCP服务器相同的存储）
 	externalMCPMgr := mcp.NewExternalMCPManagerWithStorage(log.Logger, db)
@@ -500,6 +507,9 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	agentHandler.SetHitlDefaultReviewerSaver(configHandler)
 	externalMCPHandler := handler.NewExternalMCPHandler(externalMCPMgr, cfg, configPath, log.Logger)
 	externalMCPHandler.SetAudit(auditSvc)
+	asmHandler := handler.NewASMHandler(asmService, log.Logger)
+	asmHandler.SetAudit(auditSvc)
+	asmHandler.SetAgentProvisioning(db, agentHandler)
 	roleHandler := handler.NewRoleHandler(cfg, configPath, log.Logger)
 	roleHandler.SetDB(db)
 	roleHandler.SetAudit(auditSvc)
@@ -571,6 +581,133 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	app.alertCancel = alertCancel
 	go robotHandler.RunVulnerabilityAlertWorker(alertCtx)
 
+	asmWorkerCtx, asmWorkerCancel := context.WithCancel(context.Background())
+	app.asmResultSyncCancel = asmWorkerCancel
+	agentTurnLoops := handler.NewAgentTurnLoopManager(asmWorkerCtx, agentHandler.TaskManager(), log.Logger)
+	deliverASMContinuationTurn := func(turnCtx context.Context, continuation *database.ASMAgentContinuation, alreadyClaimed bool) error {
+		if !alreadyClaimed {
+			claimed, accepted, err := db.ClaimASMAgentContinuationForDelivery(continuation.ID)
+			if err != nil {
+				return err
+			}
+			if !accepted {
+				if claimed.Status == "agent_consumed" {
+					return nil
+				}
+				if claimed.Status == "user_stopped" {
+					return fmt.Errorf("用户已停止来源 Agent 对话")
+				}
+				return fmt.Errorf("ASM Agent 联动当前状态不可执行: %s", claimed.Status)
+			}
+			*continuation = *claimed
+		}
+		prompt, hasPendingResults, err := asmService.PrepareAgentContinuationPrompt(continuation)
+		if err != nil {
+			return fmt.Errorf("生成 ASM Agent 联动提示词失败: %w", err)
+		}
+		if !hasPendingResults {
+			return nil
+		}
+		if continuation.Status == "user_stopped" {
+			return fmt.Errorf("用户已停止来源 Agent 对话")
+		}
+
+		access, err := db.ResolveRBACAccess(continuation.OwnerUserID)
+		if err != nil {
+			return fmt.Errorf("恢复 ASM 对话权限失败: %w", err)
+		}
+		if !access.User.Enabled {
+			return fmt.Errorf("ASM 对话所属用户已停用")
+		}
+		conversation, err := db.GetConversation(continuation.ConversationID)
+		if err != nil {
+			return err
+		}
+		principal := authctx.NewPrincipalWithScopes(access.User.ID, access.User.Username, access.Scope, access.Permissions, access.PermissionScopes)
+		logicalStartedAt := time.Time{}
+		if continuation.AgentStartedAt != nil {
+			logicalStartedAt = *continuation.AgentStartedAt
+		}
+		if logicalStartedAt.IsZero() {
+			logicalStartedAt, err = db.GetPendingAssistantTurnStartedAt(continuation.ConversationID)
+			if err != nil {
+				return fmt.Errorf("恢复 ASM 续跑累计时间失败: %w", err)
+			}
+		}
+		if !continuation.AgentWasRunning && !logicalStartedAt.IsZero() {
+			if _, err = db.FinalizePendingAssistantForASMContinuation(continuation.ConversationID, logicalStartedAt, time.Now().UTC()); err != nil {
+				return fmt.Errorf("结束 ASM 续跑前置任务失败: %w", err)
+			}
+		}
+		_, _, err = agentHandler.ProcessMessageForRobotAt(turnCtx, "asm-auto-resume", principal, continuation.ConversationID, prompt, conversation.RoleName, conversation.AgentMode, logicalStartedAt, func() error {
+			latest, readErr := db.GetASMAgentContinuation(continuation.ID)
+			if readErr != nil {
+				return readErr
+			}
+			if latest.Status == "user_stopped" {
+				return fmt.Errorf("用户已停止来源 Agent 对话")
+			}
+			now := time.Now().UTC()
+			continuation.Status = "completed"
+			continuation.CompletedAt = &now
+			continuation.LastError = ""
+			if updateErr := db.UpdateASMAgentContinuation(continuation); updateErr != nil {
+				return updateErr
+			}
+			latest, readErr = db.GetASMAgentContinuation(continuation.ID)
+			if readErr != nil {
+				return readErr
+			}
+			if latest.Status == "user_stopped" {
+				return fmt.Errorf("用户已停止来源 Agent 对话")
+			}
+			return nil
+		})
+		return err
+	}
+	asmService.SetAgentContinuationHooks(
+		func(conversationID string) (bool, time.Time) {
+			return agentHandler.ConversationTaskRuntimeState(conversationID)
+		},
+		func(ctx context.Context, continuation *database.ASMAgentContinuation, _ string) error {
+			if continuation.DeliveryMode == asm.ContinuationDeliveryNextCheckpoint && continuation.AgentWasRunning {
+				prompt, hasPendingResults, err := asmService.PrepareAgentContinuationPrompt(continuation)
+				if err != nil {
+					return fmt.Errorf("生成 ASM Agent 联动提示词失败: %w", err)
+				}
+				if !hasPendingResults {
+					return nil
+				}
+				claimed, accepted, err := db.ClaimASMAgentContinuationForDelivery(continuation.ID)
+				if err != nil {
+					return err
+				}
+				if !accepted {
+					if claimed.Status == "agent_consumed" {
+						return nil
+					}
+					if claimed.Status == "user_stopped" {
+						return fmt.Errorf("用户已停止来源 Agent 对话")
+					}
+					return fmt.Errorf("ASM Agent 联动当前状态不可执行: %s", claimed.Status)
+				}
+				*continuation = *claimed
+				if agentHandler.TaskManager().PushAgentTurnLoopSafePoint(continuation.ConversationID, prompt) {
+					now := time.Now().UTC()
+					continuation.Status, continuation.CompletedAt, continuation.LastError = "completed", &now, ""
+					return db.UpdateASMAgentContinuation(continuation)
+				}
+				return agentTurnLoops.EnqueueAndWait(ctx, continuation.ConversationID, continuation.ID, func(turnCtx context.Context) error {
+					return deliverASMContinuationTurn(turnCtx, continuation, true)
+				})
+			}
+			return agentTurnLoops.EnqueueAndWait(ctx, continuation.ConversationID, continuation.ID, func(turnCtx context.Context) error {
+				return deliverASMContinuationTurn(turnCtx, continuation, false)
+			})
+		},
+	)
+	asmService.StartResultSyncWorker(asmWorkerCtx, 10*time.Second)
+
 	// 设置漏洞工具注册器（内置工具，必须设置）
 	vulnerabilityRegistrar := func() error {
 		registerVulnerabilityTools(mcpServer, db, log.Logger)
@@ -600,6 +737,10 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		return nil
 	}
 	configHandler.SetBatchTaskToolRegistrar(batchTaskToolRegistrar)
+	configHandler.SetASMToolRegistrar(func() error {
+		registerASMTools(mcpServer, asmService, db, log.Logger)
+		return nil
+	})
 
 	// 设置知识库初始化器（用于动态初始化，需要在 App 创建后设置）
 	configHandler.SetKnowledgeInitializer(func() (*handler.KnowledgeHandler, error) {
@@ -666,6 +807,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		wechatRobotHandler,
 		configHandler,
 		externalMCPHandler,
+		asmHandler,
 		attackChainHandler,
 		app, // 传递 App 实例以便动态获取 knowledgeHandler
 		vulnerabilityHandler,
@@ -885,6 +1027,10 @@ func (a *App) shutdown() {
 		a.alertCancel()
 		a.alertCancel = nil
 	}
+	if a.asmResultSyncCancel != nil {
+		a.asmResultSyncCancel()
+		a.asmResultSyncCancel = nil
+	}
 
 	// 停止钉钉/飞书长连接
 	a.robotMu.Lock()
@@ -1023,6 +1169,7 @@ func setupRoutes(
 	wechatRobotHandler *handler.WechatRobotHandler,
 	configHandler *handler.ConfigHandler,
 	externalMCPHandler *handler.ExternalMCPHandler,
+	asmHandler *handler.ASMHandler,
 	attackChainHandler *handler.AttackChainHandler,
 	app *App, // 传递 App 实例以便动态获取 knowledgeHandler
 	vulnerabilityHandler *handler.VulnerabilityHandler,
@@ -1315,6 +1462,29 @@ func setupRoutes(
 		protected.DELETE("/external-mcp/:name", externalMCPHandler.DeleteExternalMCP)
 		protected.POST("/external-mcp/:name/start", externalMCPHandler.StartExternalMCP)
 		protected.POST("/external-mcp/:name/stop", externalMCPHandler.StopExternalMCP)
+
+		// ASM 外部攻击面平台统一管理、任务中心、Agent 联动与资产/漏洞库深度导入
+		protected.GET("/asm/resources", asmHandler.List)
+		protected.POST("/asm/resources", asmHandler.Create)
+		protected.PUT("/asm/resources/:id", asmHandler.Update)
+		protected.DELETE("/asm/resources/:id", asmHandler.Delete)
+		protected.POST("/asm/resources/:id/test", asmHandler.Test)
+		protected.GET("/asm/resources/:id/task-profile", security.RequirePermission("mcp:read"), asmHandler.TaskProfile)
+		protected.GET("/asm/resources/:id/task-options", security.RequirePermission("mcp:read"), asmHandler.TaskOptions)
+		protected.POST("/asm/resources/:id/templates", security.RequirePermission("mcp:write"), asmHandler.CreateTemplate)
+		protected.POST("/asm/resources/:id/tasks", security.RequirePermission("mcp:write"), asmHandler.CreateTask)
+		protected.GET("/asm/agent-continuations", security.RequirePermission("mcp:read"), asmHandler.ListAgentContinuations)
+		protected.GET("/asm/tasks", asmHandler.ListTaskHistory)
+		protected.GET("/asm/tasks/:id", asmHandler.GetTaskHistory)
+		protected.POST("/asm/tasks/:id/sync", asmHandler.SyncTaskHistory)
+		protected.POST("/asm/tasks/:id/stop", security.RequirePermission("mcp:write"), asmHandler.StopTaskHistory)
+		protected.GET("/asm/tasks/:id/results", asmHandler.TaskHistoryResults)
+		protected.GET("/asm/tasks/:id/results/detail", asmHandler.TaskHistoryResultDetail)
+		protected.POST("/asm/tasks/:id/results/sync", asmHandler.SyncTaskResults)
+		protected.POST("/asm/tasks/:id/screenshots/sync", asmHandler.SyncTaskScreenshots)
+		protected.POST("/asm/tasks/:id/import-assets", security.RequirePermission("mcp:read"), asmHandler.ImportTaskAssets)
+		protected.POST("/asm/tasks/:id/import-vulnerabilities", security.RequirePermission("mcp:read"), asmHandler.ImportTaskVulnerabilities)
+		protected.GET("/asm/screenshots/:id/content", asmHandler.ScreenshotContent)
 
 		// 攻击链可视化
 		protected.GET("/attack-chain/:conversationId", attackChainHandler.GetAttackChain)

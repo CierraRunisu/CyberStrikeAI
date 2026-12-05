@@ -1,8 +1,8 @@
 /** 资产库：筛选、分页、行内操作、详情、新建/编辑、批量、导入、合并、绑定项目、导出。 */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Banner, Button, Space, Typography } from '@douyinfe/semi-ui';
-import { IconPlus, IconRefresh, IconCloudUploadStroked } from '@douyinfe/semi-icons';
+import { IconBolt, IconPlus, IconRefresh, IconCloudUploadStroked } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
@@ -80,10 +80,12 @@ export default function AssetLibraryPage() {
 
 function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams, setSearchParams }) {
     const t = useT();
+    const navigate = useNavigate();
     const { hasPermission } = useAuth();
     const canRead = hasPermission('asset:read');
     const canWrite = hasPermission('asset:write');
     const canDelete = hasPermission('asset:delete');
+    const canASMScan = hasPermission('mcp:write');
 
     const deepId = searchParams.get('id') || '';
     const scopeQuery = useMemo(() => ({
@@ -303,6 +305,32 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
     const mixedProjects = new Set(selection.rows.map(asset => asset.project_id || '')).size > 1;
     const canChangeSelection = selectedCount > 0 && !queryPending && !mixedProjects;
 
+    const pushSelectionToASM = () => {
+        if (!canChangeSelection) return;
+        const targets = Array.from(new Set(
+            selection.rows
+                .map(row => String(row.domain || row.ip || row.host || '').trim())
+                .filter(Boolean)
+        ));
+        if (!targets.length) {
+            toastWarning('所选资产没有可用于扫描的域名或 IP');
+            return;
+        }
+        const selectedProjectId = selection.rows[0]?.project_id || projectId || '';
+        try {
+            sessionStorage.setItem('csai.asm.prefill', JSON.stringify({
+                projectId: selectedProjectId,
+                targets: targets.join('\n'),
+                name: `资产库联动扫描 (${targets.length} 目标)`
+            }));
+        } catch {
+            // Fall back to URL navigation if storage is unavailable.
+        }
+        const qs = new URLSearchParams({ create: '1' });
+        if (selectedProjectId) qs.set('project_id', selectedProjectId);
+        navigate(`/asm-scan?${qs}`);
+    };
+
     if (!canRead) {
         return (
             <div className="asset-library-page">
@@ -395,6 +423,11 @@ function AssetLibraryWorkspace({ projectId, scope, projectResource, searchParams
                         </Button>
                     </Space>
                     <Space>
+                        {canASMScan && (
+                            <Button size="small" icon={<IconBolt />} disabled={!canChangeSelection} onClick={pushSelectionToASM}>
+                                推送至 ASM 扫描
+                            </Button>
+                        )}
                         {canWrite && (
                             <Button size="small" disabled={!canChangeSelection || selectedCount < 2 || !canDelete} onClick={() => setMergeOpen(true)}>
                                 {t('assets.mergeDuplicates', null, '合并重复资产')}

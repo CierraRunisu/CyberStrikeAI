@@ -21,6 +21,7 @@ import (
 	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/deepassessment"
 	"cyberstrike-ai/internal/mcp/builtin"
 	"cyberstrike-ai/internal/multiagent"
@@ -225,7 +226,11 @@ func (h *AgentHandler) TaskManager() *AgentTaskManager {
 
 // CancelRunningTaskForConversation stops any in-flight agent work for the conversation (idempotent).
 func (h *AgentHandler) CancelRunningTaskForConversation(conversationID string) {
-	if h == nil || conversationID == "" || h.tasks == nil {
+	if h == nil || strings.TrimSpace(conversationID) == "" {
+		return
+	}
+	h.stopASMAgentContinuation(conversationID)
+	if h.tasks == nil {
 		return
 	}
 	ok, err := h.tasks.CancelTask(conversationID, ErrTaskCancelled)
@@ -240,7 +245,22 @@ func (h *AgentHandler) CancelRunningTaskForConversation(conversationID string) {
 			h.logger.Info("已取消会话运行中任务", zap.String("conversationId", conversationID))
 		}
 	}
+}
 
+func (h *AgentHandler) stopASMAgentContinuation(conversationID string) {
+	if h == nil || h.db == nil || strings.TrimSpace(conversationID) == "" {
+		return
+	}
+	count, err := h.db.StopASMAgentContinuationsForConversation(conversationID, "用户主动停止来源 Agent 对话，不再自动恢复")
+	if err != nil {
+		if h.logger != nil {
+			h.logger.Warn("停止 ASM Agent 联动失败", zap.String("conversationId", conversationID), zap.Error(err))
+		}
+		return
+	}
+	if count > 0 && h.logger != nil {
+		h.logger.Info("用户停止对话，已取消 ASM Agent 自动恢复", zap.String("conversationId", conversationID), zap.Int64("count", count))
+	}
 }
 
 // ConversationTaskRuntimeState exposes the authoritative live state and start
@@ -760,6 +780,10 @@ func (h *AgentHandler) finalizeRobotAgentError(ctx context.Context, assistantMes
 		_, _ = h.db.Exec("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?", errMsg, time.Now(), assistantMessageID)
 		_ = h.db.AddProcessDetail(assistantMessageID, conversationID, "error", errMsg, nil)
 	}
+	h.publishProgressToTaskEventBus(conversationID, "error", errMsg, map[string]interface{}{
+		"conversationId": conversationID,
+		"messageId":      assistantMessageID,
+	})
 	return "", conversationID, errMA
 }
 
@@ -779,6 +803,12 @@ func (h *AgentHandler) finalizeRobotAgentSuccess(taskCtx context.Context, assist
 	if resultMA.LastAgentTraceInput != "" || resultMA.LastAgentTraceOutput != "" {
 		_ = h.db.SaveAgentTrace(conversationID, resultMA.LastAgentTraceInput, resultMA.LastAgentTraceOutput)
 	}
+	h.publishProgressToTaskEventBus(conversationID, "response", responseText, map[string]interface{}{
+		"conversationId":  conversationID,
+		"messageId":       assistantMessageID,
+		"finalizable":     decision.Finalizable,
+		"mcpExecutionIds": resultMA.MCPExecutionIDs,
+	})
 	return responseText, conversationID, nil
 }
 
@@ -829,6 +859,12 @@ func (h *AgentHandler) runRobotMultiAgentWithRetry(
 
 // ProcessMessageForRobot 供机器人（企业微信/钉钉/飞书）调用：Agent 单/多代理执行路径（含 progressCallback、过程详情），仅不发送 SSE，最后返回完整回复
 func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform string, principal authctx.Principal, conversationID, message, role, agentMode string) (response string, convID string, err error) {
+	return h.ProcessMessageForRobotAt(ctx, platform, principal, conversationID, message, role, agentMode, time.Time{})
+}
+
+// ProcessMessageForRobotAt executes a system/robot turn while preserving the
+// logical beginning of the foreground turn that scheduled it (e.g. ASM continuation).
+func (h *AgentHandler) ProcessMessageForRobotAt(ctx context.Context, platform string, principal authctx.Principal, conversationID, message, role, agentMode string, logicalStartedAt time.Time, acceptedCallbacks ...func() error) (response string, convID string, err error) {
 	ownerUserID := strings.TrimSpace(principal.UserID)
 	if ownerUserID == "" {
 		return "", "", fmt.Errorf("authenticated robot principal is required")
@@ -858,6 +894,33 @@ func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform stri
 		if exists, getErr := h.db.ConversationExists(conversationID); getErr != nil || !exists || !h.db.UserCanAccessResource(ownerUserID, principal.ScopeFor("chat:write"), "conversation", conversationID) {
 			return "", "", fmt.Errorf("对话不存在")
 		}
+	}
+
+	// Claim conversation execution slot before persisting messages so deferred
+	// queue retries are race-safe and never insert duplicate turn messages.
+	taskCtx, cancelWithCause := context.WithCancelCause(ctx)
+	startedTask, startErr := h.tasks.StartTaskAt(conversationID, message, cancelWithCause, logicalStartedAt)
+	if startErr != nil {
+		cancelWithCause(nil)
+		if errors.Is(startErr, ErrTaskAlreadyRunning) {
+			return "", conversationID, fmt.Errorf("%w: 当前会话已有任务正在执行中，请稍后再试", ErrTaskAlreadyRunning)
+		}
+		return "", conversationID, fmt.Errorf("无法启动任务: %w", startErr)
+	}
+	taskRunID := startedTask.RunID
+	defer cancelWithCause(nil)
+	taskStatus := "failed"
+	defer func() {
+		if taskRunID == "" {
+			return
+		}
+		if cleanupErr := h.tasks.FinishTaskRun(conversationID, taskRunID, taskStatus); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	h.activateHITLForConversation(conversationID, nil)
+	if h.hitlManager != nil {
+		defer h.hitlManager.DeactivateConversation(conversationID)
 	}
 
 	agentHistoryMessages, err := h.loadHistoryFromAgentTrace(conversationID)
@@ -896,31 +959,45 @@ func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform stri
 	var assistantMessageID string
 	if assistantMsg != nil {
 		assistantMessageID = assistantMsg.ID
+		if !logicalStartedAt.IsZero() {
+			if timingErr := h.db.SetMessageTurnStartedAt(assistantMessageID, logicalStartedAt); timingErr != nil {
+				h.logger.Warn("机器人：保存续跑逻辑开始时间失败", zap.Error(timingErr), zap.String("messageId", assistantMessageID))
+			}
+		}
 	}
 
-	// 注册运行中任务并向 taskEventBus 镜像进度事件，供 Web 端 task-events 补流。
-	taskCtx, cancelWithCause := context.WithCancelCause(ctx)
-	defer cancelWithCause(nil)
-	taskStatus := "completed"
-	var taskRunID string
-	defer func() {
-		if taskRunID == "" {
-			return
+	for _, accepted := range acceptedCallbacks {
+		if accepted == nil {
+			continue
 		}
-		if cleanupErr := h.tasks.FinishTaskRun(conversationID, taskRunID, taskStatus); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
+		if acceptedErr := accepted(); acceptedErr != nil {
+			taskStatus = "failed"
+			return "", conversationID, acceptedErr
 		}
-	}()
-	if startedTask, err := h.tasks.StartTask(conversationID, message, cancelWithCause); err != nil {
-		if errors.Is(err, ErrTaskAlreadyRunning) {
-			return "", conversationID, fmt.Errorf("当前会话已有任务正在执行中，请稍后再试")
-		}
-		return "", conversationID, fmt.Errorf("无法启动任务: %w", err)
-	} else {
-		taskRunID = startedTask.RunID
 	}
+
 	taskCtx = h.tasks.BindProcessScope(taskCtx, conversationID, taskRunID)
+	taskCtx = mcp.WithMCPConversationID(taskCtx, conversationID)
+	taskCtx = mcp.WithToolRunRegistry(taskCtx, h.tasks)
+	taskCtx = mcp.WithAgentExecuteRunRegistry(taskCtx, h.tasks)
+	busSend := func(eventType, msgText string, data interface{}) {
+		h.publishProgressToTaskEventBus(conversationID, eventType, msgText, data)
+	}
+	taskCtx = multiagent.WithAgentRuntimeCancelRegistrar(taskCtx, func(cancel func(error) bool) func() {
+		return h.tasks.BindAgentRuntimeCancel(conversationID, cancel)
+	})
+	taskCtx = multiagent.WithAgentTurnLoopInterruptRegistrar(taskCtx, func(push func(string) bool) func() {
+		return h.tasks.BindAgentTurnLoopInterrupt(conversationID, push)
+	})
+	taskCtx = multiagent.WithHITLToolInterceptor(taskCtx, func(callCtx context.Context, toolName, arguments string) (string, error) {
+		return h.interceptHITLForAgentTool(callCtx, cancelWithCause, conversationID, assistantMessageID, busSend, toolName, arguments)
+	})
+	h.publishProgressToTaskEventBus(conversationID, "conversation", "", map[string]interface{}{
+		"conversationId":     conversationID,
+		"assistantMessageId": assistantMessageID,
+	})
 	progressCallback := h.createProgressCallback(taskCtx, cancelWithCause, conversationID, assistantMessageID, nil)
+	taskStatus = "completed"
 
 	robotMode := config.NormalizeAgentMode(agentMode)
 	if err := h.db.SetConversationAgentMode(conversationID, robotMode); err != nil {
@@ -1757,6 +1834,7 @@ func (h *AgentHandler) CancelAgentLoop(c *gin.Context) {
 
 	var cause error = ErrTaskCancelled
 	msg := "已提交取消请求，任务将在当前步骤完成后停止。"
+	h.stopASMAgentContinuation(req.ConversationID)
 	h.cancelRunningMCPToolsForConversation(req.ConversationID)
 	h.tasks.AbortActiveAgentExecute(req.ConversationID, "")
 	ok, err := h.tasks.CancelTask(req.ConversationID, cause)

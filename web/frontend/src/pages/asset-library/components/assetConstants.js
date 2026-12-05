@@ -146,6 +146,23 @@ export const EXPORT_COLUMNS = [
     ['last_seen_at', '最近发现'], ['last_scan_at', '上次扫描']
 ];
 
+export const SOURCE_LABELS = {
+    'asm:arl': 'ASM · 灯塔',
+    'asm:xingrin': 'ASM · 星环',
+    'asm:scopesentry': 'ASM · ScopeSentry',
+    fofa: 'FOFA',
+    quake: 'Quake',
+    zoomeye: 'ZoomEye',
+    shodan: 'Shodan',
+    manual: '手动录入'
+};
+
+export function sourceLabel(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    return SOURCE_LABELS[raw.toLowerCase()] || raw;
+}
+
 export function environmentLabel(value) {
     return ENVIRONMENT_LABELS[value] || value || '';
 }

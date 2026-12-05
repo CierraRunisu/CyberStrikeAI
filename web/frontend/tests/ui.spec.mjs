@@ -21,6 +21,7 @@ const PAGE_READS = {
     'asset-overview': ['/api/assets/stats', '/api/assets'],
     'asset-library': ['/api/projects', '/api/assets'],
     'info-collect': [], // No search is triggered just by opening the page.
+    'asm-scan': ['/api/asm/resources', '/api/asm/tasks'],
     vulnerabilities: ['/api/vulnerabilities', '/api/vulnerabilities/filter-options'],
     tasks: ['/api/batch-tasks'],
     workflows: ['/api/workflows', '/api/workflows/runs/pending'],

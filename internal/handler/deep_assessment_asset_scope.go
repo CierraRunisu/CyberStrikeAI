@@ -185,7 +185,8 @@ func (h *AgentHandler) IngestMCPSurface(ctx context.Context, tool, executionID, 
 			return
 		}
 	}
-	if tool == "create_asset" || tool == "update_asset" || tool == "delete_asset" || tool == "query_assets" || tool == "get_asset" {
+	if tool == "create_asset" || tool == "update_asset" || tool == "delete_asset" || tool == "query_assets" || tool == "get_asset" ||
+		(strings.HasPrefix(tool, "asm_") && tool != "asm_list_assets") {
 		return
 	}
 	ownerID := ""

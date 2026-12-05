@@ -146,7 +146,24 @@ export default function BasicSection({ active = true }) {
                     </span>
                 )
             },
-            { label: 'C2', value: data.c2?.enabled ? '已启用' : '未启用' }
+            { label: 'C2', value: data.c2?.enabled ? '已启用' : '未启用' },
+            {
+                label: 'ASM 外部测绘资源',
+                value: (
+                    <span className="settings-overview-inline">
+                        <span>ARL / 星环 / ScopeSentry</span>
+                        <Button
+                            size="small"
+                            theme="borderless"
+                            type="primary"
+                            className="settings-overview-link"
+                            onClick={() => navigate('/asm-scan?tab=resources')}
+                        >
+                            去配置
+                        </Button>
+                    </span>
+                )
+            }
         ];
     }, [config.data, navigate, t]);
 
