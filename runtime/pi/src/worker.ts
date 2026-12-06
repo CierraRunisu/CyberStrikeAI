@@ -40,7 +40,8 @@ interface RunRequest {
   toolSearchMinTools?: number;
   codemode?: boolean; codemodeMode?: "on" | "only"; codemodeInlineBudget?: number;
 }
-interface ToolReply { content: string; images?: Omit<ImageContent, "type">[]; isError?: boolean; executionId?: string; terminate?: boolean; structuredContent?: Record<string, unknown> }
+interface ToolUsage { kind?: string; provider?: string; model?: string; note?: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number }
+interface ToolReply { content: string; images?: Omit<ImageContent, "type">[]; isError?: boolean; executionId?: string; terminate?: boolean; structuredContent?: Record<string, unknown>; usage?: ToolUsage }
 
 interface ActiveRun {
   keepAlive: boolean;
@@ -70,7 +71,23 @@ function resources(prompt: string): ResourceLoader {
   };
 }
 
-function hostTool(current: ActiveRun, def: RunRequest["tools"][number], imageInput: boolean, recorded?: (name: string, reply: ToolReply) => void, entryFor?: (providerId: string) => string | undefined): ToolDefinition {
+function recordToolUsage(manager: SessionManager, fallbackModel: ModelConfig, usage: ToolUsage): void {
+  const input = Math.max(0, Math.trunc(usage.input ?? 0));
+  const output = Math.max(0, Math.trunc(usage.output ?? 0));
+  const cacheRead = Math.max(0, Math.trunc(usage.cacheRead ?? 0));
+  const cacheWrite = Math.max(0, Math.trunc(usage.cacheWrite ?? 0));
+  const totalTokens = Math.max(Math.trunc(usage.totalTokens ?? 0), input + output + cacheRead + cacheWrite);
+  if (totalTokens <= 0) return;
+  manager.appendUsage(
+    usage.kind || "subagent",
+    usage.provider || fallbackModel.provider || "cyberstrike",
+    usage.model || fallbackModel.id,
+    { input, output, cacheRead, cacheWrite, totalTokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    usage.note,
+  );
+}
+
+function hostTool(current: ActiveRun, def: RunRequest["tools"][number], imageInput: boolean, recorded?: (name: string, reply: ToolReply) => void, entryFor?: (providerId: string) => string | undefined, onUsage?: (usage: ToolUsage) => void): ToolDefinition {
   return {
     name: def.name, label: def.name, description: def.description, parameters: def.parameters as never,
     outputSchema: def.outputSchema as never, annotations: def.annotations, namespace: def.namespace ? { name: def.namespace } : undefined,
@@ -90,6 +107,7 @@ function hostTool(current: ActiveRun, def: RunRequest["tools"][number], imageInp
         signal?.addEventListener("abort", abort, { once: true });
         void send({ type: "tool_call", call: { id, providerId, sessionEntryId: entryFor?.(providerId), name: def.name, arguments: args } }).catch(reject);
       });
+      if (reply.usage) onUsage?.(reply.usage);
       if (!reply.isError) recorded?.(def.name, reply);
       const content: any[] = [{ type: "text", text: reply.content + (recorded && !reply.isError ? "\n[Execution receipt: " + (reply.executionId || id) + "]" : "") }];
       if (imageInput && reply.images?.length) {
@@ -462,7 +480,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       } : undefined, workflow ? providerId => {
         const entry = [...manager!.getBranch()].reverse().find(e => e.type === "message" && e.message.role === "assistant" && e.message.content.some(b => b.type === "toolCall" && b.id === providerId));
         return entry?.id;
-      } : undefined), exposure: def.exposure ?? (searchEnabled && !always.has(def.name) ? "deferred" : "direct") })),
+      } : undefined, usage => recordToolUsage(manager!, req.model, usage)), exposure: def.exposure ?? (searchEnabled && !always.has(def.name) ? "deferred" : "direct") })),
       resourceLoader: loader,
     }));
     if (searchEnabled || workflow || codemodeEnabled) await current.session!.bindExtensions({});
@@ -562,9 +580,10 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
         provider: "cyberstrike", model: req.model.id, usage: emptyUsage(), stopReason: "stop", timestamp: Date.now() });
     }
     const response = status === "output_truncated" ? truncatedText : current.session?.getLastAssistantText() ?? "";
+    const sessionTotalTokens = current.session?.getSessionStats().tokens.total ?? 0;
     let history: unknown = exportHistory(current.session?.messages ?? []);
     if (status === "output_truncated") history = ensureTruncatedAssistantHistory(history as Record<string, unknown>[], truncatedText, truncatedReasoning);
-    const result: Record<string, unknown> = { response, history, ...(directResult ?? {}), status, error: failure, sessionFile: manager?.getSessionFile() };
+    const result: Record<string, unknown> = { response, history, ...(sessionTotalTokens > 0 ? { totalTokens: sessionTotalTokens } : {}), ...(directResult ?? {}), status, error: failure, sessionFile: manager?.getSessionFile() };
     if (status === "output_truncated") {
       result.response = truncatedText;
       result.history = history;

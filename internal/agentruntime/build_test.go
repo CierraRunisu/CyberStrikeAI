@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSourceAddressedWorkerRejectsStaleBundleAndSupportsRollback(t *testing.T) {
@@ -45,5 +46,51 @@ func TestSourceAddressedWorkerRejectsStaleBundleAndSupportsRollback(t *testing.T
 	os.WriteFile(source, []byte("version one"), 0o600)
 	if restored, err := ResolveWorker(""); err != nil || restored != worker {
 		t.Fatalf("rollback lost original bundle: %s %v", restored, err)
+	}
+}
+
+func TestPruneRuntimeBundlesKeepsNewestAndProtectsActiveOrRecent(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Now()
+	makeBundle := func(name string, age time.Duration) {
+		dir := filepath.Join(cache, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ready := filepath.Join(dir, ".ready")
+		if err := os.WriteFile(ready, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := now.Add(-age)
+		if err := os.Chtimes(ready, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	makeBundle("b1-oldest-active", 5*time.Hour)
+	makeBundle("b2-old-evict", 4*time.Hour)
+	makeBundle("b3-old-keep", 3*time.Hour)
+	makeBundle("b4-newest-keep", 2*time.Hour)
+	makeBundle("b5-very-recent-protected", 2*time.Minute)
+
+	// Staging directories must never be touched by bundle pruning.
+	staging := filepath.Join(cache, ".staging-12345")
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	pruneRuntimeBundles(cache, "b1-oldest-active", 3, 15*time.Minute)
+
+	// Kept top-3: b1-oldest-active (pinned active), b5 (2m old), b4 (2h old).
+	// b3 (3h) and b2 (4h) exceed keep=3 and are older than 15m -> pruned.
+	for _, want := range []string{"b1-oldest-active", "b4-newest-keep", "b5-very-recent-protected", ".staging-12345"} {
+		if _, err := os.Stat(filepath.Join(cache, want)); err != nil {
+			t.Fatalf("expected %s to be retained, stat err: %v", want, err)
+		}
+	}
+	for _, gone := range []string{"b2-old-evict", "b3-old-keep"} {
+		if _, err := os.Stat(filepath.Join(cache, gone)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be pruned, stat err: %v", gone, err)
+		}
 	}
 }

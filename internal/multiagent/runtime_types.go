@@ -1,5 +1,7 @@
 package multiagent
 
+import "cyberstrike-ai/internal/agentruntime"
+
 const (
 	ReasonModelOutputTruncated   = "model_output_truncated"
 	ReasonUnfinishedPlan         = "unfinished_plan"
@@ -28,4 +30,5 @@ type RunResult struct {
 	EvidenceRefs            []string
 	PendingExecutionIDs     []string
 	MissingChecks           []string
+	Usage                   *agentruntime.ToolUsage
 }

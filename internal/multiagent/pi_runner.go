@@ -225,7 +225,7 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 				content += "\n\n" + note
 			}
 		}
-		return agentruntime.ToolResult{Content: content, IsError: err != nil}, err
+		return agentruntime.ToolResult{Content: content, IsError: err != nil, Usage: res.Usage}, err
 	}
 	res, err := main.run(ctx, message)
 	if res != nil {
@@ -399,6 +399,7 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	}
 	var idsMu sync.Mutex
 	var ids []string
+	var nestedUsage agentruntime.ToolUsage
 	plan := make(piRunPlan)
 	var progressMu sync.Mutex
 	var iteration atomic.Int32
@@ -495,6 +496,15 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 			result.Content = err.Error()
 			result.IsError = true
 		}
+		if result.Usage != nil && result.Usage.TotalTokens > 0 {
+			idsMu.Lock()
+			nestedUsage.Input += result.Usage.Input
+			nestedUsage.Output += result.Usage.Output
+			nestedUsage.CacheRead += result.Usage.CacheRead
+			nestedUsage.CacheWrite += result.Usage.CacheWrite
+			nestedUsage.TotalTokens += result.Usage.TotalTokens
+			idsMu.Unlock()
+		}
 		if options.Native == nil && !r.child && !result.IsError && (localNames[call.Name] || (extraNames[call.Name] && call.Name == "write_todos")) {
 			idsMu.Lock()
 			plan.observe(call, result.Content)
@@ -519,7 +529,7 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 		return result, err
 	}
 	var text, thought, streamPrefix string
-	var modelCalls, promptTokens, completionTokens, cacheRead, cacheWrite, reasoningTokens int
+	var modelCalls, rawInputTokens, promptTokens, completionTokens, cacheRead, cacheWrite, reasoningTokens int
 	reasonID := func() string { return fmt.Sprintf("%s-reasoning-%d", runID, iteration.Load()) }
 	emit := func(e agentruntime.Event) {
 		if options.Event != nil {
@@ -570,6 +580,7 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 			}
 			if json.Unmarshal(e.Data, &d) == nil {
 				modelCalls++
+				rawInputTokens += d.Message.Usage.Input
 				promptTokens += d.Message.Usage.Input + d.Message.Usage.CacheRead + d.Message.Usage.CacheWrite
 				completionTokens += d.Message.Usage.Output
 				cacheRead += d.Message.Usage.CacheRead
@@ -705,6 +716,24 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 			"promptTokens": promptTokens, "completionTokens": completionTokens, "totalTokens": promptTokens + completionTokens,
 			"cachedTokens": cacheRead, "cacheWriteTokens": cacheWrite, "reasoningTokens": reasoningTokens,
 		})
+	}
+	if out != nil {
+		idsMu.Lock()
+		total := promptTokens + completionTokens + nestedUsage.TotalTokens
+		if total > 0 {
+			out.Usage = &agentruntime.ToolUsage{
+				Kind:        "subagent",
+				Provider:    oa.Provider,
+				Model:       oa.Model,
+				Note:        r.agentID,
+				Input:       rawInputTokens + nestedUsage.Input,
+				Output:      completionTokens + nestedUsage.Output,
+				CacheRead:   cacheRead + nestedUsage.CacheRead,
+				CacheWrite:  cacheWrite + nestedUsage.CacheWrite,
+				TotalTokens: total,
+			}
+		}
+		idsMu.Unlock()
 	}
 	if r.child && out != nil {
 		progress("agent_reply", out.Response, map[string]any{"agentName": r.agentID})

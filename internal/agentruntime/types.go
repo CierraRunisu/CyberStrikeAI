@@ -103,6 +103,21 @@ type ToolCall struct {
 	Arguments      map[string]any `json:"arguments"`
 }
 
+// ToolUsage carries out-of-band model usage (such as a delegated subagent run)
+// so the parent Pi SessionManager records it via appendUsage without adding
+// synthetic messages to the LLM context.
+type ToolUsage struct {
+	Kind        string `json:"kind,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Note        string `json:"note,omitempty"`
+	Input       int    `json:"input,omitempty"`
+	Output      int    `json:"output,omitempty"`
+	CacheRead   int    `json:"cacheRead,omitempty"`
+	CacheWrite  int    `json:"cacheWrite,omitempty"`
+	TotalTokens int    `json:"totalTokens,omitempty"`
+}
+
 type ToolResult struct {
 	Content           string         `json:"content"`
 	Images            []Image        `json:"images,omitempty"`
@@ -110,6 +125,7 @@ type ToolResult struct {
 	ExecutionID       string         `json:"executionId,omitempty"`
 	Terminate         bool           `json:"terminate,omitempty"`
 	StructuredContent map[string]any `json:"structuredContent,omitempty"`
+	Usage             *ToolUsage     `json:"usage,omitempty"`
 }
 
 type Result struct {

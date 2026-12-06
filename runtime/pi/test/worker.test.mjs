@@ -1043,3 +1043,78 @@ test("domestic DeepSeek endpoint recovers via clean DNS + direct fallback when l
   assert.equal(result.response, "deepseek-direct-ok");
   assert.ok(dnsQueries >= 1);
 });
+
+test("subagent tool usage is appended to session stats and metrics without entering LLM context", async t => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "csai-pi-usage-"));
+  t.after(() => rm(sessionDir, { recursive: true, force: true }));
+
+  const fixture = await startFixture(t, (_body, res, callNum) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (callNum === 1) {
+      res.write("data: " + JSON.stringify({
+        id: "u1", object: "chat.completion.chunk", model: "fixture",
+        choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "t-sub", type: "function", function: { name: "task", arguments: JSON.stringify({ step: "recon" }) } }] }, finish_reason: null }],
+      }) + "\n\n");
+      res.write("data: " + JSON.stringify({
+        id: "u1", object: "chat.completion.chunk", model: "fixture",
+        choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+        usage: { prompt_tokens: 15, completion_tokens: 5, total_tokens: 20 },
+      }) + "\n\n");
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    res.write("data: " + JSON.stringify({
+      id: "u2", object: "chat.completion.chunk", model: "fixture",
+      choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "t-done", type: "function", function: { name: "complete_step", arguments: JSON.stringify({ summary: "done" }) } }] }, finish_reason: null }],
+    }) + "\n\n");
+    res.write("data: " + JSON.stringify({
+      id: "u2", object: "chat.completion.chunk", model: "fixture",
+      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      usage: { prompt_tokens: 25, completion_tokens: 5, total_tokens: 30 },
+    }) + "\n\n");
+    res.end("data: [DONE]\n\n");
+  });
+
+  const req = {
+    ...request(fixture.url, sessionDir),
+    nativeWorkflow: { completionTool: "complete_step" },
+    tools: [
+      { name: "task", description: "Run specialist", parameters: { type: "object", properties: { step: { type: "string" } } } },
+      { name: "complete_step", description: "Finish step", parameters: { type: "object", properties: { summary: { type: "string" } } } },
+    ],
+  };
+
+  const { records, result } = await invoke(t, req, (r, send) => {
+    if (r.type !== "tool_call") return;
+    if (r.call.name === "task") {
+      send({
+        type: "tool_result",
+        id: r.call.id,
+        result: {
+          content: "specialist-evidence",
+          usage: { kind: "subagent", provider: "openai", model: "specialist-model", note: "recon-agent", input: 100, output: 40, totalTokens: 140 },
+        },
+      });
+    } else if (r.call.name === "complete_step") {
+      send({ type: "tool_result", id: r.call.id, result: { content: "submitted", terminate: true } });
+    }
+  });
+
+  assert.equal(result.status, "completed", result.error);
+  // 20 (turn 1) + 140 (subagent appendUsage) + 30 (turn 2) = 190 total tokens
+  assert.equal(result.totalTokens, 190);
+
+  const metricTokens = records.filter(r => r.type === "event" && r.event.type === "session_metrics").map(r => r.event.data.tokens);
+  assert.ok(metricTokens.includes(190), `expected session_metrics to include 190, got ${JSON.stringify(metricTokens)}`);
+
+  // Second LLM request must not contain synthetic usage messages in context.
+  const secondPromptRaw = JSON.stringify(fixture.requests[1].messages);
+  assert.equal(secondPromptRaw.includes("recon-agent"), false);
+
+  const sessionJsonl = await readFile(result.sessionFile, "utf8");
+  const usageEntries = sessionJsonl.trim().split("\n").map(line => JSON.parse(line)).filter(e => e.type === "usage");
+  assert.equal(usageEntries.length, 1);
+  assert.equal(usageEntries[0].kind, "subagent");
+  assert.equal(usageEntries[0].note, "recon-agent");
+  assert.equal(usageEntries[0].usage.totalTokens, 140);
+});

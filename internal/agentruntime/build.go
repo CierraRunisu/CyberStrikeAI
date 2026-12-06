@@ -12,6 +12,12 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
+)
+
+const (
+	maxRetainedRuntimeBundles = 3
+	minRuntimeBundlePruneAge  = 15 * time.Minute
 )
 
 func runtimeSourceFiles(root string) ([]string, error) {
@@ -74,8 +80,12 @@ func preparePiRuntime(ctx context.Context, root, node string) (string, error) {
 	cache := filepath.Join(root, ".builds")
 	dest := filepath.Join(cache, fingerprint)
 	worker := filepath.Join(dest, "dist", "worker.js")
-	if _, err := os.Stat(filepath.Join(dest, ".ready")); err == nil {
+	readyMarker := filepath.Join(dest, ".ready")
+	if _, err := os.Stat(readyMarker); err == nil {
 		if _, err = os.Stat(worker); err == nil {
+			now := time.Now()
+			_ = os.Chtimes(readyMarker, now, now)
+			pruneRuntimeBundles(cache, fingerprint, maxRetainedRuntimeBundles, minRuntimeBundlePruneAge)
 			return worker, nil
 		}
 	}
@@ -144,5 +154,51 @@ func preparePiRuntime(ctx context.Context, root, node string) (string, error) {
 		}
 		return "", err
 	}
+	pruneRuntimeBundles(cache, fingerprint, maxRetainedRuntimeBundles, minRuntimeBundlePruneAge)
 	return worker, nil
+}
+
+func pruneRuntimeBundles(cacheDir, activeFingerprint string, keep int, minAge time.Duration) {
+	if keep < 1 {
+		keep = 1
+	}
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return
+	}
+	type bundleEntry struct {
+		name    string
+		modTime time.Time
+	}
+	var ready []bundleEntry
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(cacheDir, name, ".ready"))
+		if err != nil {
+			continue
+		}
+		ready = append(ready, bundleEntry{name: name, modTime: info.ModTime()})
+	}
+	if len(ready) <= keep {
+		return
+	}
+	sort.Slice(ready, func(i, j int) bool {
+		if ready[i].name == activeFingerprint {
+			return true
+		}
+		if ready[j].name == activeFingerprint {
+			return false
+		}
+		return ready[i].modTime.After(ready[j].modTime)
+	})
+	cutoff := time.Now().Add(-minAge)
+	for _, b := range ready[keep:] {
+		if b.name == activeFingerprint || b.modTime.After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(cacheDir, b.name))
+	}
 }

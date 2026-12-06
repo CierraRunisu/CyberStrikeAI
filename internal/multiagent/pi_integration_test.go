@@ -572,6 +572,10 @@ func TestPiMultiUsesNativeChildAndRestrictsItsTools(t *testing.T) {
 	if res.Response != "verified multi" || calls.Load() != 4 || executions.Load() != 1 || len(res.MCPExecutionIDs) != 1 {
 		t.Fatalf("result=%+v calls=%d executions=%d", res, calls.Load(), executions.Load())
 	}
+	// 4 model calls * 30 tokens each (2 parent + 2 specialist subagent) = 120 tokens.
+	if res.Usage == nil || res.Usage.TotalTokens != 120 {
+		t.Fatalf("expected combined parent+subagent usage of 120 tokens, got %+v", res.Usage)
+	}
 }
 
 func TestPiRepeatedProviderIDDoesNotSuppressNewToolInvocation(t *testing.T) {
