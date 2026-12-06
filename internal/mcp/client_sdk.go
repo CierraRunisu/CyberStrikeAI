@@ -428,12 +428,44 @@ func createSDKClient(ctx context.Context, serverCfg config.ExternalMCPServerConf
 		return nil, fmt.Errorf("不支持的传输模式: %s（支持: stdio, sse, http）", transport)
 	}
 
-	session, err := client.Connect(ctx, t, nil)
+	protocol, err := sessionProtocolVersion(serverCfg.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	session, err := client.Connect(ctx, t, &mcp.ClientSessionOptions{ProtocolVersion: protocol})
 	if err != nil {
 		return nil, fmt.Errorf("连接失败: %w", err)
 	}
 
 	return newSDKClientFromSession(session, client, logger), nil
+}
+
+const (
+	// defaultExternalMCPProtocol keeps the initialize-first handshake. go-sdk >= v1.7
+	// otherwise probes server/discover first, which old servers may never answer.
+	defaultExternalMCPProtocol   = "2025-11-25"
+	statelessExternalMCPProtocol = "2026-07-28"
+)
+
+var externalMCPProtocols = map[string]bool{
+	statelessExternalMCPProtocol: true,
+	defaultExternalMCPProtocol:   true,
+	"2025-06-18":                 true,
+	"2025-03-26":                 true,
+	"2024-11-05":                 true,
+}
+
+// sessionProtocolVersion maps the per-server protocol setting to the version
+// requested at connect time.
+func sessionProtocolVersion(configured string) (string, error) {
+	v := strings.TrimSpace(configured)
+	if v == "" {
+		return defaultExternalMCPProtocol, nil
+	}
+	if !externalMCPProtocols[v] {
+		return "", fmt.Errorf("不支持的 MCP 协议版本: %s（支持: 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05）", v)
+	}
+	return v, nil
 }
 
 func envMapToSlice(env map[string]string) []string {

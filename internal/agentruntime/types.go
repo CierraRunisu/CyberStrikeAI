@@ -8,6 +8,9 @@ import (
 
 const ProtocolVersion = 1
 
+// PiSDKVersion is the pinned Pi SDK version the worker must report as ready.
+const PiSDKVersion = "1.8.0"
+
 type Model struct {
 	Provider        string            `json:"provider"`
 	API             string            `json:"api,omitempty"`

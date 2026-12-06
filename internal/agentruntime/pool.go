@@ -83,7 +83,7 @@ func startPiWorker(ctx context.Context, node, workerPath string) (*piWorker, err
 	defer readyTimeout.Stop()
 	select {
 	case r := <-w.incoming:
-		if r.Type != "ready" || r.Version != ProtocolVersion || r.SDKVersion != "1.7.0" {
+		if r.Type != "ready" || r.Version != ProtocolVersion || r.SDKVersion != PiSDKVersion {
 			w.destroy()
 			return nil, errors.New("Pi runtime protocol mismatch")
 		}

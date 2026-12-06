@@ -470,6 +470,9 @@ func updateExternalMCPConfig(doc *yaml.Node, cfg config.ExternalMCPConfig) {
 		if serverCfg.KeepAlive > 0 {
 			setIntInMap(serverNode, "keep_alive", serverCfg.KeepAlive)
 		}
+		if serverCfg.Protocol != "" {
+			setStringInMap(serverNode, "protocol", serverCfg.Protocol)
+		}
 
 		setBoolInMap(serverNode, "external_mcp_enable", serverCfg.ExternalMCPEnable)
 		if serverCfg.ToolEnabled != nil && len(serverCfg.ToolEnabled) > 0 {

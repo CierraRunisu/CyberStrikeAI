@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased · Pi 1.8.0 运行时与 MCP Go SDK v1.9.0 升级
+
+- **Pi SDK 升级至 `1.8.0`**：沿用现有 Worker 接口，无需代码改动；获得 Google `MALFORMED_RESPONSE`、Bedrock `Too many tokens`、网关 `upstream SSE stream failed` 自动重试，OpenAI 兼容通道 Claude thinking signature 保留、Gemini 3+ URL-safe 签名、Groq 可选参数与 DeepSeek 前缀缓存修复，同 tick 并发 `prompt()` 排队、技能 `SKILL.md` 常驻内存与 codemode `tools`/`console` 变量名修复。Go 侧 Worker 就绪校验收敛为 `agentruntime.PiSDKVersion` 常量。
+- **MCP Go SDK 升级至 `v1.9.0`**：外部 MCP 客户端获得连接泄漏 / 关闭挂死 / 畸形工具 panic / SSE 解析修复，HTTP 跨域重定向限制、stdio 帧长与缓存上限等加固，以及非 2xx JSON-RPC 错误体透出。
+- **外部 MCP 协议版本开关**：新增每服务器可选 `protocol` 字段，默认 `2025-11-25` 保持先 `initialize` 握手，避免新版 SDK 先探测 `server/discover` 时旧版服务器（如 Python `mcp<1.9.4`）无响应；设为 `2026-07-28` 可对支持的服务器启用无状态新协议。
+
 ## 2026-12-05 · v1.8.4 外部攻击面测绘（ASM）全链路融合、深度测评规划账本升级与一键版本回滚
 
 - **外部攻击面测绘（ASM）全平台融合与 Semi Design 工作台**：统一纳管 `ARL 2.6.3`（灯塔）、`XingRin v1.5.8`（星环）与 `ScopeSentry v1.9.3` 测绘平台，支持加密凭据托管、连接测试、四级内置预设策略一键校准、ScopeSentry 模板校验令牌与受控引擎参数编排，并在 `资产管理` 下提供与全站视觉一致的 `ASM 扫描` 工作台与系统设置快捷配置入口。

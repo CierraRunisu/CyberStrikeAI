@@ -1529,6 +1529,10 @@ type ExternalMCPServerConfig struct {
 	MaxRetries        int `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`               // Streamable HTTP 断线重连次数（默认 5）
 	TerminateDuration int `yaml:"terminate_duration,omitempty" json:"terminate_duration,omitempty"` // stdio 进程优雅关闭等待秒数（默认 5）
 	KeepAlive         int `yaml:"keep_alive,omitempty" json:"keep_alive,omitempty"`                 // 客户端心跳间隔秒数（0 = 禁用）
+	// Protocol 指定连接使用的 MCP 协议版本。留空 = 2025-11-25（先 initialize，兼容旧服务器）；
+	// "2026-07-28" = 先 server/discover 走无状态新协议，失败再回退 initialize。
+	// 旧版 Python MCP（mcp<1.9.4）收到未知请求会无响应，因此新协议需按服务器显式开启。
+	Protocol string `yaml:"protocol,omitempty" json:"protocol,omitempty"`
 
 	// 通用配置
 	Description       string          `yaml:"description,omitempty" json:"description,omitempty"`
