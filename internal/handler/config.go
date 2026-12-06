@@ -771,26 +771,26 @@ func (h *ConfigHandler) GetTools(c *gin.Context) {
 
 // UpdateConfigRequest 更新配置请求
 type UpdateConfigRequest struct {
-	Proxy        *config.ProxyConfig         `json:"proxy,omitempty"`
-	AgentRuntime *AgentRuntimeUpdate         `json:"agent_runtime,omitempty"`
-	AI           *config.AIConfig            `json:"ai,omitempty"`
-	AIChannel    *AIChannelUpdate            `json:"ai_channel,omitempty"`
-	OpenAI       *config.OpenAIConfig        `json:"openai,omitempty"`
-	Vision       *config.VisionConfig        `json:"vision,omitempty"`
-	FOFA         *config.FofaConfig          `json:"fofa,omitempty"`
-	ZoomEye      *config.SpaceSearchConfig   `json:"zoomeye,omitempty"`
-	Quake        *config.SpaceSearchConfig   `json:"quake,omitempty"`
-	Shodan       *config.SpaceSearchConfig   `json:"shodan,omitempty"`
-	MCP          *config.MCPConfig           `json:"mcp,omitempty"`
+	Proxy          *config.ProxyConfig         `json:"proxy,omitempty"`
+	AgentRuntime   *AgentRuntimeUpdate         `json:"agent_runtime,omitempty"`
+	AI             *config.AIConfig            `json:"ai,omitempty"`
+	AIChannel      *AIChannelUpdate            `json:"ai_channel,omitempty"`
+	OpenAI         *config.OpenAIConfig        `json:"openai,omitempty"`
+	Vision         *config.VisionConfig        `json:"vision,omitempty"`
+	FOFA           *config.FofaConfig          `json:"fofa,omitempty"`
+	ZoomEye        *config.SpaceSearchConfig   `json:"zoomeye,omitempty"`
+	Quake          *config.SpaceSearchConfig   `json:"quake,omitempty"`
+	Shodan         *config.SpaceSearchConfig   `json:"shodan,omitempty"`
+	MCP            *config.MCPConfig           `json:"mcp,omitempty"`
 	Tools          []ToolEnableStatus          `json:"tools,omitempty"`
 	Agent          *AgentConfigUpdate          `json:"agent,omitempty"`
 	Hitl           *config.HitlConfig          `json:"hitl,omitempty"`
 	HitlAuditModel *HitlAuditModelUpdate       `json:"hitl_audit_model,omitempty"`
 	Knowledge      *config.KnowledgeConfig     `json:"knowledge,omitempty"`
-	Robots       *config.RobotsConfig        `json:"robots,omitempty"`
-	MultiAgent   *config.MultiAgentAPIUpdate `json:"multi_agent,omitempty"`
-	C2           *config.C2APIUpdate         `json:"c2,omitempty"`
-	Storage      *config.StorageConfig       `json:"storage,omitempty"`
+	Robots         *config.RobotsConfig        `json:"robots,omitempty"`
+	MultiAgent     *config.MultiAgentAPIUpdate `json:"multi_agent,omitempty"`
+	C2             *config.C2APIUpdate         `json:"c2,omitempty"`
+	Storage        *config.StorageConfig       `json:"storage,omitempty"`
 }
 
 // AgentConfigUpdate 用于 PATCH /api/config 的 agent 段：仅 JSON 中出现的字段（指针非 nil）覆盖内存配置。
@@ -2218,7 +2218,9 @@ func (h *ConfigHandler) ApplyConfig(c *gin.Context) {
 
 	// 更新AttackChainHandler的OpenAI与运行时配置
 	if h.attackChainHandler != nil {
-		if rtUpdater, ok := h.attackChainHandler.(interface{ SetAgentRuntime(config.AgentRuntimeConfig) }); ok {
+		if rtUpdater, ok := h.attackChainHandler.(interface {
+			SetAgentRuntime(config.AgentRuntimeConfig)
+		}); ok {
 			rtUpdater.SetAgentRuntime(h.config.AgentRuntime)
 		}
 		h.attackChainHandler.UpdateConfig(&h.config.OpenAI)
@@ -2227,7 +2229,9 @@ func (h *ConfigHandler) ApplyConfig(c *gin.Context) {
 
 	// 更新检索器配置（如果知识库启用）
 	if h.config.Knowledge.Enabled && h.retrieverUpdater != nil {
-		if rtUpdater, ok := h.retrieverUpdater.(interface{ SetAgentRuntime(config.AgentRuntimeConfig) }); ok {
+		if rtUpdater, ok := h.retrieverUpdater.(interface {
+			SetAgentRuntime(config.AgentRuntimeConfig)
+		}); ok {
 			rtUpdater.SetAgentRuntime(h.config.AgentRuntime)
 		}
 		retrievalConfig := knowledge.RetrievalConfigFromYAML(h.config.Knowledge.Retrieval)

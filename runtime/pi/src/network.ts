@@ -68,6 +68,7 @@ const OS_PROXY_PROFILE: TransportProfile = {
 const dispatcherCache = new Map<string, Dispatcher>();
 const preferredProfileByOrigin = new Map<string, TransportProfile["id"]>();
 const cleanDnsCache = new Map<string, { expiresAt: number; addresses: string[] }>();
+const preConnectErrors = new WeakSet<object>();
 let cachedOsProxy: { expiresAt: number; value: ProxySettings | undefined } | undefined;
 
 function blocked(message: string): Response {
@@ -346,6 +347,9 @@ export function isPreResponseConnectError(error: unknown): boolean {
     if (/cert_|certificate|self[- ]signed|altname|untrusted/.test(message + " " + code)) {
       return false;
     }
+    if (preConnectErrors.has(current)) {
+      return true;
+    }
     if (
       message.includes("before secure tls connection was established") ||
       message.includes("tls handshake") ||
@@ -394,7 +398,13 @@ function withUndiciErrorListener<T extends Dispatcher>(dispatcher: T): T {
 }
 
 function createUndiciClient(origin: URL | string, options: Client.Options): Dispatcher {
-  return withUndiciErrorListener(new Client(origin, options));
+  const client = withUndiciErrorListener(new Client(origin, options));
+  client.on("connectionError", (_origin, _targets, err) => {
+    if (typeof err === "object" && err !== null) {
+      preConnectErrors.add(err);
+    }
+  });
+  return client;
 }
 
 function createUndiciOriginDispatcher(origin: URL | string, options: Pool.Options): Dispatcher {

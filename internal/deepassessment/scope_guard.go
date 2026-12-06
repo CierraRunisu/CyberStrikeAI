@@ -10,7 +10,7 @@ import (
 )
 
 type ExclusionGuard struct {
-	domains []string       // normalized lowercase domain (matches exact + subdomains)
+	domains []string // normalized lowercase domain (matches exact + subdomains)
 	ips     map[string]bool
 	cidrs   []netip.Prefix
 }

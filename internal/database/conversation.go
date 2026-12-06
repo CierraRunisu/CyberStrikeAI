@@ -75,9 +75,9 @@ type Message struct {
 	MCPExecutionIDs  []string                 `json:"mcpExecutionIds,omitempty"`
 	ProcessDetails   []map[string]interface{} `json:"processDetails,omitempty"`
 	// TurnStartedAt is the logical start of a chained Agent turn (e.g. ASM continuation).
-	TurnStartedAt    *time.Time               `json:"turnStartedAt,omitempty"`
-	CreatedAt        time.Time                `json:"createdAt"`
-	UpdatedAt        time.Time                `json:"updatedAt"`
+	TurnStartedAt *time.Time `json:"turnStartedAt,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 }
 
 // CreateConversation 创建新对话

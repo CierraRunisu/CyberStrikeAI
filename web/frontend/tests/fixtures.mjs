@@ -57,6 +57,7 @@ export const ASSESSMENT = {
     rounds: 0, steps: [], created_at: STAMP, updated_at: STAMP
 };
 export const EMPTY_COVERAGE = { records: [], gaps: [], counts: {}, goals: [], constraints: [] };
+export const EMPTY_LEDGER = { capability_policy: 'shadow', hypotheses: [], capabilities: [], discovery_artifacts: [] };
 export const CONVERSATION = {
     id: 'fixture-conversation', title: '示例会话', createdAt: STAMP, updatedAt: STAMP,
     messages: [
@@ -151,6 +152,8 @@ function makeReads(session) {
         '/api/deep-assessments': { tasks: [ASSESSMENT], has_more: false },
         [`/api/deep-assessments/${ASSESSMENT.id}`]: { task: ASSESSMENT, intent_counts: {}, step_total: 0 },
         [`/api/deep-assessments/${ASSESSMENT.id}/coverage`]: EMPTY_COVERAGE,
+        [`/api/deep-assessments/${ASSESSMENT.id}/ledger`]: EMPTY_LEDGER,
+        [`/api/deep-assessments/${ASSESSMENT.id}/credentials`]: { credentials: [] },
         [`/api/deep-assessments/${ASSESSMENT.id}/surface-items`]: { items: [], has_more: false },
         '/api/deep-assessments/options': { models: [], roles: [], projects: [PROJECT] },
         '/api/plugins/catalog': { items: [], hidden_builtins: 0 },

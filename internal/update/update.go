@@ -186,8 +186,8 @@ type Snapshot struct {
 	BranchConfigured bool   `json:"branchConfigured,omitempty"`
 	BranchSwitch     bool   `json:"branchSwitch,omitempty"`
 	Commit           string `json:"commit"`
-	Subject      string `json:"subject"`
-	CommittedAt  string `json:"committedAt"`
+	Subject          string `json:"subject"`
+	CommittedAt      string `json:"committedAt"`
 
 	Behind int `json:"behind"`
 	Ahead  int `json:"ahead"`

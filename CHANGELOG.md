@@ -6,6 +6,7 @@
 - **MCP Go SDK 升级至 `v1.9.0`**：外部 MCP 客户端获得连接泄漏 / 关闭挂死 / 畸形工具 panic / SSE 解析修复，HTTP 跨域重定向限制、stdio 帧长与缓存上限等加固，以及非 2xx JSON-RPC 错误体透出。
 - **外部 MCP 协议版本开关**：新增每服务器可选 `protocol` 字段，默认 `2025-11-25` 保持先 `initialize` 握手，避免新版 SDK 先探测 `server/discover` 时旧版服务器（如 Python `mcp<1.9.4`）无响应；设为 `2026-07-28` 可对支持的服务器启用无状态新协议。
 - **依赖安全修复（govulncheck 可达漏洞清零）**：`golang.org/x/net` `v0.53.0 → v0.60.0`、`golang.org/x/image` 2019 快照 `→ v0.45.0`、`golang.org/x/text` `v0.37.0 → v0.42.0`、`gorilla/websocket` 升级至修复弱 PRNG 掩码密钥的上游提交；前端 `dompurify` `3.4.18 → 3.5.1`（修复 `SAFE_FOR_TEMPLATES` 绕过）并重建内嵌前端产物。因修复版 `x/net` 要求，Go 最低版本提升至 `1.26`（Docker 构建镜像同步为 `golang:1.26-bookworm`）。
+- **测试修复、全库格式统一与 CI 门禁补全**：补齐前端测试 Fixture 对深度测评 `/ledger` 与 `/credentials` 的本地响应及页头刷新选择器；通过 Undici `connectionError` 事件精确记录连接建立前错误，修复 macOS / 新版 Node 下预 TLS 握手阶段 `read ECONNRESET` 未触发 IPv4 回退的问题；统一全库 Go 文件 `gofmt` 格式，并新增 `ci-quality.yml` 工作流执行全量 `gofmt`、`go vet`、`go test ./...`、`govulncheck` 与生产依赖 `npm audit` 门禁。
 
 ## 2026-12-05 · v1.8.4 外部攻击面测绘（ASM）全链路融合、深度测评规划账本升级与一键版本回滚
 

@@ -445,7 +445,7 @@ func (h *ASMHandler) ListTaskHistory(c *gin.Context) {
 	page, err := h.service.ListTaskHistory(asm.TaskHistoryFilter{
 		Provider: c.Query("provider"), ResourceID: c.Query("resource_id"),
 		ProjectID: c.Query("project_id"),
-		Status: c.Query("status"), Query: c.Query("query"),
+		Status:    c.Query("status"), Query: c.Query("query"),
 		Page: asmQueryInt(c, "page", 1), PageSize: asmQueryInt(c, "page_size", 20),
 	})
 	if err != nil {

@@ -69,25 +69,25 @@ type Request struct {
 	WorkingDir     string          `json:"workingDir,omitempty"`
 	SystemPrompt   string          `json:"systemPrompt"`
 	// SystemPromptDynamic is appended verbatim, including its leading separator.
-	SystemPromptDynamic string          `json:"systemPromptDynamic,omitempty"`
-	Message             string          `json:"message"`
-	Images              []Image         `json:"images,omitempty"`
-	History             json.RawMessage `json:"history,omitempty"`
-	Model               Model           `json:"model"`
-	FallbackModels      []Model         `json:"fallbackModels,omitempty"`
-	RetryMax            int             `json:"retryMax,omitempty"`
-	RetryMaxDelayMS     int             `json:"retryMaxDelayMs,omitempty"`
-	Tools               []Tool          `json:"tools"`
-	SkillPaths          []string        `json:"skillPaths,omitempty"`
-	SkillToolName       string          `json:"skillToolName,omitempty"`
-	ToolSearch          bool            `json:"toolSearch"`
-	ToolSearchMinTools  int             `json:"toolSearchMinTools,omitempty"`
-	AlwaysVisibleTools  []string        `json:"alwaysVisibleTools,omitempty"`
-	Codemode             bool   `json:"codemode,omitempty"`
-	CodemodeMode         string `json:"codemodeMode,omitempty"`
-	CodemodeInlineBudget int    `json:"codemodeInlineBudget,omitempty"`
-	SessionDir          string          `json:"sessionDir,omitempty"`
-	MaxTurns            int             `json:"maxTurns"`
+	SystemPromptDynamic  string          `json:"systemPromptDynamic,omitempty"`
+	Message              string          `json:"message"`
+	Images               []Image         `json:"images,omitempty"`
+	History              json.RawMessage `json:"history,omitempty"`
+	Model                Model           `json:"model"`
+	FallbackModels       []Model         `json:"fallbackModels,omitempty"`
+	RetryMax             int             `json:"retryMax,omitempty"`
+	RetryMaxDelayMS      int             `json:"retryMaxDelayMs,omitempty"`
+	Tools                []Tool          `json:"tools"`
+	SkillPaths           []string        `json:"skillPaths,omitempty"`
+	SkillToolName        string          `json:"skillToolName,omitempty"`
+	ToolSearch           bool            `json:"toolSearch"`
+	ToolSearchMinTools   int             `json:"toolSearchMinTools,omitempty"`
+	AlwaysVisibleTools   []string        `json:"alwaysVisibleTools,omitempty"`
+	Codemode             bool            `json:"codemode,omitempty"`
+	CodemodeMode         string          `json:"codemodeMode,omitempty"`
+	CodemodeInlineBudget int             `json:"codemodeInlineBudget,omitempty"`
+	SessionDir           string          `json:"sessionDir,omitempty"`
+	MaxTurns             int             `json:"maxTurns"`
 }
 
 type Event struct {

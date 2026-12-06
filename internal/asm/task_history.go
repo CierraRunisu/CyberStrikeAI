@@ -586,7 +586,7 @@ func (s *Service) recordCreatedTask(conn *Connection, req TaskRequest, result in
 		item := &database.ASMTask{
 			ID: localID, BatchID: batchID, BatchIndex: index, BatchSize: len(entries),
 			ResourceID: conn.Resource.ID, ResourceName: conn.Resource.Name,
-			Provider: normalizeProvider(conn.Resource.Provider),
+			Provider:  normalizeProvider(conn.Resource.Provider),
 			ProjectID: strings.TrimSpace(req.ProjectID), ConversationID: strings.TrimSpace(req.ConversationID),
 			OwnerUserID: strings.TrimSpace(req.OwnerUserID), AutoIngest: autoIngest,
 			CreationSource: creationSource, RemoteTaskID: entry.RemoteID,
@@ -839,7 +839,7 @@ func (s *Service) ListTaskHistory(filter TaskHistoryFilter) (TaskHistoryPage, er
 	items, total, err := s.db.ListASMTasks(database.ASMTaskFilter{
 		Provider: normalizeProvider(filter.Provider), ResourceID: strings.TrimSpace(filter.ResourceID),
 		ProjectID: strings.TrimSpace(filter.ProjectID),
-		Status: strings.TrimSpace(filter.Status), Query: strings.TrimSpace(filter.Query),
+		Status:    strings.TrimSpace(filter.Status), Query: strings.TrimSpace(filter.Query),
 		Page: page, PageSize: pageSize,
 	})
 	if err != nil {

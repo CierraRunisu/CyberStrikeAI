@@ -50,24 +50,24 @@ type Task struct {
 	ProxyMode              string              `json:"proxy_mode,omitempty"`
 	ProxyPolicy            *config.ProxyConfig `json:"proxy_policy,omitempty"`
 	DecomposeGoals         bool                `json:"decompose_goals,omitempty"`
-	GoalsDecomposed  bool       `json:"goals_decomposed,omitempty"`
-	Role             string     `json:"role"`
-	Model            string     `json:"model"`
-	HITLPolicy       string     `json:"hitl_policy"`
-	Concurrency      int        `json:"concurrency"`
-	MaxRounds        int        `json:"max_rounds,omitempty"`
-	RemainingSeconds int64      `json:"remaining_seconds,omitempty"`
-	Rounds           int        `json:"rounds"`
-	Status           string     `json:"status"`
-	Revision         int64      `json:"revision"`
-	Strategy         string     `json:"strategy"`
-	Summary          string     `json:"summary"`
-	Question         string     `json:"question"`
-	Guidance         []string   `json:"guidance"`
-	Steps            []Step     `json:"steps"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
-	RunStartedAt     *time.Time `json:"run_started_at,omitempty"`
+	GoalsDecomposed        bool                `json:"goals_decomposed,omitempty"`
+	Role                   string              `json:"role"`
+	Model                  string              `json:"model"`
+	HITLPolicy             string              `json:"hitl_policy"`
+	Concurrency            int                 `json:"concurrency"`
+	MaxRounds              int                 `json:"max_rounds,omitempty"`
+	RemainingSeconds       int64               `json:"remaining_seconds,omitempty"`
+	Rounds                 int                 `json:"rounds"`
+	Status                 string              `json:"status"`
+	Revision               int64               `json:"revision"`
+	Strategy               string              `json:"strategy"`
+	Summary                string              `json:"summary"`
+	Question               string              `json:"question"`
+	Guidance               []string            `json:"guidance"`
+	Steps                  []Step              `json:"steps"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	RunStartedAt           *time.Time          `json:"run_started_at,omitempty"`
 }
 
 type Step struct {

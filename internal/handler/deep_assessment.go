@@ -474,25 +474,25 @@ func (h *AgentHandler) DeleteDeepAssessment(c *gin.Context) {
 
 func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 	var req struct {
-		Revision           *int64              `json:"revision"`
-		CleanupConfirmed   bool                `json:"cleanup_confirmed"`
-		Message            string              `json:"message"`
-		StepID             string              `json:"step_id"`
-		Reconciled         bool                `json:"reconciled"`
-		Priority           int                 `json:"priority"`
-		AppendObjective    string              `json:"append_objective"`
-		AppendCriteria     string              `json:"append_criteria"`
-		AutoStart          *bool               `json:"auto_start"`
+		Revision           *int64               `json:"revision"`
+		CleanupConfirmed   bool                 `json:"cleanup_confirmed"`
+		Message            string               `json:"message"`
+		StepID             string               `json:"step_id"`
+		Reconciled         bool                 `json:"reconciled"`
+		Priority           int                  `json:"priority"`
+		AppendObjective    string               `json:"append_objective"`
+		AppendCriteria     string               `json:"append_criteria"`
+		AutoStart          *bool                `json:"auto_start"`
 		NewStep            *deepassessment.Step `json:"new_step"`
-		Concurrency        *int                `json:"concurrency"`
-		Model              *string             `json:"model"`
-		FallbackModels     *[]string           `json:"fallback_models"`
-		NoiseProfile       *string             `json:"noise_profile"`
-		CapabilityPolicy   *string             `json:"capability_policy"`
-		NoYieldMinutes     *int                `json:"no_yield_minutes"`
-		NoYieldMinSeverity *string             `json:"no_yield_min_severity"`
-		ProxyMode          *string             `json:"proxy_mode"`
-		ProxyPolicy        *config.ProxyConfig `json:"proxy_policy"`
+		Concurrency        *int                 `json:"concurrency"`
+		Model              *string              `json:"model"`
+		FallbackModels     *[]string            `json:"fallback_models"`
+		NoiseProfile       *string              `json:"noise_profile"`
+		CapabilityPolicy   *string              `json:"capability_policy"`
+		NoYieldMinutes     *int                 `json:"no_yield_minutes"`
+		NoYieldMinSeverity *string              `json:"no_yield_min_severity"`
+		ProxyMode          *string              `json:"proxy_mode"`
+		ProxyPolicy        *config.ProxyConfig  `json:"proxy_policy"`
 	}
 	if !deepAssessmentBody(c, &req) {
 		return

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import {
     test, expect, visit, ready, screenshot, label, conversationListFixture,
-    READ_PERMISSIONS, UI_PERMISSIONS, PROJECT, FACT, VULNERABILITY, ASSESSMENT, EMPTY_COVERAGE,
+    READ_PERMISSIONS, UI_PERMISSIONS, PROJECT, FACT, VULNERABILITY, ASSESSMENT, EMPTY_COVERAGE, EMPTY_LEDGER,
     CONVERSATION, STREAM_REPLY, APP_VERSION
 } from './fixtures.mjs';
 
@@ -1177,11 +1177,11 @@ test('deep assessment: detail shows the channel name and counts active time unti
         task: { ...task, status: 'paused', active_seconds: 27, run_started_at: null },
         model_channel_name
     } });
-    await button(main, '刷新').click();
+    await button(main.locator('.cs-page-header'), '刷新').click();
     const pausedElapsed = main.locator('.cs-stat-card').filter({ hasText: '已暂停' }).locator('.cs-stat-detail');
     await expect(pausedElapsed).toHaveText('27 秒');
     await page.clock.setFixedTime(now + 6000);
-    await button(main, '刷新').click();
+    await button(main.locator('.cs-page-header'), '刷新').click();
     await expect(pausedElapsed).toHaveText('27 秒');
     expect(mockApi.writes()).toEqual([]);
 });
@@ -1194,6 +1194,7 @@ test('deep assessment: auto-generated names do not repeat the objective in the h
         mockApi.respond('GET', path, { json: { task: { ...ASSESSMENT, id, name, objective } } });
         mockApi.respond('GET', `${path}/events`, { json: { events: [] } });
         mockApi.respond('GET', `${path}/coverage`, { json: EMPTY_COVERAGE });
+        mockApi.respond('GET', `${path}/ledger`, { json: EMPTY_LEDGER });
         await page.goto(`/static/app/#/deep-assessments?id=${id}`);
         const main = await ready(page);
         await expect(main.locator('.cs-page-title')).toHaveText(name);
