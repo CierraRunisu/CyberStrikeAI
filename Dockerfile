@@ -16,7 +16,7 @@
 # ==============================================================================
 
 ARG NODE_IMAGE=node:22-bookworm-slim
-ARG GO_IMAGE=golang:1.25-bookworm
+ARG GO_IMAGE=golang:1.26-bookworm
 ARG SLIM_BASE_IMAGE=debian:bookworm-slim
 ARG KALI_BASE_IMAGE=kalilinux/kali-rolling
 

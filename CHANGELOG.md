@@ -5,6 +5,7 @@
 - **Pi SDK 升级至 `1.8.0`**：沿用现有 Worker 接口，无需代码改动；获得 Google `MALFORMED_RESPONSE`、Bedrock `Too many tokens`、网关 `upstream SSE stream failed` 自动重试，OpenAI 兼容通道 Claude thinking signature 保留、Gemini 3+ URL-safe 签名、Groq 可选参数与 DeepSeek 前缀缓存修复，同 tick 并发 `prompt()` 排队、技能 `SKILL.md` 常驻内存与 codemode `tools`/`console` 变量名修复。Go 侧 Worker 就绪校验收敛为 `agentruntime.PiSDKVersion` 常量。
 - **MCP Go SDK 升级至 `v1.9.0`**：外部 MCP 客户端获得连接泄漏 / 关闭挂死 / 畸形工具 panic / SSE 解析修复，HTTP 跨域重定向限制、stdio 帧长与缓存上限等加固，以及非 2xx JSON-RPC 错误体透出。
 - **外部 MCP 协议版本开关**：新增每服务器可选 `protocol` 字段，默认 `2025-11-25` 保持先 `initialize` 握手，避免新版 SDK 先探测 `server/discover` 时旧版服务器（如 Python `mcp<1.9.4`）无响应；设为 `2026-07-28` 可对支持的服务器启用无状态新协议。
+- **依赖安全修复（govulncheck 可达漏洞清零）**：`golang.org/x/net` `v0.53.0 → v0.60.0`、`golang.org/x/image` 2019 快照 `→ v0.45.0`、`golang.org/x/text` `v0.37.0 → v0.42.0`、`gorilla/websocket` 升级至修复弱 PRNG 掩码密钥的上游提交；前端 `dompurify` `3.4.18 → 3.5.1`（修复 `SAFE_FOR_TEMPLATES` 绕过）并重建内嵌前端产物。因修复版 `x/net` 要求，Go 最低版本提升至 `1.26`（Docker 构建镜像同步为 `golang:1.26-bookworm`）。
 
 ## 2026-12-05 · v1.8.4 外部攻击面测绘（ASM）全链路融合、深度测评规划账本升级与一键版本回滚
 
