@@ -25,45 +25,69 @@ func (c *peekedConn) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// oneConnListener 供 http.Server.Serve 处理单条 TCP 连接（含 keep-alive）。
-type oneConnListener struct {
-	conn net.Conn
-	addr net.Addr
-	once sync.Once
+// chanListener 将嗅探分流后的连接投递给单个常驻 http.Server.Serve，
+// 保留 http.Server 内部未导出的 HTTP/2 配置与 Shutdown 连接跟踪状态。
+type chanListener struct {
+	addr      net.Addr
+	conns     chan net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
-func (l *oneConnListener) Accept() (net.Conn, error) {
-	var c net.Conn
-	l.once.Do(func() {
-		c = l.conn
-		l.conn = nil
-	})
-	if c == nil {
+func newChanListener(addr net.Addr) *chanListener {
+	return &chanListener{
+		addr:   addr,
+		conns:  make(chan net.Conn, 128),
+		closed: make(chan struct{}),
+	}
+}
+
+func (l *chanListener) Accept() (net.Conn, error) {
+	select {
+	case c, ok := <-l.conns:
+		if !ok || c == nil {
+			return nil, net.ErrClosed
+		}
+		return c, nil
+	case <-l.closed:
 		return nil, net.ErrClosed
 	}
-	return c, nil
 }
 
-func (l *oneConnListener) Close() error   { return nil }
-func (l *oneConnListener) Addr() net.Addr { return l.addr }
-
-// httpServerForTLSConn 从已有 Server 复制可服务字段，用于已握手 TLS 连接上的 HTTP 服务。
-// 不能复制整个 http.Server（内含 atomic/noCopy 字段）。
-func httpServerForTLSConn(src *http.Server) *http.Server {
-	return &http.Server{
-		Handler:                      src.Handler,
-		DisableGeneralOptionsHandler: src.DisableGeneralOptionsHandler,
-		ReadTimeout:                  src.ReadTimeout,
-		ReadHeaderTimeout:            src.ReadHeaderTimeout,
-		WriteTimeout:                 src.WriteTimeout,
-		IdleTimeout:                  src.IdleTimeout,
-		MaxHeaderBytes:               src.MaxHeaderBytes,
-		ConnState:                    src.ConnState,
-		ErrorLog:                     src.ErrorLog,
-		BaseContext:                  src.BaseContext,
-		ConnContext:                  src.ConnContext,
+func (l *chanListener) Enqueue(c net.Conn) bool {
+	select {
+	case <-l.closed:
+		_ = c.Close()
+		return false
+	default:
+	}
+	select {
+	case l.conns <- c:
+		return true
+	case <-l.closed:
+		_ = c.Close()
+		return false
 	}
 }
+
+func (l *chanListener) Close() error {
+	l.closeOnce.Do(func() {
+		close(l.closed)
+		for {
+			select {
+			case c := <-l.conns:
+				if c != nil {
+					_ = c.Close()
+				}
+			default:
+				return
+			}
+		}
+	})
+	return nil
+}
+
+func (l *chanListener) Addr() net.Addr { return l.addr }
 
 func isTLSHandshakeRecord(b byte) bool {
 	return b == 0x16
@@ -117,6 +141,8 @@ func ensureMainTLSConfigCerts(mode mainTLSMode, tlsConf *tls.Config, certFile, k
 
 type mainServerMux struct {
 	ln          net.Listener
+	tlsLis      *chanListener
+	httpLis     *chanListener
 	httpsSrv    *http.Server
 	redirectSrv *http.Server
 	logger      *zap.Logger
@@ -125,6 +151,8 @@ type mainServerMux struct {
 func newMainServerMux(ln net.Listener, httpsSrv *http.Server, httpsPort int, logger *zap.Logger) *mainServerMux {
 	return &mainServerMux{
 		ln:          ln,
+		tlsLis:      newChanListener(ln.Addr()),
+		httpLis:     newChanListener(ln.Addr()),
 		httpsSrv:    httpsSrv,
 		redirectSrv: &http.Server{Handler: newHTTPToHTTPSRedirectHandler(httpsPort), ReadHeaderTimeout: 10 * time.Second},
 		logger:      logger,
@@ -132,9 +160,27 @@ func newMainServerMux(ln net.Listener, httpsSrv *http.Server, httpsPort int, log
 }
 
 func (m *mainServerMux) Serve() error {
+	tlsListener := tls.NewListener(m.tlsLis, m.httpsSrv.TLSConfig)
+	go func() {
+		if err := m.httpsSrv.Serve(tlsListener); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
+			if m.logger != nil {
+				m.logger.Error("HTTPS 分流服务异常退出", zap.Error(err))
+			}
+		}
+	}()
+	go func() {
+		if err := m.redirectSrv.Serve(m.httpLis); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
+			if m.logger != nil {
+				m.logger.Debug("HTTP 重定向服务退出", zap.Error(err))
+			}
+		}
+	}()
+
 	for {
 		conn, err := m.ln.Accept()
 		if err != nil {
+			_ = m.tlsLis.Close()
+			_ = m.httpLis.Close()
 			if errors.Is(err, net.ErrClosed) {
 				return http.ErrServerClosed
 			}
@@ -158,47 +204,17 @@ func (m *mainServerMux) handleConn(raw net.Conn) {
 	_ = raw.SetReadDeadline(time.Time{})
 
 	pc := &peekedConn{Conn: raw, r: br}
-	ocl := &oneConnListener{conn: pc, addr: raw.LocalAddr()}
-
 	if isTLSHandshakeRecord(b[0]) {
-		m.serveHTTPS(pc, raw.LocalAddr())
+		m.tlsLis.Enqueue(pc)
 		return
 	}
-	if err := m.redirectSrv.Serve(ocl); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
-		m.logger.Debug("HTTP 重定向连接处理结束", zap.Error(err))
-	}
-}
-
-// serveHTTPS 在已嗅探为 TLS 的连接上完成握手，再按 ALPN 走 HTTP/2 或 HTTP/1.1。
-// 不能对同一 http.Server 并发调用 Serve(TLSConfig!=nil)，否则握手/ALPN 会异常（浏览器 ERR_SSL_PROTOCOL_ERROR）。
-func (m *mainServerMux) serveHTTPS(pc *peekedConn, localAddr net.Addr) {
-	tlsConn := tls.Server(pc, m.httpsSrv.TLSConfig)
-	handCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := tlsConn.HandshakeContext(handCtx); err != nil {
-		m.logger.Debug("TLS 握手失败", zap.Error(err))
-		_ = pc.Close()
-		return
-	}
-
-	srv := m.httpsSrv
-	if srv.TLSNextProto != nil {
-		proto := tlsConn.ConnectionState().NegotiatedProtocol
-		if fn := srv.TLSNextProto[proto]; fn != nil {
-			fn(srv, tlsConn, srv.Handler)
-			return
-		}
-	}
-
-	plain := httpServerForTLSConn(srv)
-	ocl := &oneConnListener{conn: tlsConn, addr: localAddr}
-	if err := plain.Serve(ocl); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
-		m.logger.Debug("HTTPS 连接处理结束", zap.Error(err))
-	}
+	m.httpLis.Enqueue(pc)
 }
 
 func (m *mainServerMux) Shutdown(ctx context.Context) error {
 	_ = m.ln.Close()
+	_ = m.tlsLis.Close()
+	_ = m.httpLis.Close()
 	var err1, err2 error
 	if m.httpsSrv != nil {
 		err1 = m.httpsSrv.Shutdown(ctx)

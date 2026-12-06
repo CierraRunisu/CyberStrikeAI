@@ -112,7 +112,12 @@ func TestMainServerMuxHTTPRedirectAndHTTPS(t *testing.T) {
 
 	client := &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12},
+			ForceAttemptHTTP2: true,
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+				MinVersion:         tls.VersionTLS12,
+				NextProtos:         []string{"h2", "http/1.1"},
+			},
 		},
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -134,14 +139,29 @@ func TestMainServerMuxHTTPRedirectAndHTTPS(t *testing.T) {
 
 	httpsResp, err := client.Get("https://" + addr + "/")
 	if err != nil {
-		t.Fatalf("https get: %v", err)
+		t.Fatalf("https h2 get: %v", err)
 	}
 	defer httpsResp.Body.Close()
-	if httpsResp.StatusCode != http.StatusOK {
-		t.Fatalf("https status = %d, want %d", httpsResp.StatusCode, http.StatusOK)
+	if httpsResp.StatusCode != http.StatusOK || httpsResp.ProtoMajor != 2 {
+		t.Fatalf("https status=%d proto=%s, want 200 HTTP/2", httpsResp.StatusCode, httpsResp.Proto)
 	}
 	body, _ := io.ReadAll(httpsResp.Body)
 	if string(body) != "ok" {
 		t.Fatalf("body = %q, want ok", body)
+	}
+
+	h1Client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
+			TLSNextProto:    map[string]func(authority string, c *tls.Conn) http.RoundTripper{},
+		},
+	}
+	h1Resp, err := h1Client.Get("https://" + addr + "/")
+	if err != nil {
+		t.Fatalf("https h1 get: %v", err)
+	}
+	defer h1Resp.Body.Close()
+	if h1Resp.StatusCode != http.StatusOK || h1Resp.ProtoMajor != 1 {
+		t.Fatalf("https h1 status=%d proto=%s, want 200 HTTP/1.1", h1Resp.StatusCode, h1Resp.Proto)
 	}
 }
