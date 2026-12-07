@@ -9,6 +9,17 @@ permissions:
   contents: read
 
 jobs:
+  container-config:
+    name: Container configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check container scripts and Compose configuration
+        run: |
+          bash -n docker/entrypoint.sh
+          bash -n docker/healthcheck.sh
+          docker compose config --quiet
+
   go-quality:
     name: Go format, vet & full tests
     runs-on: ubuntu-latest
@@ -40,20 +51,30 @@ jobs:
         run: go test ./...
 
   dependency-security:
-    name: Vulnerability audit (Go & npm)
+    name: Go vulnerability audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.19.0'
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Check reachable Go vulnerabilities (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      - name: Audit frontend production dependencies
-        run: npm --prefix web/frontend audit --omit=dev --audit-level=high
-      - name: Audit Pi worker production dependencies
-        run: npm --prefix runtime/pi audit --omit=dev --audit-level=high
+
+  npm-security:
+    name: npm audit (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [web/frontend, runtime/pi]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+      - name: Audit production dependencies
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --omit=dev --audit-level=high

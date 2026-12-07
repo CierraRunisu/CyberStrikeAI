@@ -27,33 +27,40 @@ async function safe(path, query) {
 async function loadDashboard() {
     const [
         agentTasks, vulnStats, pendingVulnStats, vulnList, batchQueues, monitorStats, tokenUsage,
-        knowledgeStats, skillsStats, roles, agents, hitlPending, externalMcp,
-        webshell, c2Listeners, c2Sessions, projectSummary, toolsConfig
+        hitlPending, projectSummary
     ] = await Promise.all([
         safe('/agent-loop/tasks'),
         safe('/vulnerabilities/stats'),
         safe('/vulnerabilities/stats', { status: 'open' }),
         safe('/vulnerabilities', { limit: 8, page: 1 }),
-        safe('/batch-tasks', { limit: 200, page: 1 }),
+        safe('/batch-tasks', { status: 'running', limit: 1 }),
         safe('/monitor/stats', { top: 8 }),
         safe('/usage/tokens', { days: 7, limit: 20 }),
+        safe('/hitl/pending', { pageSize: 1 }),
+        safe('/projects/dashboard-summary', { fact_limit: 8 })
+    ]);
+    return dashboardSnapshot({
+        agentTasks, vulnStats, pendingVulnStats, vulnList, batchQueues, monitorStats, tokenUsage,
+        hitlPending, projectSummary
+    });
+}
+
+async function loadCapabilities() {
+    const [knowledgeStats, skillsStats, roles, agents, externalMcp, webshell, c2Listeners, c2Sessions, toolsConfig] = await Promise.all([
         safe('/knowledge/stats'),
         safe('/skills/stats'),
         safe('/roles'),
         safe('/multi-agent/markdown-agents'),
-        safe('/hitl/pending'),
         safe('/external-mcp/stats'),
         safe('/webshell/connections'),
         safe('/c2/listeners'),
         safe('/c2/sessions', { limit: 200 }),
-        safe('/projects/dashboard-summary', { fact_limit: 8 }),
         safe('/config/tools', { page: 1, page_size: 1, include_external: false })
     ]);
-    const sources = {
-        agentTasks, vulnStats, pendingVulnStats, vulnList, batchQueues, monitorStats, tokenUsage,
-        knowledgeStats, skillsStats, roles, agents, hitlPending, externalMcp,
-        webshell, c2Listeners, c2Sessions, projectSummary, toolsConfig
-    };
+    return dashboardSnapshot({ knowledgeStats, skillsStats, roles, agents, externalMcp, webshell, c2Listeners, c2Sessions, toolsConfig });
+}
+
+function dashboardSnapshot(sources) {
     return {
         ...sources,
         unavailableCount: Object.values(sources).filter(value => value == null).length,
@@ -149,7 +156,16 @@ function RecentFacts({ summary, loading, onOpen }) {
 export default function DashboardPage() {
     const t = useT();
     const navigate = useNavigate();
-    const { data, loading, error, reload } = useResource(loadDashboard, []);
+    const { data, loading, error, reload: reloadDashboard } = useResource(loadDashboard, []);
+    const capabilities = useResource(loadCapabilities, []);
+    const extra = capabilities.data;
+    const unavailableCount = (data?.unavailableCount ?? 0) + (extra?.unavailableCount ?? 0);
+    const loadedSourceCount = (data?.sourceCount ?? 0) + (extra?.sourceCount ?? 0);
+    const allUnavailable = loadedSourceCount > 0 && unavailableCount === loadedSourceCount;
+    function reload(options) {
+        reloadDashboard(options);
+        capabilities.reload(options);
+    }
     useInterval(() => reload({ silent: true }), 60000);
 
     const metrics = useMemo(() => {
@@ -162,8 +178,7 @@ export default function DashboardPage() {
         const failedCalls = asCount(summary?.failedCalls);
         const effective = successCalls === null || failedCalls === null ? null : successCalls + failedCalls;
         const rate = effective > 0 ? successCalls / effective : null;
-        const queues = getList(data?.batchQueues, 'queues');
-        const batchRunning = queues?.filter(queue => String(queue.status).toLowerCase() === 'running').length;
+        const batchRunning = asCount(data?.batchQueues?.total);
         return [
             {
                 id: 'tasks',
@@ -215,55 +230,55 @@ export default function DashboardPage() {
         const list = [];
         const critical = severityCount(data?.vulnStats, 'critical');
         if (critical > 0) list.push({ id: 'critical', text: `${displayCount(critical)} 条严重漏洞`, page: '/vulnerabilities' });
-        const pending = countList(data?.hitlPending, 'items', 'pending');
+        const pending = asCount(data?.hitlPending?.total);
         if (pending > 0) list.push({ id: 'pending', text: `${displayCount(pending)} 项审批待处理`, page: '/hitl' });
         const failed = asCount(data?.monitorStats?.summary?.failedCalls);
         if (failed > 0) list.push({ id: 'failed', text: `工具调用失败 ${displayCount(failed)} 次`, page: '/mcp-monitor' });
-        const mcpTotal = asCount(data?.externalMcp?.total);
-        const mcpConnected = asCount(data?.externalMcp?.connected);
+        const mcpTotal = asCount(extra?.externalMcp?.total);
+        const mcpConnected = asCount(extra?.externalMcp?.connected);
         if (mcpTotal !== null && mcpConnected !== null && mcpTotal > mcpConnected) {
             list.push({ id: 'mcp', text: `${displayCount(mcpTotal - mcpConnected)} 个外部 MCP 未连接`, page: '/mcp-management' });
         }
         return list;
-    }, [data]);
+    }, [data, extra]);
 
     const capability = useMemo(() => [
-        { id: 'tools', label: 'MCP 工具', value: data?.toolsConfig?.total, page: '/mcp-management' },
-        { id: 'knowledge', label: '知识条目', value: data?.knowledgeStats?.total_items, page: '/knowledge-management' },
-        { id: 'skills', label: '技能', value: data?.skillsStats?.total_skills, page: '/skills-management' },
-        { id: 'roles', label: '角色', value: countList(data?.roles, 'roles'), page: '/roles-management' },
-        { id: 'agents', label: '智能体', value: countList(data?.agents, 'agents'), page: '/agents-management' },
-        { id: 'webshell', label: 'WebShell 连接', value: countList(data?.webshell, 'connections'), page: '/webshell' },
-        { id: 'listeners', label: 'C2 监听器', value: countList(data?.c2Listeners, 'listeners'), page: '/c2-listeners' },
-        { id: 'sessions', label: 'C2 会话', value: countList(data?.c2Sessions, 'sessions', 'items'), page: '/c2-sessions' }
-    ], [data]);
+        { id: 'tools', label: 'MCP 工具', value: extra?.toolsConfig?.total, page: '/mcp-management' },
+        { id: 'knowledge', label: '知识条目', value: extra?.knowledgeStats?.total_items, page: '/knowledge-management' },
+        { id: 'skills', label: '技能', value: extra?.skillsStats?.total_skills, page: '/skills-management' },
+        { id: 'roles', label: '角色', value: countList(extra?.roles, 'roles'), page: '/roles-management' },
+        { id: 'agents', label: '智能体', value: countList(extra?.agents, 'agents'), page: '/agents-management' },
+        { id: 'webshell', label: 'WebShell 连接', value: countList(extra?.webshell, 'connections'), page: '/webshell' },
+        { id: 'listeners', label: 'C2 监听器', value: countList(extra?.c2Listeners, 'listeners'), page: '/c2-listeners' },
+        { id: 'sessions', label: 'C2 会话', value: countList(extra?.c2Sessions, 'sessions', 'items'), page: '/c2-sessions' }
+    ], [extra]);
 
     const lastUpdated = data?.loadedAt ? formatDateTime(data.loadedAt) : '—';
     const openProject = id => navigate(`/projects?id=${encodeURIComponent(id)}`);
 
     return (
-        <div className="dashboard-page" aria-busy={loading}>
+        <div className="dashboard-page" aria-busy={loading || capabilities.loading}>
             <PageHeader
                 title={t('dashboard.title', null, '仪表盘')}
                 description={`最近刷新 ${lastUpdated} · 每 60 秒自动刷新`}
                 extra={<>
-                    <Button icon={<IconRefresh />} onClick={() => reload()} loading={loading}>{t('common.refresh', null, '刷新')}</Button>
+                    <Button icon={<IconRefresh />} onClick={() => reload()} loading={loading || capabilities.loading}>{t('common.refresh', null, '刷新')}</Button>
                     <Button theme="solid" icon={<IconComment />} onClick={() => navigate('/chat')}>进入对话</Button>
                 </>}
             />
             <StatGrid metrics={metrics} columns={5} />
 
-            <ErrorBanner error={error} onRetry={() => reload()} />
-            {data?.unavailableCount > 0 && (
+            <ErrorBanner error={error || capabilities.error} onRetry={() => reload()} />
+            {unavailableCount > 0 && (
                 <Banner
                     className="dashboard-notice"
                     type="info"
                     fullMode={false}
                     closeIcon={null}
-                    title={data.unavailableCount === data.sourceCount ? '数据暂不可用' : '部分数据不可用'}
-                    description={data.unavailableCount === data.sourceCount
+                    title={allUnavailable ? '数据暂不可用' : '部分数据不可用'}
+                    description={allUnavailable
                         ? '本次未能取得仪表盘数据，请检查服务连接后刷新重试。'
-                        : `${data.unavailableCount} 项数据源未能加载，相关数值以 — 显示。已返回的数据仍可查看，请稍后刷新重试。`}
+                        : `${unavailableCount} 项数据源未能加载，相关数值以 — 显示。已返回的数据仍可查看，请稍后刷新重试。`}
                 />
             )}
             {alerts.length > 0 && (
@@ -327,7 +342,7 @@ export default function DashboardPage() {
                                 <List.Item key={item.id}>
                                     <Button block theme="borderless" type="tertiary" className="dashboard-capability" onClick={() => navigate(item.page)}>
                                         <span>{item.label}</span>
-                                        <span className="dashboard-capability-value">{loading ? '…' : displayCount(item.value)}</span>
+                                        <span className="dashboard-capability-value">{capabilities.loading ? '…' : displayCount(item.value)}</span>
                                     </Button>
                                 </List.Item>
                             )}

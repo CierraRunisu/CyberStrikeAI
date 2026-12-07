@@ -181,7 +181,7 @@ explain_no_go() {
   err "No compiled ${BINARY_NAME} binary in ${ROOT_DIR} and no Go toolchain on PATH."
   err "One of the two is required: an existing binary rebuilds itself, a source-only"
   err "checkout needs Go to produce the first binary."
-  err "Install Go (this module requires Go 1.26 or newer):"
+  err "Install a Go toolchain that meets the version in go.mod:"
   err "  download:  https://go.dev/dl/"
   err "  macOS:     brew install go"
   err "  Debian/Ubuntu: sudo apt install golang-go   (or the official tarball in /usr/local/go)"

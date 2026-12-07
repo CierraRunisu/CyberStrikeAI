@@ -149,6 +149,10 @@ type mainServerMux struct {
 }
 
 func newMainServerMux(ln net.Listener, httpsSrv *http.Server, httpsPort int, logger *zap.Logger) *mainServerMux {
+	// net/http uses the header timeout for the TLS handshake and clears it before streaming the response.
+	if httpsSrv.ReadHeaderTimeout == 0 {
+		httpsSrv.ReadHeaderTimeout = 15 * time.Second
+	}
 	return &mainServerMux{
 		ln:          ln,
 		tlsLis:      newChanListener(ln.Addr()),

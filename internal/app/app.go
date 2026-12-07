@@ -927,7 +927,7 @@ func (a *App) RunWithContext(ctx context.Context) error {
 			a.logger.Warn("Plugin runtime unavailable", zap.Error(err))
 		}
 	}
-	srv := &http.Server{Addr: addr, Handler: mainHandler}
+	srv := &http.Server{Addr: addr, Handler: mainHandler, ReadHeaderTimeout: 15 * time.Second}
 	var mainMux *mainServerMux
 	httpRedirect := config.ServerHTTPRedirectEnabled(&a.config.Server)
 	if tlsMode != mainTLSOff {

@@ -118,34 +118,15 @@ check_python() {
 
 # Check Go environment
 check_go() {
-    if ! command -v go >/dev/null 2>&1; then
-        error "Go not found"
-        echo ""
-        info "Install Go 1.21 or later first:"
-        echo "  macOS:   brew install go"
-        echo "  Ubuntu:  sudo apt-get install golang-go"
-        echo "  CentOS:  sudo yum install golang"
-        echo "  Or visit: https://go.dev/dl/"
-        exit 1
-    fi
-    
-    GO_VERSION=$(go version | awk '{print $3}' | sed 's/go//')
-    GO_MAJOR=$(echo "$GO_VERSION" | cut -d. -f1)
-    GO_MINOR=$(echo "$GO_VERSION" | cut -d. -f2)
-    
-    if [ "$GO_MAJOR" -lt 1 ] || ([ "$GO_MAJOR" -eq 1 ] && [ "$GO_MINOR" -lt 21 ]); then
-        error "Go version too old: $GO_VERSION (requires 1.21+)"
-        exit 1
-    fi
-    
-    success "Go check passed: $(go version)"
+    check_go_quiet
+    success "Go check passed: $(GOPROXY="$GOPROXY" go version)"
 }
 
 check_go_quiet() {
     if ! command -v go >/dev/null 2>&1; then
         error "Go not found"
         echo ""
-        info "Install Go 1.21 or later first:"
+        info "Install Go $(awk '$1 == "go" { print $2; exit }' go.mod) or later first:"
         echo "  macOS:   brew install go"
         echo "  Ubuntu:  sudo apt-get install golang-go"
         echo "  CentOS:  sudo yum install golang"
@@ -153,12 +134,9 @@ check_go_quiet() {
         exit 1
     fi
 
-    GO_VERSION=$(go version | awk '{print $3}' | sed 's/go//')
-    GO_MAJOR=$(echo "$GO_VERSION" | cut -d. -f1)
-    GO_MINOR=$(echo "$GO_VERSION" | cut -d. -f2)
-
-    if [ "$GO_MAJOR" -lt 1 ] || ([ "$GO_MAJOR" -eq 1 ] && [ "$GO_MINOR" -lt 21 ]); then
-        error "Go version too old: $GO_VERSION (requires 1.21+)"
+    # Let Go select the toolchain and verify this module's complete version requirement.
+    if ! GOPROXY="$GOPROXY" go list -mod=readonly -m >/dev/null; then
+        error "Go could not load go.mod. Check the toolchain diagnostic above."
         exit 1
     fi
 }
@@ -454,7 +432,7 @@ main() {
     fi
     check_go
     info "Preparing Pi agent runtime..."
-    bash "$ROOT_DIR/scripts/build-pi-runtime.sh"
+    GOPROXY="$GOPROXY" bash "$ROOT_DIR/scripts/build-pi-runtime.sh"
     echo ""
     
     # Python setup

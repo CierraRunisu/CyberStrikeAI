@@ -54,18 +54,10 @@ jobs:
   build:
     name: Build (${{ matrix.flavor }})
     runs-on: ubuntu-latest
-    if: >-
-      matrix.flavor == 'slim' ||
-      (github.event_name != 'pull_request' &&
-       (github.event_name != 'workflow_dispatch' || inputs.build_kali))
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - flavor: slim
-            target: slim
-          - flavor: kali
-            target: kali
+        flavor: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.build_kali)) && '["slim"]' || '["slim", "kali"]') }}
 
     steps:
       - name: Checkout repository
@@ -112,7 +104,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          target: ${{ matrix.target }}
+          target: ${{ matrix.flavor }}
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}

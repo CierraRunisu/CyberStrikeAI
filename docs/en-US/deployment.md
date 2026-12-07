@@ -125,6 +125,20 @@ proxy_set_header Upgrade $http_upgrade;
 proxy_set_header Connection "upgrade";
 ```
 
+## Backups and recovery
+
+For a consistent backup of the entire installation, stop all writers and copy the configuration, entire data directory, uploads and custom resources together. Use the paths from the running configuration and mounted volumes. Encrypted credentials depend on `secret.key` beside the conversation database. If the deployment uses `CSAI_SECRET_KEY`, retain that version in the secret manager and supply the same value before opening the restored database.
+
+For a live snapshot of an individual database, use the SQLite shell's `.backup` command. Copying the active database and WAL files separately can mix different commits. From an installation using the default paths, create a private directory and verify the snapshot.
+
+```bash
+backup_dir=$(mktemp -d) &&
+sqlite3 -readonly data/conversations.db ".backup '$backup_dir/conversations.db'" &&
+sqlite3 "$backup_dir/conversations.db" 'PRAGMA integrity_check;'
+```
+
+The check should return `ok`. Transfer the verified snapshot to durable backup storage. Take a separate snapshot for a dedicated knowledge database. For a restore drill, use an empty directory, restore the original key and configuration, then open a historical conversation, read an attachment and decrypt a test credential. A backup taken with all writers stopped keeps these files and databases at the same point in time.
+
 ## Upgrading
 
 **Prefer the platform's own one-click update** (console System settings -> One-click update,

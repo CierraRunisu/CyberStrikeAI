@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"cyberstrike-ai/internal/config"
 
@@ -108,6 +109,9 @@ func TestMainServerMuxHTTPRedirectAndHTTPS(t *testing.T) {
 	defer ln.Close()
 
 	mux := newMainServerMux(ln, srv, portFromListenAddr(ln.Addr().String()), nil)
+	if srv.ReadHeaderTimeout != 15*time.Second || srv.ReadTimeout != 0 || srv.WriteTimeout != 0 {
+		t.Fatalf("unexpected HTTPS timeouts: header=%v read=%v write=%v", srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout)
+	}
 	go func() { _ = mux.Serve() }()
 
 	client := &http.Client{
@@ -163,5 +167,31 @@ func TestMainServerMuxHTTPRedirectAndHTTPS(t *testing.T) {
 	defer h1Resp.Body.Close()
 	if h1Resp.StatusCode != http.StatusOK || h1Resp.ProtoMajor != 1 {
 		t.Fatalf("https h1 status=%d proto=%s, want 200 HTTP/1.1", h1Resp.StatusCode, h1Resp.Proto)
+	}
+}
+
+func TestMainServerMuxClosesUnfinishedHandshake(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	srv := &http.Server{TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 100 * time.Millisecond}
+	mux := newMainServerMux(ln, srv, 443, nil)
+	go func() { _ = mux.Serve() }()
+
+	// Hand off a private pipe directly to the TLS listener, just after protocol selection.
+	server, client := net.Pipe()
+	defer client.Close()
+	if !mux.tlsLis.Enqueue(server) {
+		t.Fatal("TLS listener closed before handoff")
+	}
+	if err := client.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, err := client.Read(b[:]); err != io.EOF {
+		t.Fatalf("waiting for server handshake timeout: got %v, want EOF", err)
 	}
 }

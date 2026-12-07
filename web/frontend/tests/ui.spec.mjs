@@ -165,6 +165,32 @@ test('dashboard: exact populated metrics and anonymous records', async ({ page }
     await expect(main.getByText(/^(部分数据不可用|数据暂不可用)$/)).toHaveCount(0);
 });
 
+test('dashboard: shows filtered totals across pages while capability statistics are pending', async ({ page, mockApi }) => {
+    mockApi.respond('GET', '/api/batch-tasks', (_, url) => ({
+        json: { queues: [{ status: 'running' }], total: url.searchParams.get('status') === 'running' ? 11 : 50 }
+    }));
+    mockApi.respond('GET', '/api/hitl/pending', { json: { items: [{ id: 'pending-1' }], total: 25 } });
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    mockApi.respond('GET', '/api/knowledge/stats', async () => {
+        await waiting;
+        return { json: { total_items: 42 } };
+    });
+
+    try {
+        await page.goto('/static/app/#/dashboard');
+        await expect(page.getByText('运行中批量队列 11', { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: '25 项审批待处理' })).toBeVisible();
+        await expect(page.getByRole('button', { name: /知识条目/ })).toContainText('…');
+        const queueQuery = new URLSearchParams(mockApi.calls('GET', '/api/batch-tasks').at(-1).query);
+        expect(queueQuery.get('limit')).toBe('1');
+        expect(mockApi.calls('GET', '/api/hitl/pending').some(call => new URLSearchParams(call.query).get('pageSize') === '1')).toBe(true);
+    } finally {
+        release();
+    }
+    await expect(page.getByRole('button', { name: /知识条目/ })).toContainText('42');
+});
+
 test('dashboard: feed cards align above full-width facts that stack on small screens', async ({ page, mockApi }, testInfo) => {
     const vulnerabilities = Array.from({ length: 8 }, (_, index) => ({
         ...VULNERABILITY, id: `fixture-vulnerability-${index}`
