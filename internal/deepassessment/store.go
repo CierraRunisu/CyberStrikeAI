@@ -34,6 +34,9 @@ func (s *Store) Create(t *Task) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := database.RequireProject(tx, t.ProjectID); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`INSERT INTO deep_assessments(id,owner_user_id,project_id,name,status,payload,updated_at) VALUES(?,?,?,?,?,?,?)`, t.ID, t.OwnerID, t.ProjectID, t.Name, t.Status, string(b), t.UpdatedAt); err != nil {
 		return err
 	}

@@ -384,6 +384,7 @@ func TestRBACBatchResourceAssignmentValidationAndAtomicity(t *testing.T) {
 
 func TestRBACWebshellAndBatchListAccess(t *testing.T) {
 	db := newRBACTestDB(t)
+	schemaExec(t, db, `INSERT INTO projects(id,name,created_at,updated_at) VALUES ('p1','p1',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),('p2','p2',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
 	ws1 := WebShellConnection{ID: "ws_visible", ProjectID: "p1", URL: "http://a", Type: "php", Method: "post", CreatedAt: time.Now()}
 	ws2 := WebShellConnection{ID: "ws_hidden", ProjectID: "p2", URL: "http://b", Type: "php", Method: "post", CreatedAt: time.Now()}
 	ws3 := WebShellConnection{ID: "ws_other_project", ProjectID: "p2", URL: "http://c", Type: "php", Method: "post", CreatedAt: time.Now()}
@@ -445,6 +446,7 @@ func TestRBACWebshellAndBatchListAccess(t *testing.T) {
 
 func TestRBACC2AccessInheritsListener(t *testing.T) {
 	db := newRBACTestDB(t)
+	schemaExec(t, db, `INSERT INTO projects(id,name,created_at,updated_at) VALUES ('p1','p1',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),('p2','p2',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
 	now := time.Now()
 	l1 := &C2Listener{ID: "l_visible", ProjectID: "p1", Name: "visible", Type: "http_beacon", BindHost: "127.0.0.1", BindPort: 9001, OwnerUserID: "u1", CreatedAt: now}
 	l2 := &C2Listener{ID: "l_hidden", ProjectID: "p2", Name: "hidden", Type: "http_beacon", BindHost: "127.0.0.1", BindPort: 9002, OwnerUserID: "u2", CreatedAt: now}

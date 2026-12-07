@@ -20,7 +20,7 @@ import { errorProp } from './helpers';
 
 const { Title, Text, Paragraph } = Typography;
 
-export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabChange, onChanged, onDeleted }) {
+export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabChange, onChanged, onDelete }) {
     const t = useT();
     const navigate = useNavigate();
     const { hasPermission } = useAuth();
@@ -162,7 +162,7 @@ export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabC
                     canWrite={canWrite}
                     canDelete={canDelete}
                     onChanged={bump}
-                    onDeleted={id => onDeleted?.(id)}
+                    onDelete={onDelete}
                 />
             )}
 

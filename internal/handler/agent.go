@@ -305,6 +305,9 @@ func NewAgentHandler(agent *agent.Agent, db *database.DB, cfg *config.Config, lo
 
 	bus := NewTaskEventBus()
 	tm := NewAgentTaskManager()
+	if db != nil {
+		tm.conversationExists = db.ConversationExists
+	}
 	tm.SetTaskEventBus(bus)
 	handler := &AgentHandler{
 		agent:            agent,

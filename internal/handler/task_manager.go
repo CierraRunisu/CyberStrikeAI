@@ -349,13 +349,14 @@ type CompletedTask struct {
 
 // AgentTaskManager 管理正在运行的Agent任务
 type AgentTaskManager struct {
-	mu               sync.RWMutex
-	tasks            map[string]*AgentTask
-	idleWaiters      map[string][]chan struct{}
-	completedTasks   []*CompletedTask // 最近完成的任务历史
-	maxHistorySize   int              // 最大历史记录数
-	historyRetention time.Duration    // 历史记录保留时间
-	eventBus         *TaskEventBus    // 可选：任务结束时关闭镜像 SSE 订阅
+	conversationExists func(string) (bool, error)
+	mu                 sync.RWMutex
+	tasks              map[string]*AgentTask
+	idleWaiters        map[string][]chan struct{}
+	completedTasks     []*CompletedTask // 最近完成的任务历史
+	maxHistorySize     int              // 最大历史记录数
+	historyRetention   time.Duration    // 历史记录保留时间
+	eventBus           *TaskEventBus    // 可选：任务结束时关闭镜像 SSE 订阅
 	// toolCanceler 在用户整轮停止任务或会话结束时终止该会话仍在运行的 MCP 工具（非「中断并继续」）。
 	toolCanceler func(conversationID string)
 	shuttingDown bool
@@ -482,6 +483,16 @@ func (m *AgentTaskManager) StartTaskAt(conversationID, message string, cancel co
 	}
 	if _, exists := m.tasks[conversationID]; exists {
 		return nil, ErrTaskAlreadyRunning
+	}
+	// A request may have passed authorization just before its project was removed.
+	if m.conversationExists != nil {
+		exists, err := m.conversationExists(conversationID)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, errors.New("对话不存在")
+		}
 	}
 	if startedAt.IsZero() {
 		startedAt = time.Now()

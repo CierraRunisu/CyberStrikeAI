@@ -2339,7 +2339,14 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 					"parameters": []map[string]interface{}{
 						{"name": "id", "in": "path", "required": true, "schema": map[string]interface{}{"type": "string"}},
 					},
-					"responses": map[string]interface{}{"200": map[string]interface{}{"description": "删除成功"}},
+					"description": "永久删除项目及其对话、漏洞、深度测评、项目数据和服务器工作目录。",
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{"description": "项目及文件已删除"},
+						"202": map[string]interface{}{"description": "项目已删除，服务器将重试文件清理"},
+						"403": map[string]interface{}{"description": "无权删除该项目或其关联的其他用户资源"},
+						"404": map[string]interface{}{"description": "项目不存在"},
+						"409": map[string]interface{}{"description": "项目仍有运行中的任务"},
+					},
 				},
 			},
 			"/api/projects/{id}/lessons": map[string]interface{}{

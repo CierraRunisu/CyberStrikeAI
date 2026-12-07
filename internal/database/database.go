@@ -54,6 +54,10 @@ func configureSQLitePragmas(db *sql.DB) error {
 // DB 数据库连接
 type DB struct {
 	*sql.DB
+	projectCleanupMu         sync.Mutex
+	projectKnowledgeDB       string
+	projectC2Root            string
+	projectWorkflowCkptDir   string
 	dbPath                   string
 	ephemeralSecretKey       []byte
 	secretKeyMu              sync.Mutex
@@ -88,12 +92,18 @@ func (db *DB) startPassiveCheckpointLoop(name string) {
 
 		// 启动后先尝试一次，尽快回收已有 WAL 堆积。
 		db.runPassiveCheckpoint("startup")
+		if name == "conversations" {
+			db.retryProjectDeletions()
+		}
 		for {
 			select {
 			case <-db.checkpointStop:
 				return
 			case <-ticker.C:
 				db.runPassiveCheckpoint("ticker")
+				if name == "conversations" {
+					db.retryProjectDeletions()
+				}
 			}
 		}
 	}()
@@ -202,6 +212,18 @@ func (db *DB) SetChatUploadsDir(dir string) {
 		return
 	}
 	db.chatUploadsDir = strings.TrimSpace(dir)
+}
+
+// SetProjectCleanupStores configures the auxiliary stores used by project deletion.
+func (db *DB) SetProjectCleanupStores(knowledgePath, c2Root string, workflowCheckpointsDir ...string) {
+	if db == nil {
+		return
+	}
+	db.projectKnowledgeDB = strings.TrimSpace(knowledgePath)
+	db.projectC2Root = strings.TrimSpace(c2Root)
+	if len(workflowCheckpointsDir) > 0 {
+		db.projectWorkflowCkptDir = strings.TrimSpace(workflowCheckpointsDir[0])
+	}
 }
 
 // DBPath returns the configured SQLite database path (empty or :memory: for in-memory instances).

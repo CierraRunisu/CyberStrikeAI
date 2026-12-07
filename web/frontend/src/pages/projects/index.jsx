@@ -13,6 +13,7 @@ import {
 import { formatDateTime } from '../../lib/format';
 import ProjectFormModal from './project-form';
 import ProjectDetail from './detail';
+import { confirmProjectDeletion } from './delete-project';
 import { errorProp, errText } from './helpers';
 import './page.css';
 
@@ -102,24 +103,16 @@ export default function ProjectsPage() {
         { id: 'archived', label: t('projects.statusArchived', null, '已归档'), value: archivedCount, loading: overview.loading }
     ];
 
-    const removeProject = (record) => {
-        confirmAction({
-            title: t('projects.deleteProject', null, '删除项目'),
-            content: t('projects.confirmDeleteProject', null, '确定删除该项目？事实将一并删除，对话将解除绑定。'),
-            okText: t('common.delete', null, '删除'),
-            onOk: async () => {
-                try {
-                    await api.del(`/projects/${record.id}`);
-                    toastSuccess(t('projects.deleteProject', null, '删除项目'));
-                    if (selectedId === record.id) navigate('');
-                    overview.reload({ silent: true });
-                    setDetailRev(value => value + 1);
-                } catch (error) {
-                    toastError(errText(error, t('projects.deleteFailed', null, '删除失败')));
-                }
-            }
-        });
+    const afterDeletion = id => {
+        overview.setData(previous => previous && ({
+            ...previous,
+            projects: previous.projects.filter(project => project.id !== id)
+        }));
+        if (selectedId === id) navigate('');
+        overview.reload({ silent: true, force: true });
+        setDetailRev(value => value + 1);
     };
+    const removeProject = record => confirmProjectDeletion(t, record, afterDeletion);
 
     const toggleArchive = (record) => {
         const archived = (record.status || 'active') === 'archived';
@@ -283,10 +276,7 @@ export default function ProjectsPage() {
                             refreshToken={detailRev}
                             onTabChange={tab => navigate(selectedId, tab)}
                             onChanged={() => overview.reload({ silent: true })}
-                            onDeleted={() => {
-                                navigate('');
-                                overview.reload({ silent: true });
-                            }}
+                            onDelete={removeProject}
                         />
                     ) : (
                         <>

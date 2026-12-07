@@ -308,12 +308,16 @@ func (m *BatchTaskManager) GetBatchQueue(queueID string) (*BatchTaskQueue, bool)
 		return queue, true
 	}
 
-	// 如果内存中不存在，尝试从数据库加载
+	// Serialize a cache miss with project deletion so an old database read
+	// cannot repopulate the queue cache after the cascade commits.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if queue := m.queues[queueID]; queue != nil {
+		return queue, true
+	}
 	if m.db != nil {
 		if queue := m.loadQueueFromDB(queueID); queue != nil {
-			m.mu.Lock()
 			m.queues[queueID] = queue
-			m.mu.Unlock()
 			return queue, true
 		}
 	}

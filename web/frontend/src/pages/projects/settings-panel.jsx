@@ -23,7 +23,7 @@ function readScopeObject(raw) {
     }
 }
 
-export default function SettingsPanel({ project, canWrite, canDelete, onChanged, onDeleted }) {
+export default function SettingsPanel({ project, canWrite, canDelete, onChanged, onDelete }) {
     const t = useT();
     const labelId = useId();
     const [form, setForm] = useState({ name: '', description: '', scope_json: '', lessons_mode: 'off', status: 'active', pinned: false });
@@ -127,23 +127,6 @@ export default function SettingsPanel({ project, canWrite, canDelete, onChanged,
                     onChanged?.();
                 } catch (error) {
                     toastError(errText(error, t('projects.operationFailed', null, '操作失败')));
-                }
-            }
-        });
-    };
-
-    const remove = () => {
-        confirmAction({
-            title: t('projects.deleteProject', null, '删除项目'),
-            content: t('projects.confirmDeleteProject', null, '确定删除该项目？事实将一并删除，对话将解除绑定。'),
-            okText: t('common.delete', null, '删除'),
-            onOk: async () => {
-                try {
-                    await api.del(`/projects/${project.id}`);
-                    toastSuccess(t('projects.deleteProject', null, '删除项目'));
-                    onDeleted?.(project.id);
-                } catch (error) {
-                    toastError(errText(error, t('projects.deleteFailed', null, '删除失败')));
                 }
             }
         });
@@ -306,7 +289,7 @@ export default function SettingsPanel({ project, canWrite, canDelete, onChanged,
                     <Text strong>{t('projects.dangerZoneTitle', null, '危险操作')}</Text>
                     <div>
                         <Text type="tertiary" size="small">
-                            {t('projects.dangerZoneHint', null, '在项目列表选择「已归档」可查看归档项目。删除项目会永久删除项目记忆。')}
+                            {t('projects.dangerZoneHint', null, '归档项目可以恢复。永久删除会同时清除项目数据和服务器文件。')}
                         </Text>
                     </div>
                 </div>
@@ -314,7 +297,7 @@ export default function SettingsPanel({ project, canWrite, canDelete, onChanged,
                     <Button disabled={!canWrite} onClick={toggleArchive}>
                         {archived ? t('projects.restoreProjectActive', null, '恢复为进行中') : t('projects.archiveProject', null, '归档')}
                     </Button>
-                    <Button type="danger" disabled={!canDelete} onClick={remove}>
+                    <Button type="danger" disabled={!canDelete} onClick={() => onDelete(project)}>
                         {t('projects.deleteProject', null, '删除项目')}
                     </Button>
                 </Space>

@@ -222,7 +222,15 @@ func (db *DB) CreateWorkflowRun(run *WorkflowRun) error {
 	if run.StartedAt.IsZero() {
 		run.StartedAt = time.Now()
 	}
-	_, err := db.Exec(
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := RequireProject(tx, strings.TrimSpace(run.ProjectID)); err != nil {
+		return err
+	}
+	_, err = tx.Exec(
 		`INSERT INTO workflow_runs (id, workflow_id, workflow_version, conversation_id, project_id, role_id, status, input_json, started_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		run.ID, run.WorkflowID, run.WorkflowVersion, nullString(run.ConversationID), nullString(run.ProjectID), nullString(run.RoleID), run.Status, run.InputJSON, run.StartedAt,
@@ -230,7 +238,7 @@ func (db *DB) CreateWorkflowRun(run *WorkflowRun) error {
 	if err != nil {
 		return fmt.Errorf("创建工作流运行失败: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (db *DB) FinishWorkflowRun(runID, status, outputJSON, errText string) error {

@@ -978,6 +978,12 @@ CREATE UNIQUE INDEX uq_workflow_package_imports_actor_key ON workflow_package_im
 
 CREATE UNIQUE INDEX uq_workflow_package_imports_inspection_success ON workflow_package_imports(inspection_id) WHERE result IN ('created','overwritten','renamed','kept_existing','skipped_identical');
 
+-- Committed with project deletion so interrupted filesystem cleanup can be retried.
+CREATE TABLE project_deletion_cleanup (
+    project_id TEXT PRIMARY KEY,
+    manifest TEXT NOT NULL
+);
+
 -- Retain roots across configuration changes so conversation deletion removes all copies.
 CREATE TABLE pi_session_roots (
     path TEXT PRIMARY KEY

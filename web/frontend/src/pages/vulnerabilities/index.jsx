@@ -16,6 +16,7 @@ import {
 } from '../../components/ui';
 import { saveMarkdownFile } from '../../lib/save-markdown';
 import FilterBar from './FilterBar';
+import { confirmProjectDeletion } from '../projects/delete-project';
 import { GroupNavigator, GroupOverview } from './GroupNavigator';
 import VulnTable from './List';
 import DetailDrawer from './DetailDrawer';
@@ -160,11 +161,16 @@ export default function VulnerabilitiesPage() {
         (options.data?.project_ids || []).forEach(id => {
             if (id) seen.set(id, projectNames[id] || id);
         });
-        if (filters.project_id && !seen.has(filters.project_id)) {
+        (projects.data || []).forEach(project => {
+            if (project?.id && !seen.has(project.id)) {
+                seen.set(project.id, project.name || project.id);
+            }
+        });
+        if (filters.project_id && filters.project_id !== '__none__' && !seen.has(filters.project_id)) {
             seen.set(filters.project_id, projectNames[filters.project_id] || filters.project_id);
         }
         return [...seen.entries()].map(([value, label]) => ({ value, label }));
-    }, [options.data, projectNames, filters.project_id]);
+    }, [options.data, projects.data, projectNames, filters.project_id]);
 
     const [selection, setSelection] = useState([]);
     const [editor, setEditor] = useState({ visible: false, id: '' });
@@ -423,6 +429,21 @@ export default function VulnerabilitiesPage() {
                     ? t('vulnerabilityPage.selectedCount', { count: selection.length }, `已选 ${selection.length} 项`)
                     : summaryText}
             </Text>
+            {filters.project_id && filters.project_id !== '__none__' && hasPermission('project:delete') && (
+                <Button size="small" type="danger" theme="borderless" onClick={() =>
+                    confirmProjectDeletion(t, { id: filters.project_id, name: projectNames[filters.project_id] }, () => {
+                        patchParams({
+                            project_id: '', conversation_id: '', task_id: '', assessment_id: '', selection: '',
+                            conversation_tag: '', task_tag: '', id: ''
+                        }, { resetPage: true });
+                        setSelection([]);
+                        setOptionsVersion(value => value + 1);
+                        projects.reload({ silent: true, force: true });
+                    })
+                }>
+                    {t('projects.deleteProject', null, '删除项目')}
+                </Button>
+            )}
             {canDelete && (
                 <Button
                     size="small"

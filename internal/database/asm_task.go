@@ -134,7 +134,15 @@ func (db *DB) CreateASMTask(item *ASMTask) error {
 		autoIngestInt = 0
 	}
 	item.UpdatedAt = now
-	_, err := db.Exec(`INSERT INTO asm_tasks (
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := RequireProject(tx, strings.TrimSpace(item.ProjectID)); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO asm_tasks (
 		id, batch_id, batch_index, batch_size, resource_id, resource_name, provider,
 		project_id, conversation_id, owner_user_id, auto_ingest, ingested_assets, ingested_vulns, collection_id,
 		creation_source, remote_task_id, name, target,
@@ -153,7 +161,7 @@ func (db *DB) CreateASMTask(item *ASMTask) error {
 	if err != nil {
 		return fmt.Errorf("创建 ASM 任务记录失败: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (db *DB) UpdateASMTask(item *ASMTask) error {
@@ -171,7 +179,15 @@ func (db *DB) UpdateASMTask(item *ASMTask) error {
 	if !item.AutoIngest {
 		autoIngestInt = 0
 	}
-	result, err := db.Exec(`UPDATE asm_tasks SET batch_id = ?, batch_index = ?, batch_size = ?,
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := RequireProject(tx, strings.TrimSpace(item.ProjectID)); err != nil {
+		return err
+	}
+	result, err := tx.Exec(`UPDATE asm_tasks SET batch_id = ?, batch_index = ?, batch_size = ?,
 		project_id = ?, conversation_id = ?, owner_user_id = ?, auto_ingest = ?,
 		ingested_assets = ?, ingested_vulns = ?, collection_id = ?,
 		creation_source = ?, name = ?, target = ?, status = ?, progress = ?, stage = ?,
@@ -187,7 +203,7 @@ func (db *DB) UpdateASMTask(item *ASMTask) error {
 	if rows, rowsErr := result.RowsAffected(); rowsErr == nil && rows == 0 {
 		return fmt.Errorf("ASM 任务记录不存在")
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (db *DB) GetASMTask(id string) (*ASMTask, error) {

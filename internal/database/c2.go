@@ -165,12 +165,20 @@ func (db *DB) CreateC2Listener(l *C2Listener) error {
 	if strings.TrimSpace(l.ConfigJSON) == "" {
 		l.ConfigJSON = "{}"
 	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := RequireProject(tx, strings.TrimSpace(l.ProjectID)); err != nil {
+		return err
+	}
 	query := `
 		INSERT INTO c2_listeners (id, project_id, name, type, bind_host, bind_port, profile_id, encryption_key,
 			implant_token, status, config_json, remark, owner_user_id, created_at, started_at, last_error)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	_, err := db.Exec(query,
+	_, err = tx.Exec(query,
 		l.ID, strings.TrimSpace(l.ProjectID), l.Name, l.Type, l.BindHost, l.BindPort, l.ProfileID, l.EncryptionKey,
 		l.ImplantToken, l.Status, l.ConfigJSON, l.Remark, l.OwnerUserID, l.CreatedAt, l.StartedAt, l.LastError,
 	)
@@ -178,7 +186,7 @@ func (db *DB) CreateC2Listener(l *C2Listener) error {
 		db.logger.Error("创建 C2 监听器失败", zap.Error(err), zap.String("id", l.ID))
 		return err
 	}
-	return nil
+	return tx.Commit()
 }
 
 // UpdateC2Listener 更新监听器；空字段也会被覆盖（请先 GetC2Listener 拿到完整对象再改）
@@ -189,13 +197,21 @@ func (db *DB) UpdateC2Listener(l *C2Listener) error {
 	if strings.TrimSpace(l.ConfigJSON) == "" {
 		l.ConfigJSON = "{}"
 	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := RequireProject(tx, strings.TrimSpace(l.ProjectID)); err != nil {
+		return err
+	}
 	query := `
 		UPDATE c2_listeners SET
 			project_id = ?, name = ?, type = ?, bind_host = ?, bind_port = ?, profile_id = ?, encryption_key = ?,
 			implant_token = ?, status = ?, config_json = ?, remark = ?, owner_user_id = ?, started_at = ?, last_error = ?
 		WHERE id = ?
 	`
-	res, err := db.Exec(query,
+	res, err := tx.Exec(query,
 		strings.TrimSpace(l.ProjectID), l.Name, l.Type, l.BindHost, l.BindPort, l.ProfileID, l.EncryptionKey,
 		l.ImplantToken, l.Status, l.ConfigJSON, l.Remark, l.OwnerUserID, l.StartedAt, l.LastError, l.ID,
 	)
@@ -207,7 +223,7 @@ func (db *DB) UpdateC2Listener(l *C2Listener) error {
 	if affected == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	return tx.Commit()
 }
 
 // SetC2ListenerStatus 仅更新状态/started_at/last_error 三个字段，避免与全量更新竞争

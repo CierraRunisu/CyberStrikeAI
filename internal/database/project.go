@@ -166,6 +166,20 @@ func (db *DB) CreateProject(p *Project) (*Project, error) {
 	return p, nil
 }
 
+// RequireProject checks a supplied project reference inside the transaction that
+// writes it. Historical tables with optional project IDs do not all have FKs.
+func RequireProject(tx *sql.Tx, id string) error {
+	if id == "" {
+		return nil
+	}
+	var one int
+	err := tx.QueryRow("SELECT 1 FROM projects WHERE id=?", id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrProjectNotFound
+	}
+	return err
+}
+
 // GetProject 获取项目。
 func (db *DB) GetProject(id string) (*Project, error) {
 	var p Project
@@ -388,28 +402,6 @@ func (db *DB) refreshAssetRiskCacheForProjectBestEffort(projectID string) {
 	if len(convIDs) > 0 {
 		db.refreshAssetRiskCacheForConversationsBestEffort(convIDs...)
 	}
-}
-
-// DeleteProject 删除项目（级联删除事实；对话 project_id 置空由 FK 处理；其他资源 project_id 置空）。
-func (db *DB) DeleteProject(id string) error {
-	if _, err := db.Exec(`UPDATE vulnerabilities SET project_id = NULL WHERE project_id = ?`, id); err != nil {
-		return fmt.Errorf("解除漏洞项目关联失败: %w", err)
-	}
-	if _, err := db.Exec(`UPDATE assets SET project_id = NULL WHERE project_id = ?`, id); err != nil {
-		return fmt.Errorf("解除资产项目关联失败: %w", err)
-	}
-	if _, err := db.Exec(`UPDATE webshell_connections SET project_id = NULL WHERE project_id = ?`, id); err != nil {
-		return fmt.Errorf("解除 WebShell 项目关联失败: %w", err)
-	}
-	if _, err := db.Exec(`UPDATE c2_listeners SET project_id = NULL WHERE project_id = ?`, id); err != nil {
-		return fmt.Errorf("解除 C2 监听器项目关联失败: %w", err)
-	}
-	_, err := db.Exec(`DELETE FROM projects WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("删除项目失败: %w", err)
-	}
-	db.removeProjectScopedDirs(id)
-	return nil
 }
 
 // GetConversationProjectID 返回对话绑定的项目 ID。

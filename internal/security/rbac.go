@@ -33,7 +33,7 @@ var PermissionCatalog = map[string]string{
 	"tasks:delete":         "Delete task queues",
 	"project:read":         "View projects and project facts",
 	"project:write":        "Create and update projects and facts",
-	"project:delete":       "Delete projects and facts",
+	"project:delete":       "Permanently delete projects and their associated data",
 	"vulnerability:read":   "View vulnerabilities",
 	"vulnerability:write":  "Create and update vulnerabilities",
 	"vulnerability:delete": "Delete vulnerabilities",

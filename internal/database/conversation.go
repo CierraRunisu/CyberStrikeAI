@@ -1312,15 +1312,6 @@ func (db *DB) removeChatUploadDirs(conversationID string) {
 	}
 }
 
-func (db *DB) removeProjectScopedDirs(projectID string) {
-	// Agent reduction persisted tool outputs (tmp/reduction/projects/<id>/).
-	reductionBase := filepath.Join(db.agentReductionBaseDir(), "projects")
-	db.removeConversationScopedDir(reductionBase, projectID, "reduction")
-	// Agent download/analysis workspace (tmp/workspace/projects/<id>/).
-	workspaceBase := filepath.Join(db.agentWorkspaceBaseDir(), "projects")
-	db.removeConversationScopedDir(workspaceBase, projectID, "workspace")
-}
-
 // SaveAgentTrace 保存最后一轮代理消息轨迹与助手输出摘要。
 // SQLite 列名仍为 last_react_input / last_react_output，与历史库表兼容；语义上为「全模式代理轨迹」，非仅 ReAct。
 func (db *DB) SaveAgentTrace(conversationID, traceInputJSON, assistantOutput string) error {

@@ -33,6 +33,25 @@ func (e *Engine) Live(task string) LivePhase {
 	return p
 }
 
+// WithIdleGuard holds Engine and Store locks in the canonical Delete order so
+// cascading project deletion can atomically verify that no assessment in scope
+// has an active scheduler/worker goroutine while committing database changes.
+func (e *Engine) WithIdleGuard(fn func(isActive func(taskID string) bool) error) error {
+	if e == nil {
+		return fn(nil)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Store != nil {
+		e.Store.mu.Lock()
+		defer e.Store.mu.Unlock()
+	}
+	return fn(func(taskID string) bool {
+		_, ok := e.active[taskID]
+		return ok
+	})
+}
+
 // User control is persisted before cancellation. A step pause neither cancels
 // another worker nor changes the task's manual pause latch.
 func (e *Engine) ControlStep(task, step, action, message string, priority int, revision int64) error {

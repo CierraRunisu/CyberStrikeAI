@@ -55,6 +55,15 @@ func (h *C2Handler) SetManager(m *c2.Manager) {
 	h.mgrPtr.Store(m)
 }
 
+// IsListenerRunning 返回指定监听器在当前活跃 C2 运行时中的真实监听状态；C2 关闭时返回 false。
+func (h *C2Handler) IsListenerRunning(id string) bool {
+	if h == nil {
+		return false
+	}
+	m := h.mgr()
+	return m != nil && m.IsListenerRunning(id)
+}
+
 // ============================================================================
 // 监听器 API
 // ============================================================================

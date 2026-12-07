@@ -69,6 +69,9 @@ func (db *DB) CreateBatchQueue(
 		return fmt.Errorf("开始事务失败: %w", err)
 	}
 	defer tx.Rollback()
+	if err := RequireProject(tx, strings.TrimSpace(projectID)); err != nil {
+		return err
+	}
 
 	now := time.Now()
 	var nextRunAtValue interface{}
