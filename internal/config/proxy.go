@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// ProxyConfig governs only the built-in HTTP test tool, never process-wide routing.
+// ProxyConfig governs first-party target HTTP clients and task overrides,
+// never model API traffic or process-wide routing.
 type ProxyConfig struct {
 	Mode              string `yaml:"mode" json:"mode"`
 	URL               string `yaml:"proxy_url" json:"proxy_url"`

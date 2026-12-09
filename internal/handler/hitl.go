@@ -2,11 +2,17 @@ package handler
 
 import (
 	"context"
+	"cyberstrike-ai/internal/authctx"
+	"cyberstrike-ai/internal/evidence"
+	"cyberstrike-ai/internal/sandbox"
+	"cyberstrike-ai/internal/scriptreview"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -668,6 +674,37 @@ func (h *AgentHandler) waitHITLApproval(runCtx context.Context, cancelRun contex
 	if !need {
 		return nil, nil
 	}
+	if evidence.Default().Config().ScriptReview {
+		if args, ok := payload["argumentsObj"].(map[string]interface{}); ok {
+			if command, ok := args["command"].(string); ok && (toolName == "execute" || toolName == "exec") {
+				cwd, _ := args["cwd"].(string)
+				if cwd == "" {
+					cwd, _ = args["workdir"].(string)
+				}
+				var snapshot scriptreview.Snapshot
+				if sb := sandbox.Default(); sb.Enabled() {
+					p, _ := authctx.PrincipalFromContext(runCtx)
+					root, e := sb.Workspace(p.UserID, conversationID)
+					if e != nil {
+						return nil, e
+					}
+					if cwd == "" {
+						cwd = root
+					}
+					snapshot = scriptreview.CaptureConfined(command, cwd, root)
+				} else {
+					if cwd == "" {
+						cwd, _ = os.Getwd()
+					}
+					snapshot = scriptreview.Capture(command, cwd)
+				}
+				payload["scriptSnapshot"] = snapshot
+				if snapshot.Applicable && (!snapshot.Complete || snapshot.Size > 8000) {
+					cfg.Reviewer = "human"
+				}
+			}
+		}
+	}
 	h.enrichHitlApprovalPayload(conversationID, assistantMessageID, payload)
 	approvalStartedAt := time.Now().UTC()
 	timeoutSeconds := int(cfg.Timeout / time.Second)
@@ -831,6 +868,42 @@ func (h *AgentHandler) waitHITLApproval(runCtx context.Context, cancelRun contex
 	return &d, nil
 }
 
+func finalizeApprovedHitlArguments(arguments string, argsObj map[string]interface{}, payload map[string]interface{}, d *hitlDecision) (string, map[string]interface{}, error) {
+	if snapshot, ok := payload["scriptSnapshot"].(scriptreview.Snapshot); ok && snapshot.Applicable && snapshot.Complete && snapshot.Path != "" {
+		if len(d.EditedArguments) > 0 {
+			return arguments, argsObj, fmt.Errorf("脚本审批参数已修改，请重新审查修改后的调用")
+		}
+		command, pinErr := snapshot.Pin()
+		if pinErr != nil {
+			return arguments, argsObj, pinErr
+		}
+		if argsObj == nil {
+			argsObj = map[string]interface{}{}
+		}
+		argsObj["command"] = command
+		edited, err := json.Marshal(argsObj)
+		return string(edited), argsObj, err
+	}
+	if len(d.EditedArguments) > 0 {
+		edited, err := json.Marshal(d.EditedArguments)
+		if err != nil {
+			return arguments, argsObj, err
+		}
+		if argsObj != nil {
+			for k := range argsObj {
+				delete(argsObj, k)
+			}
+			for k, v := range d.EditedArguments {
+				argsObj[k] = v
+			}
+		} else {
+			argsObj = d.EditedArguments
+		}
+		return string(edited), argsObj, nil
+	}
+	return arguments, argsObj, nil
+}
+
 func (h *AgentHandler) handleHITLToolCall(runCtx context.Context, cancelRun context.CancelCauseFunc, conversationID, assistantMessageID string, data map[string]interface{}, sendEventFunc func(eventType, message string, data interface{})) {
 	if h.hitlManager == nil {
 		return
@@ -838,21 +911,25 @@ func (h *AgentHandler) handleHITLToolCall(runCtx context.Context, cancelRun cont
 	toolName, _ := data["toolName"].(string)
 	toolCallID, _ := data["toolCallId"].(string)
 	d, err := h.waitHITLApproval(runCtx, cancelRun, conversationID, assistantMessageID, toolName, toolCallID, data, sendEventFunc)
-	if err != nil || d == nil {
+	if err != nil || d == nil || d.Decision == "reject" {
 		return
 	}
-	if len(d.EditedArguments) > 0 {
-		if argsObj, ok := data["argumentsObj"].(map[string]interface{}); ok {
-			for k := range argsObj {
-				delete(argsObj, k)
-			}
-			for k, v := range d.EditedArguments {
-				argsObj[k] = v
-			}
-			if b, mErr := json.Marshal(argsObj); mErr == nil {
-				data["arguments"] = string(b)
-			}
+	rawArgs, _ := data["arguments"].(string)
+	argsObj, _ := data["argumentsObj"].(map[string]interface{})
+	updated, updatedObj, pinErr := finalizeApprovedHitlArguments(rawArgs, argsObj, data, d)
+	if pinErr != nil {
+		data["hitlRejected"] = true
+		data["hitlRejectReason"] = pinErr.Error()
+		if cancelRun != nil {
+			cancelRun(pinErr)
 		}
+		return
+	}
+	if updated != "" {
+		data["arguments"] = updated
+	}
+	if updatedObj != nil {
+		data["argumentsObj"] = updatedObj
 	}
 }
 
@@ -983,13 +1060,8 @@ func (h *AgentHandler) interceptHITLForAgentTool(runCtx context.Context, cancelR
 	if d.Decision == "reject" {
 		return arguments, multiagent.NewHumanRejectError(d.Comment)
 	}
-	if len(d.EditedArguments) > 0 {
-		edited, mErr := json.Marshal(d.EditedArguments)
-		if mErr == nil {
-			return string(edited), nil
-		}
-	}
-	return arguments, nil
+	updated, _, pinErr := finalizeApprovedHitlArguments(arguments, argsObj, payload, d)
+	return updated, pinErr
 }
 
 type hitlConfigReq struct {

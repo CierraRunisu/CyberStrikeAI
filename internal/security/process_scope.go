@@ -11,7 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"cyberstrike-ai/internal/authctx"
+	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/processguard"
+	"cyberstrike-ai/internal/sandbox"
 	"github.com/google/uuid"
 )
 
@@ -80,6 +83,10 @@ func (s *ProcessScope) Seal() {
 }
 
 func startShellSessionContext(ctx context.Context, cmd *exec.Cmd, start func() error) (*ShellSession, error) {
+	return startShellSessionWithOptions(ctx, cmd, start, true)
+}
+
+func startShellSessionWithOptions(ctx context.Context, cmd *exec.Cmd, start func() error, useSandbox bool) (*ShellSession, error) {
 	scope := ProcessScopeFromContext(ctx)
 	if scope != nil {
 		scope.mu.Lock()
@@ -90,6 +97,21 @@ func startShellSessionContext(ctx context.Context, cmd *exec.Cmd, start func() e
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if useSandbox {
+		if sb := sandbox.Default(); sb.Enabled() {
+			if scope == nil {
+				return nil, fmt.Errorf("sandbox commands require a managed task")
+			}
+			principal, _ := authctx.PrincipalFromContext(ctx)
+			root, err := sb.Workspace(principal.UserID, mcp.MCPConversationIDFromContext(ctx))
+			if err != nil {
+				return nil, err
+			}
+			if err = sb.Prepare(ctx, cmd, scope.ID, root); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := prepareShellCmdSession(cmd); err != nil {
 		return nil, err
@@ -150,14 +172,19 @@ func (s *ProcessScope) Close() error {
 		sessions = append(sessions, session)
 	}
 	s.mu.Unlock()
+	var sandboxErr error
+	if sb := sandbox.Default(); sb != nil {
+		sandboxErr = sb.Stop(s.ID)
+	}
+
 	if len(sessions) == 0 {
-		return s.cleanupResult(s.closeGuard())
+		return errors.Join(sandboxErr, s.cleanupResult(s.closeGuard()))
 	}
 	for _, session := range sessions {
 		session.signal(false)
 	}
 	if waitShellSessions(sessions, s.graceTimeout) {
-		return s.cleanupResult(s.closeGuard())
+		return errors.Join(sandboxErr, s.cleanupResult(s.closeGuard()))
 	}
 	for _, session := range sessions {
 		session.Terminate()
@@ -190,10 +217,10 @@ func (s *ProcessScope) Close() error {
 		if watchdogTimedOut {
 			guardErr = s.closeGuard()
 		}
-		return s.cleanupResult(guardErr)
+		return errors.Join(sandboxErr, s.cleanupResult(guardErr))
 	}
 	sort.Ints(remaining)
-	return errors.Join(fmt.Errorf("task %s: process cleanup timed out (process groups %v)", s.ID, remaining), guardErr, releaseErr)
+	return errors.Join(sandboxErr, fmt.Errorf("task %s: process cleanup timed out (process groups %v)", s.ID, remaining), guardErr, releaseErr)
 }
 
 func (s *ProcessScope) cleanupResult(guardErr error) error {

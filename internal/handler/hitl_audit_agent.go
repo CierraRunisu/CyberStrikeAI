@@ -130,7 +130,7 @@ func buildAuditAgentReviewInput(hitlMode, toolName string, payload map[string]in
 		"toolName": strings.TrimSpace(toolName),
 	}
 	if payload != nil {
-		for _, k := range []string{"arguments", "argumentsObj", "command", hitlPayloadUserMessage, hitlPayloadThinking, hitlPayloadReasoningChain, hitlPayloadPlanning} {
+		for _, k := range []string{"arguments", "argumentsObj", "command", "scriptSnapshot", hitlPayloadUserMessage, hitlPayloadThinking, hitlPayloadReasoningChain, hitlPayloadPlanning} {
 			if v, ok := payload[k]; ok && v != nil && fmt.Sprint(v) != "" {
 				review[k] = v
 			}

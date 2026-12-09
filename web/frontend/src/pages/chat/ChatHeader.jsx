@@ -1,6 +1,9 @@
-import { Button, Space, Tag, Typography } from '@douyinfe/semi-ui';
-import { IconMenu, IconRefresh } from '@douyinfe/semi-icons';
+import { useState } from 'react';
+import { Button, SideSheet, Space, Tag, Typography } from '@douyinfe/semi-ui';
+import { IconArticle, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
+import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
+import { EvidencePanel } from '../evidence';
 
 const { Text, Title } = Typography;
 
@@ -15,6 +18,8 @@ export default function ChatHeader({
     conversation, mode, hitlCount, conversationId, narrow, onToggleSidebar, onRefresh
 }) {
     const t = useT();
+    const { hasPermission } = useAuth();
+    const [evidenceOpen, setEvidenceOpen] = useState(false);
     const modeTag = MODE_TAG[mode] || MODE_TAG.single;
     const title = conversation?.title || t('chat.newChat', null, '新对话');
 
@@ -45,6 +50,16 @@ export default function ChatHeader({
                         {t('chat.conversations', null, '会话')}
                     </Button>
                 )}
+                {conversationId && hasPermission('monitor:read') && (
+                    <Button
+                        theme="borderless"
+                        type="tertiary"
+                        icon={<IconArticle aria-hidden="true" />}
+                        onClick={() => setEvidenceOpen(true)}
+                    >
+                        {t('evidence.conversationDrawerBtn', null, '会话证据')}
+                    </Button>
+                )}
                 {conversationId && (
                     <Button
                         theme="borderless"
@@ -57,6 +72,14 @@ export default function ChatHeader({
                     </Button>
                 )}
             </Space>
+            <SideSheet
+                visible={evidenceOpen && Boolean(conversationId)}
+                title={t('evidence.conversationDrawerTitle', null, '当前会话证据与诊断')}
+                width="min(920px, 100vw)"
+                onCancel={() => setEvidenceOpen(false)}
+            >
+                {evidenceOpen && conversationId && <EvidencePanel conversationId={conversationId} />}
+            </SideSheet>
         </header>
     );
 }

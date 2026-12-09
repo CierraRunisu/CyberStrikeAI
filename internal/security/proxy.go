@@ -48,27 +48,36 @@ func (e *Executor) proxySnapshot(tool string) string {
 	return serializeProxyPolicy(e.proxyConfig)
 }
 
-func (e *Executor) proxySnapshotForContext(ctx context.Context, tool string) string {
-	if tool != "http-framework-test" {
-		return ""
-	}
+// ResolveHTTPProxyPolicy shares global and live per-task routing with all
+// first-party HTTP clients without changing model or process-wide routing.
+func ResolveHTTPProxyPolicy(ctx context.Context, base config.ProxyConfig) config.ProxyConfig {
 	if ctx != nil {
 		if fn, ok := ctx.Value(proxyOverrideKey{}).(func() (string, *config.ProxyConfig)); ok && fn != nil {
 			mode, cfg := fn()
 			switch strings.ToLower(strings.TrimSpace(mode)) {
 			case "direct":
-				return ""
+				return config.ProxyConfig{Mode: "manual"}
 			case "fixed", "pool":
 				if cfg != nil {
-					cp := *cfg
-					cp.Mode = strings.ToLower(strings.TrimSpace(mode))
-					return serializeProxyPolicy(cp)
+					copy := *cfg
+					copy.Mode = strings.ToLower(strings.TrimSpace(mode))
+					return copy
 				}
 			}
 		}
 	}
-	return e.proxySnapshot(tool)
+	return base
 }
+func (e *Executor) proxySnapshotForContext(ctx context.Context, tool string) string {
+	if tool != "http-framework-test" {
+		return ""
+	}
+	e.proxyMu.RLock()
+	base := e.proxyConfig
+	e.proxyMu.RUnlock()
+	return serializeProxyPolicy(ResolveHTTPProxyPolicy(ctx, base))
+}
+
 func applyHTTPProxySnapshot(cmd *exec.Cmd, snapshot string) {
 	// Never mutate os.Environ or HTTP_PROXY: models and other tools are isolated.
 	env := cmd.Environ()

@@ -73,6 +73,16 @@ export default function HitlCard({ item, busy, readOnly, onApprove, onReject, on
                 <Collapse className="chat-block-collapse">
                     <Collapse.Panel itemKey="1" header={<span className="chat-block-title">调用参数</span>}>
                         <pre className="chat-pre">{argsText}</pre>
+                        {data.payload.scriptSnapshot?.applicable && (
+                            <details>
+                                <summary>
+                                    {t('hitl.scriptSnapshotTitle', null, '脚本审查快照')} · {data.payload.scriptSnapshot.complete ? t('hitl.scriptSnapshotComplete', null, '完整') : t('hitl.scriptSnapshotManual', null, '需人工核对')}
+                                </summary>
+                                <pre className="chat-pre">
+                                    {[data.payload.scriptSnapshot.path, data.payload.scriptSnapshot.sha256, data.payload.scriptSnapshot.problem, data.payload.scriptSnapshot.content].filter(Boolean).join('\n')}
+                                </pre>
+                            </details>
+                        )}
                     </Collapse.Panel>
                 </Collapse>
             )}

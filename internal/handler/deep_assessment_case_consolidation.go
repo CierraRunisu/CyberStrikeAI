@@ -435,7 +435,7 @@ func mermaidSafeLabel(text string) string {
 	return database.ClipString(s, 72)
 }
 
-func buildSingleVulnerabilityMarkdown(db *database.DB, v *database.Vulnerability, task *deepassessment.Task, readAccess database.RBACListAccess) ([]byte, error) {
+func buildSingleVulnerabilityMarkdown(db *database.DB, v *database.Vulnerability, task *deepassessment.Task, readAccess database.RBACListAccess, includeHTTPEvidence bool) ([]byte, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# #%s %s\n\n", v.ID, strings.ReplaceAll(v.Title, "\n", " "))
 	fmt.Fprintf(&b, "- **导出时间**：`%s`\n", time.Now().UTC().Format(time.RFC3339))
@@ -570,6 +570,9 @@ func buildSingleVulnerabilityMarkdown(db *database.DB, v *database.Vulnerability
 			reportLiteral(&b, sec.body)
 		}
 	}
+	if includeHTTPEvidence {
+		appendBoundHTTPEvidenceReport(context.Background(), &b, "## 关联 HTTP 原始证据", v.ID)
+	}
 
 	if task != nil && len(reviews) > 0 {
 		b.WriteString("\n## 独立复核与原始回执摘录\n")
@@ -611,7 +614,7 @@ func (h *AgentHandler) ExportDeepAssessmentFindingMarkdown(c *gin.Context) {
 		return
 	}
 	access := database.RBACListAccess{UserID: session.UserID, Scope: session.ScopeFor("vulnerability:read")}
-	md, err := buildSingleVulnerabilityMarkdown(h.db, v, task, access)
+	md, err := buildSingleVulnerabilityMarkdown(h.db, v, task, access, security.SessionHasPermission(c, "monitor:read"))
 	if err != nil {
 		deepAssessmentError(c, err)
 		return
@@ -642,7 +645,7 @@ func (h *VulnerabilityHandler) ExportVulnerabilityMarkdown(c *gin.Context) {
 		task, _ = s.Get(v.AssessmentID)
 	}
 	access := database.RBACListAccess{UserID: session.UserID, Scope: session.ScopeFor("vulnerability:read")}
-	md, err := buildSingleVulnerabilityMarkdown(h.db, v, task, access)
+	md, err := buildSingleVulnerabilityMarkdown(h.db, v, task, access, security.SessionHasPermission(c, "monitor:read"))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

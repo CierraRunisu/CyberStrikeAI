@@ -10,6 +10,7 @@ import {
     CopyButton, ErrorBanner, KeyValueList, MarkdownView, SeverityTag, StatusTag, toastError, toastSuccess
 } from '../../components/ui';
 import { historyText, hostPortText, hostText, shortId, statusText } from './shared';
+import { EvidencePanel } from '../evidence';
 import RetestModal from './RetestModal';
 
 const { Text, Paragraph } = Typography;
@@ -305,6 +306,7 @@ export default function DetailDrawer({
                         </Section>
                     </Tabs.TabPane>
 
+                    <Tabs.TabPane tab={t('evidence.httpRawTab', null, 'HTTP 原始证据')} itemKey="http-evidence">{tab === 'http-evidence' && <EvidencePanel vulnerabilityId={vulnId} />}</Tabs.TabPane>
                     <Tabs.TabPane tab={t('vulnerabilityPage.detailRelations', null, '关联')} itemKey="relations">
                         <Section title={t('vulnerabilityPage.detailProject', null, '所属项目')}>
                             {vuln.project_id ? (

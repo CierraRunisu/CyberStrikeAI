@@ -1284,6 +1284,9 @@ func (r *deepAssessmentRuntime) reviewEvidence(t *deepassessment.Task) (string, 
 }
 
 func (r *deepAssessmentRuntime) ingestToolSurface(t *deepassessment.Task, tool string, result agentruntime.ToolResult) error {
+	if tool == "web_search" || tool == "web_fetch" {
+		return nil
+	}
 	if t == nil || result.IsError || strings.TrimSpace(result.Content) == "" || assessmentInternalTool(tool) {
 		return nil
 	}

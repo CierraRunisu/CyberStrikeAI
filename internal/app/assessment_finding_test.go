@@ -40,6 +40,17 @@ func TestRecordVulnerabilityAssessmentEvidenceCannotBeRedirected(t *testing.T) {
 	if err == nil && res != nil && !res.IsError {
 		t.Fatal("invented receipt accepted")
 	}
+	for _, tool := range []string{"web_search", "web_fetch", "read_http_evidence", "bind_http_evidence"} {
+		id := "research-" + tool
+		if _, err = db.Exec("INSERT INTO deep_assessment_calls(id,task_id,step_id,tool,arguments,status,result,updated_at) VALUES(?,'assessment','intent',?,'{}','completed','public research',?)", id, tool, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		args["evidence_receipt_ids"] = []any{id}
+		res, _, err = server.CallTool(ctx, builtin.ToolRecordVulnerability, args)
+		if err == nil && res != nil && !res.IsError {
+			t.Fatalf("research-only receipt accepted as target proof: %s", tool)
+		}
+	}
 	args["evidence_receipt_ids"] = []any{"proof"}
 	res, _, err = server.CallTool(ctx, builtin.ToolRecordVulnerability, args)
 	if err != nil || res == nil || res.IsError {

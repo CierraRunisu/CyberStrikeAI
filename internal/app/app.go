@@ -20,6 +20,7 @@ import (
 	"cyberstrike-ai/internal/asm"
 	"cyberstrike-ai/internal/audit"
 	"cyberstrike-ai/internal/authctx"
+	"cyberstrike-ai/internal/backup"
 	"cyberstrike-ai/internal/c2"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
@@ -31,6 +32,7 @@ import (
 	"cyberstrike-ai/internal/mcp/builtin"
 	"cyberstrike-ai/internal/monitor"
 	"cyberstrike-ai/internal/pluginhub"
+	"cyberstrike-ai/internal/sandbox"
 
 	"cyberstrike-ai/internal/robot"
 	"cyberstrike-ai/internal/security"
@@ -124,6 +126,9 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		}
 	}()
 
+	if err := backup.RecoverInterrupted(cfg, configPath); err != nil {
+		return nil, fmt.Errorf("recover interrupted restore: %w", err)
+	}
 	db, err := database.NewDB(dbPath, log.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("初始化数据库失败: %w", err)
@@ -508,6 +513,9 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	mcpServer.SetSurfaceIngest(agentHandler.IngestMCPSurface)
 	externalMCPMgr.SetSurfaceIngest(agentHandler.IngestMCPSurface)
 	configHandler.SetDB(db)
+	if err := configHandler.InitOperations(db); err != nil {
+		return nil, fmt.Errorf("initialize operations: %w", err)
+	}
 	configHandler.SetToolGuard(toolGuard)
 	configHandler.SetAudit(auditSvc)
 	agentHandler.SetHitlToolWhitelistSaver(configHandler)
@@ -1022,6 +1030,13 @@ func (a *App) Shutdown() {
 }
 
 func (a *App) shutdown() {
+	defer func() {
+		if sb := sandbox.Default(); sb != nil {
+			if err := sb.Close(); err != nil {
+				a.logger.Warn("Sandbox cleanup unconfirmed", zap.Error(err))
+			}
+		}
+	}()
 	if a.pluginHub != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 32*time.Second)
 		if err := a.pluginHub.Close(ctx); err != nil {
@@ -1231,6 +1246,7 @@ func setupRoutes(
 	}
 
 	protected := api.Group("")
+	protected.Use(handler.MaintenanceGate())
 	protected.Use(platformAuth)
 	protected.Use(security.RBACMiddlewareWithDenyHook(app.db, func(c *gin.Context, reason, permission string) {
 		if auditSvc != nil {
@@ -1418,6 +1434,7 @@ func setupRoutes(
 		protected.POST("/notifications/read", notificationHandler.MarkRead)
 
 		// 配置管理
+		configHandler.RegisterOperationsRoutes(protected)
 		protected.GET("/config", configHandler.GetConfig)
 		protected.GET("/config/web-search", configHandler.GetWebSearch)
 		protected.PUT("/config/web-search", configHandler.UpdateWebSearch)

@@ -79,6 +79,7 @@ type RobotRestarter interface {
 
 // ConfigHandler 配置处理器
 type ConfigHandler struct {
+	operations                 *OperationsHandler
 	webSearch                  *websearch.Service
 	configPath                 string
 	config                     *config.Config
@@ -2138,6 +2139,9 @@ func (h *ConfigHandler) ApplyConfig(c *gin.Context) {
 	mcp.RegisterExecutionControlTools(h.mcpServer, h.externalMCPMgr)
 	if h.webSearch != nil {
 		h.webSearch.Register(h.mcpServer)
+	}
+	if h.operations != nil {
+		h.operations.RegisterTools()
 	}
 
 	// 重新注册漏洞记录工具（内置工具，必须注册）

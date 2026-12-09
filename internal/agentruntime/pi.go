@@ -2,6 +2,10 @@ package agentruntime
 
 import (
 	"context"
+	"cyberstrike-ai/internal/authctx"
+	"cyberstrike-ai/internal/evidence"
+	"cyberstrike-ai/internal/maintenance"
+	"cyberstrike-ai/internal/sandbox"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,15 +26,18 @@ type runRequest struct {
 }
 
 type record struct {
-	Type       string      `json:"type"`
-	Version    int         `json:"version,omitempty"`
-	KeepAlive  bool        `json:"keepAlive,omitempty"`
-	Request    *runRequest `json:"request,omitempty"`
-	Event      *Event      `json:"event,omitempty"`
-	Call       *ToolCall   `json:"call,omitempty"`
-	Result     *Result     `json:"result,omitempty"`
-	Error      string      `json:"error,omitempty"`
-	SDKVersion string      `json:"sdkVersion,omitempty"`
+	ID           string      `json:"id,omitempty"`
+	ParentID     string      `json:"parentId,omitempty"`
+	NativeResult *ToolResult `json:"nativeResult,omitempty"`
+	Type         string      `json:"type"`
+	Version      int         `json:"version,omitempty"`
+	KeepAlive    bool        `json:"keepAlive,omitempty"`
+	Request      *runRequest `json:"request,omitempty"`
+	Event        *Event      `json:"event,omitempty"`
+	Call         *ToolCall   `json:"call,omitempty"`
+	Result       *Result     `json:"result,omitempty"`
+	Error        string      `json:"error,omitempty"`
+	SDKVersion   string      `json:"sdkVersion,omitempty"`
 }
 
 // ResolveWorker supports source installs and release bundles without relying on PATH for scripts.
@@ -85,6 +92,28 @@ func workerCandidates() []string {
 // process. Tool execution stays in the host. A worker only returns to the pool
 // after a clean result with no cancel, timeout or protocol error.
 func (p Pi) Run(ctx context.Context, req Request, execute ToolExecutor, emit func(Event), bind func(Control) func()) (*Result, error) {
+	var release func()
+	var leaseErr error
+	ctx, release, leaseErr = maintenance.Lease(ctx)
+	if leaseErr != nil {
+		return nil, leaseErr
+	}
+	defer release()
+	if req.WorkingDir == "" {
+		req.WorkingDir, _ = os.Getwd()
+	}
+	if sb := sandbox.Default(); sb.Enabled() && req.ConversationID != "" {
+		p, _ := authctx.PrincipalFromContext(ctx)
+		root, err := sb.Workspace(p.UserID, req.ConversationID)
+		if err != nil {
+			return nil, err
+		}
+		req.WorkingDir = root
+		req.SystemPromptDynamic += "\n[Host execution workspace] Task sandbox is enabled. Use this workspace for all filesystem and shell operations: " + root + ". Paths outside this workspace are unavailable in the sandbox."
+	}
+	if store := evidence.Default(); store.Enabled("llm") {
+		req.DiagnosticBytes = store.Config().MaxBodyBytes
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

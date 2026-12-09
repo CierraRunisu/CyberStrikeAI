@@ -59,7 +59,7 @@ function sse(res, delta, reason) {
 const fixtureEnv = { ...process.env, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" };
 const workerPath = fileURLToPath(new URL("../dist/worker.js", import.meta.url));
 
-async function invoke(t, request, onRecord = () => {}, env = fixtureEnv) {
+async function invoke(t, request, onRecord = () => {}, env = fixtureEnv, initialCommands = []) {
   const worker = spawn(process.execPath, [workerPath], { stdio: ["pipe", "pipe", "pipe"], env });
   t.after(() => { worker.kill(); });
   const exit = once(worker, "exit");
@@ -71,7 +71,7 @@ async function invoke(t, request, onRecord = () => {}, env = fixtureEnv) {
   worker.stdout.on("data", chunk => {
     for (const r of reader.push(chunk)) {
       records.push(r);
-      if (r.type === "ready") send({ type: "run", version: 1, request });
+      if (r.type === "ready") worker.stdin.write([{ type: "run", version: 1, request }, ...initialCommands].map(value => JSON.stringify(value)).join("\n") + "\n");
       onRecord(r, send);
     }
   });
@@ -184,9 +184,10 @@ test("legacy Pi sessions resume in place without invalidating saved evidence pat
 test("Pi accepts steering while the worker is still preparing its session", { timeout: 30000 }, async t => {
   const fixture = await startFixture(t, (_, res) => sse(res, { role: "assistant", content: "received" }, "stop"));
   const req = request(fixture.url);
-  const { result } = await invoke(t, req, (r, send) => {
-    if (r.type === "ready") send({ type: "steer", message: "early steering" });
-  });
+  // Deliver both records in one batch to exercise PREPARATION deterministically.
+  // Separate OS writes may arrive after the first model call has already begun;
+  // in that case Pi correctly performs a second, steered turn.
+  const { result } = await invoke(t, req, undefined, fixtureEnv, [{ type: "steer", message: "early steering" }]);
   assert.equal(result.status, "completed", result.error);
   assert.equal(fixture.requests.length, 1);
   assert.deepEqual(userTexts(fixture.requests[0]), [req.message, "early steering"]);

@@ -21,6 +21,7 @@ import (
 )
 
 type Config struct {
+	Operations   OperationsConfig      `yaml:"operations,omitempty" json:"operations"`
 	WebSearch    WebSearchConfig       `yaml:"web_search,omitempty" json:"-"`
 	Plugins      PluginsConfig         `yaml:"plugins,omitempty" json:"-"`
 	Proxy        ProxyConfig           `yaml:"proxy,omitempty" json:"proxy"`

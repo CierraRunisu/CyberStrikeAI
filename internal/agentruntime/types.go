@@ -62,12 +62,13 @@ type Image struct {
 }
 
 type Request struct {
-	NativeWorkflow *NativeWorkflow `json:"nativeWorkflow,omitempty"`
-	GenerateOnly   bool            `json:"generateOnly,omitempty"`
-	RunID          string          `json:"runId"`
-	ConversationID string          `json:"conversationId"`
-	WorkingDir     string          `json:"workingDir,omitempty"`
-	SystemPrompt   string          `json:"systemPrompt"`
+	DiagnosticBytes int             `json:"diagnosticBytes,omitempty"`
+	NativeWorkflow  *NativeWorkflow `json:"nativeWorkflow,omitempty"`
+	GenerateOnly    bool            `json:"generateOnly,omitempty"`
+	RunID           string          `json:"runId"`
+	ConversationID  string          `json:"conversationId"`
+	WorkingDir      string          `json:"workingDir,omitempty"`
+	SystemPrompt    string          `json:"systemPrompt"`
 	// SystemPromptDynamic is appended verbatim, including its leading separator.
 	SystemPromptDynamic  string          `json:"systemPromptDynamic,omitempty"`
 	Message              string          `json:"message"`
@@ -96,6 +97,7 @@ type Event struct {
 }
 
 type ToolCall struct {
+	Native         bool           `json:"native,omitempty"`
 	SessionEntryID string         `json:"sessionEntryId,omitempty"`
 	ID             string         `json:"id"`
 	ProviderID     string         `json:"providerId,omitempty"`

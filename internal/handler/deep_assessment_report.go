@@ -1,13 +1,16 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
+	"cyberstrike-ai/internal/evidence"
 	"cyberstrike-ai/internal/security"
 	"github.com/gin-gonic/gin"
 )
@@ -38,6 +41,65 @@ func assessmentReportLink(c *gin.Context, task, step, tab string) string {
 	}
 	return scheme + "://" + c.Request.Host + "/#deep-assessments?" + q.Encode()
 }
+func appendBoundHTTPEvidenceReport(ctx context.Context, b *strings.Builder, heading, vulnerabilityID string) {
+	store := evidence.Default()
+	if store == nil || vulnerabilityID == "" {
+		return
+	}
+	rows, err := store.ListFiltered(ctx, evidence.ListFilter{Kind: "http", VulnerabilityID: vulnerabilityID}, 20, 0)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n%s\n", heading)
+	for _, item := range rows {
+		roles := make([]string, 0, len(item.Bindings))
+		notes := make([]string, 0, len(item.Bindings))
+		for _, bind := range item.Bindings {
+			roles = append(roles, bind.Role)
+			if strings.TrimSpace(bind.Note) != "" {
+				notes = append(notes, bind.Role+": "+strings.TrimSpace(bind.Note))
+			}
+		}
+		roleText := strings.Join(roles, ", ")
+		if roleText == "" {
+			roleText = "supporting"
+		}
+		fmt.Fprintf(b, "\n**HTTP 证据 `%s`** · 用途 `%s` · 来源 `%s` · `%s %s` → HTTP `%d`（%d ms，SHA-256 `%s`）\n",
+			item.ID, roleText, item.Source, item.Method, item.URL, item.Status, item.DurationMS, item.SHA256)
+		if len(notes) > 0 {
+			fmt.Fprintf(b, "\n备注：%s\n", strings.Join(notes, "；"))
+		}
+		full, getErr := store.Get(ctx, item.ID, true)
+		if getErr != nil || full.Payload == nil {
+			continue
+		}
+		full = evidence.Redacted(full)
+		var packet strings.Builder
+		fmt.Fprintf(&packet, "[Request] %s %s\n", full.Method, full.URL)
+		writeHeaderLines(&packet, full.Payload.RequestHeaders)
+		if len(full.Payload.Request) > 0 {
+			packet.WriteString("\n" + database.ClipString(string(full.Payload.Request), 2000) + "\n")
+		}
+		fmt.Fprintf(&packet, "\n[Response] HTTP %d\n", full.Status)
+		writeHeaderLines(&packet, full.Payload.ResponseHeaders)
+		if len(full.Payload.Response) > 0 {
+			packet.WriteString("\n" + database.ClipString(string(full.Payload.Response), 2000))
+		}
+		if full.Truncated {
+			packet.WriteString("\n[正文达到保存上限，已截断]")
+		}
+		reportLiteral(b, strings.TrimSpace(packet.String()))
+	}
+}
+
+func writeHeaderLines(b *strings.Builder, h http.Header) {
+	for k, vals := range h {
+		for _, val := range vals {
+			fmt.Fprintf(b, "%s: %s\n", k, val)
+		}
+	}
+}
+
 func reportLiteral(b *strings.Builder, text string) {
 	fence := "```"
 	for strings.Contains(text, fence) {
@@ -207,6 +269,9 @@ func (h *AgentHandler) appendAssessmentFindingsReport(c *gin.Context, t *deepass
 					fmt.Fprintf(b, "\n#### %s\n", field.name)
 					reportLiteral(b, field.text)
 				}
+			}
+			if security.SessionHasPermission(c, "monitor:read") {
+				appendBoundHTTPEvidenceReport(c.Request.Context(), b, "#### 关联 HTTP 原始证据", v.ID)
 			}
 			independent := false
 			for _, review := range v.AssessmentReviews {

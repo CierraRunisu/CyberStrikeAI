@@ -50,6 +50,7 @@ export const NAV_TREE = [
     {
         id: 'mcp', i18n: 'nav.mcp', fallback: 'MCP', icon: IconServer,
         children: [
+            { id: 'evidence', i18n: 'nav.evidence', fallback: '证据与诊断', permission: 'monitor:read' },
             { id: 'mcp-monitor', i18n: 'nav.mcpMonitor', fallback: 'MCP状态监控' },
             { id: 'mcp-management', i18n: 'nav.mcpManagement', fallback: 'MCP管理' }
         ]

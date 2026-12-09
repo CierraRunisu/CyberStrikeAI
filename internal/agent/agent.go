@@ -305,7 +305,7 @@ func (a *Agent) getAvailableTools(roleTools []string) []Tool {
 			toolKey := mcpTool.Name // 内置工具使用工具名称作为key
 			// Web search is a system-wide research capability, including role-bound
 			// deep assessments. Execution still requires agent:execute.
-			if !roleToolSet[toolKey] && toolKey != builtin.ToolWebSearch {
+			if !roleToolSet[toolKey] && toolKey != builtin.ToolWebSearch && toolKey != builtin.ToolWebFetch && toolKey != builtin.ToolHTTPRequest && toolKey != builtin.ToolReadHTTPEvidence && toolKey != builtin.ToolBindHTTPEvidence {
 				continue // 不在角色工具列表中，跳过
 			}
 		}

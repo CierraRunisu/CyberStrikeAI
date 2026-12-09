@@ -665,3 +665,21 @@ web_search:
   brave_api_key: ""
   tavily_api_key: ""
   deepseek_api_key: "" # DeepSeek 独立 Search API Key，不复用对话模型密钥
+
+# 全局能力：系统设置 → 全局能力；所有 Agent 模式共用，默认关闭。
+operations:
+  fetch_enabled: false # web_fetch：公开网页正文与来源快照
+  http_enabled: false # http_request / read_http_evidence / bind_http_evidence
+  record_http: false # 内置 HTTP 请求和网页读取的加密证据记录
+  record_llm: false # Pi 原生 provider 钩子 + Go 模型 HTTP 诊断
+  script_review: false # HITL 审批展示脚本快照；可静态识别的脚本执行已审查副本
+  allow_private_http: false # 仅 HTTP 请求工具；WebFetch 始终禁止私网
+  retention_days: 7 # 已绑定漏洞的证据不自动过期
+  max_body_bytes: 262144 # 每份请求/响应正文上限，4 KiB–2 MiB
+  sandbox:
+    enabled: false
+    image: ghcr.io/sycun/cyberstrikeai:kali
+    network: none # none 禁止网络；bridge 直连；或管理员预建的 Docker 网络
+    memory_mib: 1024
+    cpus: 1
+    pids: 128

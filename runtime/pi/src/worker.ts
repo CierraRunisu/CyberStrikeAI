@@ -8,6 +8,8 @@ import {
   DefaultResourceLoader, createToolSearchExtension, createCodemodeExtension, loadSkills, formatSkillsForPrompt,
 } from "@earendil-works/pi-coding-agent";
 import { PROTOCOL_VERSION, RecordReader, send } from "./protocol.js";
+import { nativeHostTool, schemaTool } from "./native-tools.js";
+import { createProviderDiagnostics } from "./diagnostics.js";
 import { installModelFetchPolicy } from "./network.js";
 import { compactToolJSON } from "./tool-output.js";
 
@@ -26,6 +28,7 @@ interface ModelConfig {
 }
 interface NativeReceipt { sessionEntryId: string; providerId: string; name: string; content: string; executionId?: string; isError: boolean }
 interface RunRequest {
+ diagnosticBytes?: number;
   nativeWorkflow?: { receipts?: NativeReceipt[]; resumeRequired?: boolean; context?: string; completionTool: string; checkpointTool?: string; segmentSeconds?: number; wrapupPrompt?: string; wrapupTurns?: number; skillPaths?: string[] };
   generateOnly?: boolean;
   runId: string; conversationId: string; systemPrompt: string; systemPromptDynamic?: string; message: string;
@@ -52,6 +55,8 @@ interface ActiveRun {
   toolSequence: number;
   generationAbort: AbortController;
   steeringBeforeSession?: string[];
+  workingDir?: string;
+  nativeGrants: Set<string>;
   pending: Map<string, { resolve: (r: ToolReply) => void; reject: (e: Error) => void }>;
 }
 
@@ -105,7 +110,7 @@ function hostTool(current: ActiveRun, def: RunRequest["tools"][number], imageInp
           reject: (e) => { signal?.removeEventListener("abort", abort); reject(e); },
         });
         signal?.addEventListener("abort", abort, { once: true });
-        void send({ type: "tool_call", call: { id, providerId, sessionEntryId: entryFor?.(providerId), name: def.name, arguments: args } }).catch(reject);
+        void send({ type: "tool_call", call: { id, providerId, sessionEntryId: entryFor?.(providerId), name: def.name, arguments: args, native: ["read_file","write_file","edit_file","execute","ls","glob","grep"].includes(def.name) } }).catch(reject);
       });
       if (reply.usage) onUsage?.(reply.usage);
       if (!reply.isError) recorded?.(def.name, reply);
@@ -113,7 +118,7 @@ function hostTool(current: ActiveRun, def: RunRequest["tools"][number], imageInp
       if (imageInput && reply.images?.length) {
         for (const image of reply.images) content.push({ type: "image", data: image.data, mimeType: image.mimeType });
       }
-      return { content, details: { executionId: reply.executionId, ...(reply.structuredContent ? { structuredContent: reply.structuredContent } : {}) }, structuredContent: reply.structuredContent as never, isError: !!reply.isError, terminate: reply.terminate };
+      return { content, details: { executionId: reply.executionId, ...(reply.structuredContent ? { structuredContent: reply.structuredContent } : {}) }, structuredContent: (reply.structuredContent && "_pi_native_value" in reply.structuredContent ? reply.structuredContent._pi_native_value : reply.structuredContent) as never, isError: !!reply.isError, terminate: reply.terminate };
     },
   };
 }
@@ -282,6 +287,7 @@ function openSession(workingDir: string, sessionDir?: string): SessionManager {
 }
 
 async function run(req: RunRequest, current: ActiveRun): Promise<void> {
+ const diagnostic = createProviderDiagnostics(req?.diagnosticBytes || 0, [req?.model,...(req?.fallbackModels ?? [])].filter(Boolean).flatMap(m=>[m.apiKey,...Object.values(m.headers ?? {})]), data=>send({type:"event",event:{type:"model_http",data}}));
   let status = "completed";
   let failure = "";
   let manager: SessionManager | undefined;
@@ -290,7 +296,8 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
   try {
     if (!req.runId || !req.model?.id || !Array.isArray(req.tools)) throw new Error("Invalid run request");
     current.id = req.runId;
-    const workingDir = req.workingDir ? resolve(req.workingDir) : current.scratch;
+    const workingDir = req.workingDir ? resolve(req.workingDir) : process.cwd();
+    current.workingDir=workingDir;
     const names = req.tools.map(t => t.name);
     if (new Set(names).size !== names.length || names.some(n => !/^[a-zA-Z0-9_.-]+$/.test(n))) throw new Error("Invalid tool catalog");
     const codemodeEnabled = req.codemode === true && !names.includes("codemode");
@@ -341,8 +348,10 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
           for (const key of ["model", "messages", "tools", "stream"]) {
             if (key in transformed) payload[key] = (transformed as Record<string, unknown>)[key];
           }
+          await diagnostic.payload(payload, currentModel);
           return payload;
         },
+        onResponse: async (response, model) => { await options?.onResponse?.(response, model); await diagnostic.response(response); },
       });
     };
     let model = physical[0];
@@ -406,6 +415,8 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
             ...(typeof targetCfg.temperature === "number" ? { temperature: targetCfg.temperature } : (typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {})),
             reasoning: (targetCfg.thinking && targetCfg.thinking !== "off" ? targetCfg.thinking : undefined) as any,
             signal: current.generationAbort.signal,
+            onPayload: async (payload, model) => { await diagnostic.payload(payload, model); },
+            onResponse: async response => { await diagnostic.response(response); },
           });
         },
         retryPolicy,
@@ -426,6 +437,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
           },
         },
       );
+      diagnostic.event(answer);
       if (answer.stopReason === "aborted") { status = "canceled"; return; }
       if (answer.stopReason === "error") throw new Error(answer.errorMessage || "Model request failed");
       directResult = { response: answer.content.filter(b => b.type === "text").map(b => b.text).join(""), history: exportHistory([answer]), totalTokens: answer.usage.totalTokens };
@@ -445,10 +457,10 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     const searchEnabled = req.toolSearch === true && names.length >= (req.toolSearchMinTools || 20) && !names.includes("tool_search");
     const always = new Set(["task", "exit", "transfer_to_agent", "write_todos", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "skill", "read_file", "execute", "wait_tool_execution", "get_tool_execution", "cancel_tool_execution", ...(req.alwaysVisibleTools ?? [])]);
     const loader = resources(systemPrompt + (searchEnabled ? "\nDiscover additional task tools with tool_search. Search results enable matching tools for subsequent calls." : ""));
-    if (searchEnabled || workflow || codemodeEnabled) {
+    if (searchEnabled || workflow || codemodeEnabled || req.diagnosticBytes) {
       const extensions = new DefaultResourceLoader({ cwd: current.scratch, agentDir: current.scratch, settingsManager: SettingsManager.inMemory(),
         noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-        extensionFactories: [...(searchEnabled ? [createToolSearchExtension()] : []), ...(codemodeEnabled ? [createCodemodeExtension({
+        extensionFactories: [...(req.diagnosticBytes ? [(pi: any) => { pi.on("provider_stream_event", (event: any) => diagnostic.event(event)); }] : []), ...(searchEnabled ? [createToolSearchExtension()] : []), ...(codemodeEnabled ? [createCodemodeExtension({
           mode: req.codemodeMode === "only" ? "only" : "on",
           ...(req.codemodeInlineBudget && req.codemodeInlineBudget > 0 ? { inlineBudget: req.codemodeInlineBudget } : {}),
           // The host registers only its own channels; the built-in public catalog would expose unconfigured models.
@@ -480,10 +492,10 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       } : undefined, workflow ? providerId => {
         const entry = [...manager!.getBranch()].reverse().find(e => e.type === "message" && e.message.role === "assistant" && e.message.content.some(b => b.type === "toolCall" && b.id === providerId));
         return entry?.id;
-      } : undefined, usage => recordToolUsage(manager!, req.model, usage)), exposure: def.exposure ?? (searchEnabled && !always.has(def.name) ? "deferred" : "direct") })),
+      } : undefined, usage => recordToolUsage(manager!, req.model, usage)), ...(["read_file","write_file","edit_file","execute","ls","glob","grep"].includes(def.name) ? schemaTool(def.name,workingDir) : {}), exposure: def.exposure ?? (searchEnabled && !always.has(def.name) ? "deferred" : "direct") })),
       resourceLoader: loader,
     }));
-    if (searchEnabled || workflow || codemodeEnabled) await current.session!.bindExtensions({});
+    if (searchEnabled || workflow || codemodeEnabled || req.diagnosticBytes) await current.session!.bindExtensions({});
     current.session!.agent.toolExecution = "sequential";
     let turns = 0;
     const previousFinish = current.session!.agent.finishTurn;
@@ -536,6 +548,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     metrics();
     current.session.subscribe(event => {
       const e = event as any;
+      if (e.type === "message_end" && e.message?.role === "assistant") diagnostic.event({ type: "session_assistant_end", message: e.message });
       if (e.type === "message_end" || e.type === "compaction_end" || e.type === "agent_settled") metrics();
       let data: unknown = e;
       if (e.type === "compaction_end") data = { ...e, sessionFile: manager?.getSessionFile(), sessionEntryId: manager?.getLeafId() };
@@ -568,6 +581,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     status = current.canceled ? "canceled" : "failed";
     failure = error instanceof Error ? error.message : String(error);
   } finally {
+    await diagnostic.flush();
     // Pi may omit a truncated turn from its projected messages. Commit that
     // fragment before export so the next resume can continue from it.
     const truncatedText = status === "output_truncated" ? assistantPlainText(lastAssistant) : "";
@@ -621,11 +635,32 @@ async function command(record: any): Promise<void> {
       generationAbort: new AbortController(),
       steeringBeforeSession: [],
       pending: new Map(),
+      nativeGrants: new Set(),
     };
     activeRun = current;
     started = true;
     void run(record.request, current);
-  } else if (record.type === "tool_result") {
+  } else if (record.type === "native_grant") {
+    const current=activeRun;
+    if(!current || !current.pending.has(record.call?.id) || current.nativeGrants.has(record.call.id)) throw new Error("Invalid native grant");
+    current.nativeGrants.add(record.call.id);
+    const parent=record.call;
+    const operationHost: ToolDefinition={name:parent.name,label:parent.name,description:"Host IO",parameters:{} as never,
+      execute:async(_id,args,signal)=>{
+        const id=current.id+":operation-"+(++current.toolSequence);
+        const reply=await new Promise<ToolReply>((resolve,reject)=>{
+          if(signal?.aborted){reject(new Error("Operation canceled"));return;}
+          current.pending.set(id,{resolve,reject});
+          void send({type:"native_operation",parentId:parent.id,call:{id,name:parent.name,arguments:args}}).catch(reject);
+        });
+        return {content:[{type:"text",text:reply.content}],isError:reply.isError,structuredContent:reply.structuredContent as never,details:{structuredContent:reply.structuredContent}};
+      }};
+    try {
+      const tool=nativeHostTool(operationHost,current.workingDir || process.cwd());
+      const result:any=await tool.execute(parent.providerId || parent.id,parent.arguments,current.generationAbort.signal,undefined,{} as any);
+      await send({type:"native_result",parentId:parent.id,nativeResult:{content:result.content.filter((b:any)=>b.type==="text").map((b:any)=>b.text).join("\n"),images:result.content.filter((b:any)=>b.type==="image").map((b:any)=>({data:b.data,mimeType:b.mimeType})),isError:!!result.isError,structuredContent:result.structuredContent === undefined ? undefined : (result.structuredContent && typeof result.structuredContent === "object" && !Array.isArray(result.structuredContent) ? result.structuredContent : {_pi_native_value:result.structuredContent})}});
+    }catch(e){await send({type:"native_result",parentId:parent.id,nativeResult:{isError:true,content:e instanceof Error?e.message:String(e)}});}
+  } else if (record.type === "tool_result" || record.type === "native_operation_result") {
     const call = activeRun?.pending.get(record.id);
     if (call && activeRun) { activeRun.pending.delete(record.id); call.resolve(record.result); }
   } else if (record.type === "cancel") {

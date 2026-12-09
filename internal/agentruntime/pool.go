@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"cyberstrike-ai/internal/authctx"
+	"cyberstrike-ai/internal/evidence"
+	"cyberstrike-ai/internal/mcp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"sync"
@@ -248,6 +252,28 @@ func (w *piWorker) run(ctx context.Context, req Request, execute ToolExecutor, e
 		result ToolResult
 		done   chan struct{}
 	}
+	var nativeMu sync.Mutex
+	nativeJobs := map[string]*nativeJob{}
+	bridge := nativeBridge(func(ctx context.Context, call ToolCall, operation ToolExecutor) (ToolResult, error) {
+		job := &nativeJob{call: call, execute: operation, done: make(chan ToolResult, 1)}
+		nativeMu.Lock()
+		nativeJobs[call.ID] = job
+		nativeMu.Unlock()
+		defer func() { nativeMu.Lock(); delete(nativeJobs, call.ID); nativeMu.Unlock() }()
+		if err := w.write(map[string]any{"type": "native_grant", "call": call, "workingDir": req.WorkingDir}); err != nil {
+			return ToolResult{}, err
+		}
+		select {
+		case result := <-job.done:
+			job.mu.Lock()
+			result.ExecutionID = job.lastExecution
+			job.mu.Unlock()
+			return result, nil
+		case <-ctx.Done():
+			return ToolResult{}, ctx.Err()
+		}
+	})
+	runCtx = context.WithValue(runCtx, nativeBridgeKey{}, bridge)
 	var toolMu sync.Mutex
 	toolCache := map[string]*executed{}
 	toolSlots := make(chan struct{}, 32)
@@ -263,7 +289,60 @@ func (w *piWorker) run(ctx context.Context, req Request, execute ToolExecutor, e
 		select {
 		case r := <-w.incoming:
 			switch r.Type {
+			case "native_operation":
+				nativeMu.Lock()
+				job := nativeJobs[r.ParentID]
+				nativeMu.Unlock()
+				if job == nil || r.Call == nil || r.Call.ID == "" {
+					return nil, errors.New("native operation has no authorized parent")
+				}
+				op := *r.Call
+				toolWG.Add(1)
+				go func() {
+					defer toolWG.Done()
+					result, err := job.operate(runCtx, op, req.WorkingDir)
+					if err != nil {
+						result = ToolResult{IsError: true, Content: err.Error()}
+					}
+					_ = w.write(map[string]any{"type": "native_operation_result", "id": op.ID, "result": result})
+				}()
+			case "native_result":
+				nativeMu.Lock()
+				job := nativeJobs[r.ParentID]
+				nativeMu.Unlock()
+				if job == nil || r.NativeResult == nil {
+					return nil, errors.New("native result has no authorized parent")
+				}
+				select {
+				case job.done <- *r.NativeResult:
+				default:
+					return nil, errors.New("duplicate native result")
+				}
 			case "event":
+				if r.Event != nil && r.Event.Type == "model_http" {
+					store := evidence.Default()
+					if store.Enabled("llm") {
+						var data struct {
+							URL             string      `json:"url"`
+							Method          string      `json:"method"`
+							Status          int         `json:"status"`
+							DurationMS      int64       `json:"duration_ms"`
+							Truncated       bool        `json:"truncated"`
+							RequestHeaders  http.Header `json:"request_headers"`
+							ResponseHeaders http.Header `json:"response_headers"`
+							RequestText     string      `json:"request_text"`
+							ResponseText    string      `json:"response_text"`
+						}
+						if json.Unmarshal(r.Event.Data, &data) == nil {
+							principal, _ := authctx.PrincipalFromContext(ctx)
+							identity := evidence.Identity{OwnerID: principal.UserID, ConversationID: req.ConversationID, ProjectID: mcp.MCPProjectIDFromContext(ctx), ExecutionID: req.RunID}
+							saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+							_, _ = store.Save(saveCtx, evidence.Record{Identity: identity, Kind: "llm", Source: "pi_native_provider", URL: data.URL, Method: data.Method, Status: data.Status, DurationMS: data.DurationMS, Truncated: data.Truncated}, evidence.Payload{RequestHeaders: data.RequestHeaders, ResponseHeaders: data.ResponseHeaders, Request: []byte(data.RequestText), Response: []byte(data.ResponseText)})
+							stop()
+						}
+					}
+					continue
+				}
 				if emit != nil && r.Event != nil {
 					emit(*r.Event)
 				}

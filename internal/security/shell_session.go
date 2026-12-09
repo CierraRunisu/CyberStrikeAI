@@ -32,6 +32,12 @@ func StartShellSessionContext(ctx context.Context, cmd *exec.Cmd) (*ShellSession
 	return startShellSessionContext(ctx, cmd, cmd.Start)
 }
 
+// StartHostShellSessionContext runs a host-managed helper process under the
+// caller's ProcessScope without routing it into the task Docker container.
+func StartHostShellSessionContext(ctx context.Context, cmd *exec.Cmd) (*ShellSession, error) {
+	return startShellSessionWithOptions(ctx, cmd, cmd.Start, false)
+}
+
 func (s *ShellSession) Wait() error {
 	if s == nil || s.Cmd == nil {
 		return nil

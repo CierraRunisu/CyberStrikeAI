@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"context"
+	"cyberstrike-ai/internal/maintenance"
 	"errors"
 	"time"
 
@@ -51,6 +53,11 @@ func (s *Service) Interval() time.Duration {
 
 // PurgeExpired 执行一轮自动清理；未开启自动清理时直接返回。
 func (s *Service) PurgeExpired() {
+	_, release, e := maintenance.Lease(context.Background())
+	if e != nil {
+		return
+	}
+	defer release()
 	if s == nil || s.cleaner == nil || !s.AutoCleanEnabled() {
 		return
 	}

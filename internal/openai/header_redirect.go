@@ -1,7 +1,11 @@
 package openai
 
 import (
+	"context"
+	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
+	"cyberstrike-ai/internal/evidence"
+	"cyberstrike-ai/internal/mcp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,10 +20,24 @@ func customHeaderHTTPClient(base *http.Client, cfg *config.OpenAIConfig) *http.C
 	if base == nil {
 		base = http.DefaultClient
 	}
-	if cfg == nil || (len(cfg.Headers) == 0 && cfg.APIKey == "") {
+	if cfg == nil && !evidence.Default().Enabled("llm") {
 		return base
 	}
+	secrets := []string{}
+	if cfg != nil {
+		secrets = append(secrets, cfg.APIKey)
+		for _, v := range cfg.Headers {
+			secrets = append(secrets, v)
+		}
+	}
 	cloned := *base
+	cloned.Transport = evidence.WrapTransport(base.Transport, func(ctx context.Context) evidence.Identity {
+		p, _ := authctx.PrincipalFromContext(ctx)
+		return evidence.Identity{OwnerID: p.UserID, ConversationID: SessionIDFromContext(ctx), ProjectID: mcp.MCPProjectIDFromContext(ctx), ExecutionID: mcp.MCPExecutionIDFromContext(ctx)}
+	}, secrets...)
+	if cfg == nil || (len(cfg.Headers) == 0 && cfg.APIKey == "") {
+		return &cloned
+	}
 	previous := base.CheckRedirect
 	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if previous != nil {

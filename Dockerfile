@@ -77,6 +77,9 @@ RUN if [ "${NPM_REGISTRY}" != "https://registry.npmjs.org" ]; then \
         if [ -d "${bundle}/node_modules" ]; then \
             (cd "${bundle}" && npm prune --omit=dev --no-audit --no-fund); \
         fi; \
+        if [ -d "${bundle}/dist" ] && [ ! -e runtime/pi/dist ]; then \
+            ln -s "${bundle#runtime/pi/}/dist" runtime/pi/dist; \
+        fi; \
     done && \
     go build -trimpath \
         -ldflags="-s -w -X cyberstrike-ai/internal/handler.defaultBuildRevision=${VCS_REF}" \
@@ -105,6 +108,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         dnsutils \
         file \
         git \
+        ripgrep \
         iputils-ping \
         jq \
         libsqlite3-0 \
@@ -192,6 +196,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         dnsutils \
         file \
         git \
+        ripgrep \
         iputils-ping \
         jq \
         libsqlite3-0 \

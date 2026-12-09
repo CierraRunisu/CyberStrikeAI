@@ -75,7 +75,7 @@ HTTP CONNECT 隧道中的 HTTPS 响应需要由发起请求的客户端解密才
 
 403 也可能是业务权限错误，429 也可能按账号或其他维度限流；默认状态码只是可配置的失败策略，不宣称已确认 IP 被封。不匹配状态码的验证码页、HTTP 200 拦截页目前保持原样。重放和等待规则参考 [RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) 和 [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)。
 
-池状态只在单次工具调用内保留，不跨会话共享。其他扫描工具、`exec`、Pi `execute`、外部 MCP、LLM API 连接暂不接入本池；系统设置中的代理页面只管理上述 HTTP 工具。供应商拉取使用独立客户端，开启 TLS 校验，不继承目标请求的 Cookie、Authorization、环境代理或 `allow_insecure`；生产供应商接口建议使用 HTTPS。
+`http-framework-test` 的池状态只在单次工具调用内保留，不跨会话共享。其他扫描工具、`exec`、Pi `execute`、外部 MCP、LLM API 连接暂不接入本池；系统设置中的代理页面管理上述 HTTP 工具及 `http_request` / 请求重发器。供应商拉取使用独立客户端，开启 TLS 校验，不继承目标请求的 Cookie、Authorization、环境代理或 `allow_insecure`；生产供应商接口建议使用 HTTPS。
 
 ## 排错与源码
 
@@ -114,3 +114,9 @@ python3 -m unittest discover -s scripts -p 'test_http_proxy_pool.py' -v
 | [Nmap 代理限制](https://nmap.org/book/man-bypass-firewalls-ids.html) | 代理支持有协议和扫描阶段限制，不能承诺统一 HTTP 环境变量覆盖所有原始报文扫描。未适配工具保持原路由。 |
 
 大模型 API 的流式响应、连接池和提供商重试继续使用既有客户端，不接入扫描代理池；模型侧的账号/Token 限流应走现有退避策略。不同供应商是否要求固定公网 IP 需按其接口约定判断，本功能不会自动改动模型出口或轮询 API 连接。
+
+## HTTP 证据工具与请求重发器
+
+全局 `http_request` 与 MCP → 证据与诊断中的重发器复用同一测试代理配置。Agent 调用遵守深度测评当前的 direct / fixed / pool 出口覆盖；手动重发使用当前全局配置。`web_search` / `web_fetch` 继续使用独立的搜索出口，模型 API 不受影响。
+
+新客户端每次调用只选择一个节点，只发送一次，不跟随重定向。连接失败为后续调用记录冷却，最小切换间隔内不提前换节点，全池不可用时失败且不直连。池状态在相同配置下跨调用共享，配置改变建立新状态。HTTP 状态码保留为证据，不据此自动重放。`max_attempts` 仍只控制原 `http-framework-test` 的重试，不会让请求重发器额外发送请求。

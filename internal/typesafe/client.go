@@ -3,6 +3,7 @@ package typesafe
 import (
 	"bytes"
 	"context"
+	"cyberstrike-ai/internal/evidence"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +40,9 @@ func NewClient(baseURL, apiKey, model string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 90 * time.Second}
 	}
+	copyClient := *httpClient
+	copyClient.Transport = evidence.WrapTransport(httpClient.Transport, nil, apiKey)
+	httpClient = &copyClient
 	baseURL = strings.TrimSuffix(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
 		baseURL = DefaultBaseURL

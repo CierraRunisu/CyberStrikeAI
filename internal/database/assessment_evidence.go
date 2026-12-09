@@ -46,7 +46,7 @@ func assessmentReceipts(q assessmentQuery, task, step string, refs []string) ([]
 	seen := map[string]bool{}
 	for _, ref := range refs {
 		var id string
-		err := q.QueryRow("SELECT id FROM deep_assessment_calls WHERE task_id=? AND step_id=? AND (id=? OR execution_id=?) AND status='completed' AND tool NOT LIKE 'assessment_%' AND tool NOT IN ('record_vulnerability','list_vulnerabilities','get_vulnerability')", task, step, ref, ref).Scan(&id)
+		err := q.QueryRow("SELECT id FROM deep_assessment_calls WHERE task_id=? AND step_id=? AND (id=? OR execution_id=?) AND status='completed' AND tool NOT LIKE 'assessment_%' AND tool NOT IN ('record_vulnerability','list_vulnerabilities','get_vulnerability','web_search','web_fetch','read_http_evidence','bind_http_evidence')", task, step, ref, ref).Scan(&id)
 		if err != nil {
 			return nil, fmt.Errorf("证据 %s 不属于本意图的成功原始执行回执", ref)
 		}

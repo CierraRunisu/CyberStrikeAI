@@ -96,7 +96,7 @@ func BuildJevState(hitlMode, toolName string, payload map[string]interface{}, op
 	if payload == nil {
 		return state
 	}
-	for _, k := range []string{"arguments", "argumentsObj", "command", "userMessage"} {
+	for _, k := range []string{"arguments", "argumentsObj", "command", "userMessage", "scriptSnapshot"} {
 		if v, ok := payload[k]; ok && v != nil && fmt.Sprint(v) != "" {
 			state[k] = truncateJevValue(v)
 		}

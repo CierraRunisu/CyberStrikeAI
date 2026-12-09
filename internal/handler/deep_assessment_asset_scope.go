@@ -162,6 +162,9 @@ func (h *AgentHandler) assessmentSurfaceSeeds(actor assessmentAssetActor, t *dee
 // tool result. It claims the execution ID before writing so each receipt is
 // parsed at most once across MCP hooks and Deep Assessment AfterTool.
 func (h *AgentHandler) IngestMCPSurface(ctx context.Context, tool, executionID, content string) {
+	if tool == "web_search" || tool == "web_fetch" {
+		return
+	} // Public research is not target discovery.
 	if h == nil || h.db == nil {
 		return
 	}

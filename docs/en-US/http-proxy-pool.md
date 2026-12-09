@@ -65,7 +65,7 @@ Entries may also be objects such as `{"host":"127.0.0.1","port":8081,"scheme":"h
 
 A 403 can be an application authorization failure; a 429 can apply to an account or other scope. Status matching is a configurable policy, not proof of an IP ban. CAPTCHA or HTTP 200 block pages remain unchanged. Replay and waiting rules are informed by [RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) and [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Pool state lasts for one tool invocation. Other scanners, `exec`, Pi `execute`, external MCP servers and LLM API connections are outside this pool; the settings submenu manages only this HTTP tool. Provider fetching uses a separate client with TLS verification and no target cookies, target Authorization, environment proxies or inherited `allow_insecure`. Use HTTPS for production provider endpoints.
+For `http-framework-test`, pool state lasts for one tool invocation. Other scanners, `exec`, Pi `execute`, external MCP servers and LLM API connections are outside this pool; the settings submenu manages this HTTP tool and the new `http_request` / evidence repeater clients. Provider fetching uses a separate client with TLS verification and no target cookies, target Authorization, environment proxies or inherited `allow_insecure`. Use HTTPS for production provider endpoints.
 
 ## Troubleshooting and source
 
@@ -97,3 +97,9 @@ Settings → Proxy settings offers manual arguments, a fixed proxy, or a pool. F
 Design references: [Zyte sessions](https://docs.zyte.com/zyte-api/usage/features.html#sessions) motivate stable IP/cookie conditions; [HTTPX clients](https://www.python-httpx.org/advanced/clients/) motivate connection reuse; [Nuclei](https://docs.projectdiscovery.io/opensource/nuclei/running) exposes distinct proxy/rate controls; [Nmap](https://nmap.org/book/man-bypass-firewalls-ids.html) documents limits on which scan phases support proxies. Other Kali tools retain native routing, proxy and rate settings. No output-based ban guessing or process restarts are introduced.
 
 LLM API transports, streams and retry/backoff remain separate from the scan pool. Account/token rate limits are handled by existing provider retry policies. Stable public-IP requirements depend on the provider; this feature never rotates model API egress.
+
+## HTTP evidence and repeater clients
+
+The global `http_request` tool and evidence repeater reuse test proxy settings. Agent calls honor the current task's direct/fixed/pool override; manual replay uses current global settings. Web search/fetch retain their separate research proxy, and model APIs remain independent.
+
+Each evidence invocation selects one route and sends once, without redirects or automatic replay. Transport failures apply cooldown to subsequent calls; the minimum switch interval is respected and exhausted pools fail closed. Pool state is shared across calls with the same configuration. HTTP status codes are retained as evidence, not used to trigger replay. `max_attempts` applies to the original testing tool, not to the evidence repeater.

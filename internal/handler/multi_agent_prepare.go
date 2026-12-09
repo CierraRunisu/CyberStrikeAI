@@ -201,7 +201,13 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 	if retest != nil && len(roleTools) > 0 {
 		// Retesting requires these tools even when the inherited role has an
 		// older tool allowlist. MCP still enforces user and finding permissions.
-		roleTools = append(append([]string(nil), roleTools...), builtin.ToolGetVulnerability, builtin.ToolUpdateVulnerabilityStatus)
+		roleTools = append(append([]string(nil), roleTools...),
+			builtin.ToolGetVulnerability,
+			builtin.ToolUpdateVulnerabilityStatus,
+			builtin.ToolHTTPRequest,
+			builtin.ToolReadHTTPEvidence,
+			builtin.ToolBindHTTPEvidence,
+		)
 	}
 
 	finalMessage, resolveErr = h.db.ResolveConversationPlaceholders(conversationID, finalMessage)

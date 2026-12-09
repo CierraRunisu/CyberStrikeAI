@@ -1,6 +1,7 @@
 package security
 
 import (
+	"context"
 	"cyberstrike-ai/internal/config"
 	"go.uber.org/zap"
 	"os"
@@ -55,5 +56,19 @@ func TestDynamicProxyOverrideDirectAndTaskPool(t *testing.T) {
 	}
 	if !strings.Contains(e.proxySnapshot("http-framework-test"), "global:8080") {
 		t.Fatal("global proxy was mutated")
+	}
+}
+
+func TestSharedHTTPProxyPolicyHonorsTaskOverride(t *testing.T) {
+	base := config.ProxyConfig{Mode: "fixed", URL: "http://127.0.0.1:8001"}
+	ctx := WithDynamicProxyOverride(context.Background(), func() (string, *config.ProxyConfig) {
+		return "fixed", &config.ProxyConfig{URL: "http://127.0.0.1:8002"}
+	})
+	if got := ResolveHTTPProxyPolicy(ctx, base); got.Mode != "fixed" || got.URL != "http://127.0.0.1:8002" {
+		t.Fatal(got)
+	}
+	ctx = WithDynamicProxyOverride(context.Background(), func() (string, *config.ProxyConfig) { return "direct", nil })
+	if got := ResolveHTTPProxyPolicy(ctx, base); got.Mode != "manual" || got.URL != "" {
+		t.Fatal(got)
 	}
 }
