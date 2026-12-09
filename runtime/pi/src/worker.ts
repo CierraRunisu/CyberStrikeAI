@@ -650,6 +650,12 @@ process.stdin.on("data", (chunk: Buffer) => {
 });
 process.stdin.on("end", () => {
   stdinEnded = true;
+  try {
+    reader.finish();
+  } catch (error) {
+    void fatal(error);
+    return;
+  }
   if (activeRun) void command({ type: "cancel" });
   else { rmSync(scratchRoot, { recursive: true, force: true }); process.exit(0); }
 });
