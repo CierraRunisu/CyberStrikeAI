@@ -1814,10 +1814,21 @@ func setupRoutes(
 	// OpenAPI规范（需要认证，避免暴露API结构信息）
 	protected.GET("/openapi/spec", openAPIHandler.GetOpenAPISpec)
 
+	registerFrontendRoutes(router)
+}
+
+func registerFrontendRoutes(router *gin.Engine) {
 	// 静态文件（前端为 React + Semi Design 单页应用，构建产物在 web/static/app）
 	// 带内容哈希的 Vite 产物使用长期不可变缓存，减少跨境与高延迟链路重复下载。
+	// 仅显式挂载现行静态目录与文件，避免覆盖升级后磁盘上残留的旧版经典前端资源继续被访问。
 	staticGroup := router.Group("/static", staticCacheControlMiddleware())
-	staticGroup.Static("/", "./web/static")
+	staticGroup.Static("/app", "./web/static/app")
+	staticGroup.Static("/i18n", "./web/static/i18n")
+	staticGroup.Static("/images", "./web/static/images")
+	staticGroup.Static("/licenses", "./web/static/licenses")
+	staticGroup.StaticFile("/favicon.ico", "./web/static/favicon.ico")
+	staticGroup.StaticFile("/logo.png", "./web/static/logo.png")
+	staticGroup.StaticFile("/site.webmanifest", "./web/static/site.webmanifest")
 
 	// API 文档已并入单页应用路由（#/api-docs），保留旧地址跳转
 	router.GET("/api-docs", func(c *gin.Context) {
