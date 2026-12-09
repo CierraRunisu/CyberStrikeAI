@@ -21,6 +21,7 @@ import (
 )
 
 type Config struct {
+	WebSearch    WebSearchConfig       `yaml:"web_search,omitempty" json:"-"`
 	Plugins      PluginsConfig         `yaml:"plugins,omitempty" json:"-"`
 	Proxy        ProxyConfig           `yaml:"proxy,omitempty" json:"proxy"`
 	Version      string                `yaml:"version,omitempty" json:"version,omitempty"` // 前端显示的版本号，如 v1.3.3

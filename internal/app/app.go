@@ -1419,6 +1419,9 @@ func setupRoutes(
 
 		// 配置管理
 		protected.GET("/config", configHandler.GetConfig)
+		protected.GET("/config/web-search", configHandler.GetWebSearch)
+		protected.PUT("/config/web-search", configHandler.UpdateWebSearch)
+		protected.POST("/config/web-search/test", configHandler.TestWebSearch)
 		protected.GET("/tool-guard", configHandler.GetToolGuard)
 		protected.PUT("/tool-guard", configHandler.UpdateToolGuard)
 		protected.POST("/tool-guard/test", configHandler.TestToolGuard)

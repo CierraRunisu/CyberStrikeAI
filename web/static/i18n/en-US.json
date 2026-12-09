@@ -2089,7 +2089,8 @@
       "audit": "Audit logs",
       "storage": "Storage cleanup",
       "update": "One-Click Update",
-      "infocollect": "Asset management"
+      "infocollect": "Asset management",
+      "webSearch": "Web search"
     },
     "infocollect": {
       "title": "Asset management"
@@ -6224,5 +6225,41 @@
     "retryInstallOrStart": "Retry Install / Start",
     "handoffToAgent": "Handed off setup task to CSAI Agent — opening Chat workspace…",
     "handoffTroubleshoot": "Handed off troubleshooting task to CSAI Agent — opening Chat workspace…"
+  },
+  "webSearch": {
+    "title": "Web search",
+    "description": "Shared public web research for CSAI agents and task workflows.",
+    "enabled": "Enable global web search",
+    "active": "Enabled",
+    "inactive": "Disabled",
+    "globalHint": "Applies immediately to chat, role agents, Pi agents, batch tasks and deep assessments through web_search. Disabling rejects new search calls.",
+    "provider": "Search provider",
+    "noKey": "No key required",
+    "needsKey": "API key required",
+    "maxResults": "Default results (1–10)",
+    "timeout": "Timeout (5–120 seconds)",
+    "keyPlaceholder": "Configured; leave blank to keep",
+    "enterKey": "Enter search API key",
+    "keySet": "Key configured",
+    "keyMissing": "Key not configured",
+    "clearKey": "Clear this key",
+    "undoClear": "Undo clearing",
+    "deepseekHint": "Uses a separate DeepSeek Search API key for /v1/tools/search, independent of the conversation model and its credentials.",
+    "proxy": "Dedicated outbound proxy (optional)",
+    "proxyHint": "Search requests only. Empty means direct; ******** keeps the saved proxy. Supports HTTP, HTTPS and SOCKS5 without using the traffic-capture proxy.",
+    "ddgHint": "DuckDuckGo uses its HTML search endpoint without a key. Rate limits or CAPTCHA may require switching providers.",
+    "keyHint": "Keys stay on the server and are never returned to the browser. Search returns titles, links and snippets without fetching full pages.",
+    "save": "Save search settings",
+    "saved": "Search settings saved and applied",
+    "testTitle": "Test search",
+    "testHint": "Runs a real search with the current form without saving or changing the global switch. Results are research material, not verified target evidence.",
+    "query": "Test query",
+    "test": "Test search",
+    "testSuccess": "Search request succeeded",
+    "resultCount": "results",
+    "empty": "The request succeeded but returned no results for this query.",
+    "rangeError": "Results must be an integer from 1–10; timeout must be an integer from 5–120 seconds.",
+    "retry": "Reload",
+    "readOnly": "Your account has read-only access"
   }
 }

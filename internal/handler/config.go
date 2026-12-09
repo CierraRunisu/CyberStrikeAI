@@ -26,6 +26,7 @@ import (
 	"cyberstrike-ai/internal/security"
 	"cyberstrike-ai/internal/toolguard"
 	"cyberstrike-ai/internal/typesafe"
+	"cyberstrike-ai/internal/websearch"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -78,6 +79,7 @@ type RobotRestarter interface {
 
 // ConfigHandler 配置处理器
 type ConfigHandler struct {
+	webSearch                  *websearch.Service
 	configPath                 string
 	config                     *config.Config
 	mcpServer                  *mcp.Server
@@ -150,7 +152,10 @@ func NewConfigHandler(configPath string, cfg *config.Config, mcpServer *mcp.Serv
 			APIKey:   cfg.Knowledge.Embedding.APIKey,
 		}
 	}
+	search := websearch.New(cfg.WebSearch)
+	search.Register(mcpServer)
 	return &ConfigHandler{
+		webSearch:           search,
 		configPath:          configPath,
 		config:              cfg,
 		mcpServer:           mcpServer,
@@ -2116,6 +2121,9 @@ func (h *ConfigHandler) ApplyConfig(c *gin.Context) {
 	h.executor.SetToolOutputSpillRoot(h.config.MultiAgent.Runtime.ReductionRootDir)
 	h.executor.RegisterTools(h.mcpServer)
 	mcp.RegisterExecutionControlTools(h.mcpServer, h.externalMCPMgr)
+	if h.webSearch != nil {
+		h.webSearch.Register(h.mcpServer)
+	}
 
 	// 重新注册漏洞记录工具（内置工具，必须注册）
 	if h.vulnerabilityToolRegistrar != nil {

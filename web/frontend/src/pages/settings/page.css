@@ -169,3 +169,10 @@
     gap: 8px;
     max-width: 760px;
 }
+
+.settings-search-result {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--semi-color-border);
+    overflow-wrap: anywhere;
+}
+.settings-search-result p { margin: 6px 0 0; }

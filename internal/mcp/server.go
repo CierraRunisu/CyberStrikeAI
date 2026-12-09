@@ -239,6 +239,15 @@ func (s *Server) RegisterTool(tool Tool, handler ToolHandler) {
 	}
 }
 
+// UnregisterTool removes a dynamically disabled tool and its documentation.
+func (s *Server) UnregisterTool(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tools, name)
+	delete(s.toolDefs, name)
+	delete(s.resources, "tool://"+name)
+}
+
 // ClearTools 清空所有工具（用于重新加载配置）
 func (s *Server) ClearTools() {
 	s.mu.Lock()

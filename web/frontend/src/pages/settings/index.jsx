@@ -10,6 +10,7 @@ import { useT } from '../../lib/i18n';
 import RobotAlerts from '../../components/RobotAlerts';
 import BasicSection from './sections/BasicSection';
 import ModelsSection from './sections/ModelsSection';
+import WebSearchSection from './sections/WebSearchSection';
 import KnowledgeSection from './sections/KnowledgeSection';
 import TokenUsageSection from './sections/TokenUsageSection';
 import StorageSection from './sections/StorageSection';
@@ -18,7 +19,7 @@ import AuditSection from './sections/AuditSection';
 import AppearanceSection from './sections/AppearanceSection';
 import './page.css';
 
-const SECTION_KEYS = ['basic', 'models', 'knowledge', 'token-usage', 'storage', 'update', 'audit', 'alerts', 'appearance'];
+const SECTION_KEYS = ['basic', 'models', 'web-search', 'knowledge', 'token-usage', 'storage', 'update', 'audit', 'alerts', 'appearance'];
 
 export default function SettingsPage() {
     const t = useT();
@@ -58,6 +59,9 @@ export default function SettingsPage() {
                 </Tabs.TabPane>
                 <Tabs.TabPane itemKey="models" tab={t('settings.nav.models', null, '模型与工具')}>
                     <ModelsSection />
+                </Tabs.TabPane>
+                <Tabs.TabPane itemKey="web-search" tab={t('settings.nav.webSearch', null, '联网搜索')}>
+                    <WebSearchSection />
                 </Tabs.TabPane>
                 <Tabs.TabPane itemKey="knowledge" tab={t('settings.nav.knowledge', null, '知识库')}>
                     <KnowledgeSection />

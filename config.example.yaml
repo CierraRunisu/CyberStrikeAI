@@ -653,3 +653,15 @@ proxy:
   max_attempts: 3
   cooldown: 60
   min_switch_interval: 60 # 间隔内即使失败也不提前切换；0 表示不限制
+
+# 全局联网搜索：系统设置 → 联网搜索；普通对话、Pi 多代理及深度测评共用。
+# 独立于 LLM 与流量捕获代理，默认关闭；密钥仅存放在部署环境的 config.yaml。
+web_search:
+  enabled: false
+  provider: duckduckgo # duckduckgo | brave | tavily | deepseek
+  max_results: 5 # 1–10
+  timeout_seconds: 30 # 5–120
+  proxy_url: "" # 空=直连；http(s)://host:port 或 socks5(h)://host:port
+  brave_api_key: ""
+  tavily_api_key: ""
+  deepseek_api_key: "" # DeepSeek 独立 Search API Key，不复用对话模型密钥

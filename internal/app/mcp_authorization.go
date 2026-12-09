@@ -170,7 +170,7 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			return authorizeProjectTool(ctx, principal, db, "project:read")
 		case builtin.ToolListKnowledgeRiskTypes, builtin.ToolSearchKnowledgeBase, builtin.ToolLookupSecurityTaxonomy:
 			return require("knowledge:read")
-		case builtin.ToolAnalyzeImage:
+		case builtin.ToolAnalyzeImage, builtin.ToolWebSearch:
 			return require("agent:execute")
 		case builtin.ToolASMListResources, builtin.ToolASMTestConnection,
 			builtin.ToolASMGetTaskProfile, builtin.ToolASMListTaskOptions,
