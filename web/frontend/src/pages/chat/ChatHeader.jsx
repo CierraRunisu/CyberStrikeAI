@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Button, SideSheet, Space, Tag, Typography } from '@douyinfe/semi-ui';
-import { IconArticle, IconFolder, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
+import { Button, SideSheet, Space, Tag, Toast, Typography } from '@douyinfe/semi-ui';
+import { IconArticle, IconDownload, IconFolder, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
+import { downloadFile } from '../../lib/http';
 import { EvidencePanel } from '../evidence';
 
 const { Text, Title } = Typography;
@@ -21,8 +22,22 @@ export default function ChatHeader({
     const t = useT();
     const { hasPermission } = useAuth();
     const [evidenceOpen, setEvidenceOpen] = useState(false);
+    const [exporting, setExporting] = useState(false);
     const modeTag = MODE_TAG[mode] || MODE_TAG.single;
     const title = conversation?.title || t('chat.newChat', null, '新对话');
+
+    // 一键导出：整段进程（所有消息 + 全部过程详情）由服务端生成 Markdown 并下载。
+    const handleExport = async () => {
+        if (!conversationId || exporting) return;
+        setExporting(true);
+        try {
+            await downloadFile(`/conversations/${encodeURIComponent(conversationId)}/export`, { query: { format: 'md' } });
+        } catch (err) {
+            Toast.error(t('chat.exportConversationFailed', null, '导出失败，请重试'));
+        } finally {
+            setExporting(false);
+        }
+    };
 
     return (
         <header className="chat-header">
@@ -88,6 +103,18 @@ export default function ChatHeader({
                         onClick={() => setEvidenceOpen(true)}
                     >
                         {t('evidence.conversationDrawerBtn', null, '会话证据')}
+                    </Button>
+                )}
+                {conversationId && (
+                    <Button
+                        theme="borderless"
+                        type="tertiary"
+                        icon={<IconDownload aria-hidden="true" />}
+                        loading={exporting}
+                        title={t('chat.exportConversationHint', null, '下载本会话完整过程（所有消息 + 全部过程详情）为 Markdown')}
+                        onClick={handleExport}
+                    >
+                        {t('chat.exportConversation', null, '导出全过程')}
                     </Button>
                 )}
                 {conversationId && (
