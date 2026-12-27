@@ -164,6 +164,10 @@ func (m *Manager) documentName(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return documentNameFromBase(base, path)
+}
+
+func documentNameFromBase(base, path string) (string, error) {
 	full, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -177,6 +181,10 @@ func (m *Manager) documentName(path string) (string, error) {
 
 // Legacy databases may contain duplicate or differently normalized references.
 func (m *Manager) checkReferences(tx *sql.Tx, change *documentChange, next *KnowledgeItem) (bool, error) {
+	base, err := filepath.Abs(m.basePath)
+	if err != nil {
+		return false, err
+	}
 	var omit string
 	if next != nil {
 		omit = next.ID
@@ -192,7 +200,7 @@ func (m *Manager) checkReferences(tx *sql.Tx, change *documentChange, next *Know
 		if err := rows.Scan(&path); err != nil {
 			return false, err
 		}
-		other, err := m.documentName(path)
+		other, err := documentNameFromBase(base, path)
 		if err != nil {
 			continue
 		}

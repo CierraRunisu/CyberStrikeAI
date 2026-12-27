@@ -37,6 +37,10 @@ CREATE INDEX idx_knowledge_embeddings_item_id ON knowledge_embeddings(item_id);
 
 CREATE INDEX idx_knowledge_items_category ON knowledge_base_items(category);
 
+CREATE INDEX idx_knowledge_items_category_title ON knowledge_base_items(category, title);
+
+CREATE INDEX idx_knowledge_items_file_path ON knowledge_base_items(file_path);
+
 CREATE INDEX idx_knowledge_retrieval_logs_conversation ON knowledge_retrieval_logs(conversation_id);
 
 CREATE INDEX idx_knowledge_retrieval_logs_created_at ON knowledge_retrieval_logs(created_at);

@@ -132,19 +132,122 @@ test.describe('vision and knowledge frontend configuration', () => {
     test('knowledge management banner guides users to settings when knowledge is disabled', async ({ page, mockApi }) => {
         mockApi.respond('GET', '/api/knowledge/items', { json: {
             items: [],
+            total: 0,
             enabled: false,
             message: '知识库功能未启用，请前往系统设置启用知识检索功能'
         } });
         mockApi.respond('GET', '/api/knowledge/index-status', { json: {
             enabled: false,
             total_items: 0,
-            indexed_items: 0
+            indexed_items: 0,
+            pending_items: 0
         } });
         const main = await visit(page, 'knowledge-management');
         await expect(main.getByText('知识库功能未启用，请前往系统设置启用知识检索功能')).toBeVisible();
         await expect(main.getByRole('button', { name: '构建索引', exact: true })).toBeDisabled();
         await main.getByRole('button', { name: '前往启用知识库', exact: true }).click();
         await expect(page).toHaveURL(/#\/settings\?section=knowledge$/);
+    });
+
+    test('knowledge management paginates 187k+ entries, filters categories, and lazy-loads item content for view and edit', async ({ page, mockApi }) => {
+        const categories = Array.from({ length: 20 }, (_, idx) => (idx === 11 ? '12-templates' : `${String(idx + 1).padStart(2, '0')}-docs`));
+        const fullContents = new Map();
+
+        mockApi.respond('GET', '/api/knowledge/stats', { json: {
+            enabled: true,
+            total_categories: 20,
+            total_items: 187513
+        } });
+        mockApi.respond('GET', '/api/knowledge/categories', { json: { categories } });
+        mockApi.respond('GET', '/api/knowledge/index-status', { json: {
+            total_items: 187513,
+            indexed_items: 187500,
+            pending_items: 13,
+            progress_percent: 99.99,
+            is_complete: false
+        } });
+        mockApi.respond('GET', '/api/knowledge/items', ({ query }) => {
+            const params = new URLSearchParams(query);
+            const cat = params.get('category') || '';
+            const search = params.get('search') || '';
+            const limit = Number(params.get('limit') || 20);
+            const offset = Number(params.get('offset') || 0);
+            const total = search ? 45 : (cat === '12-templates' ? 9376 : 187513);
+            const activeCategory = cat || '01-docs';
+            const items = Array.from({ length: Math.min(limit, Math.max(0, total - offset)) }, (_, idx) => {
+                const seq = offset + idx + 1;
+                const id = `${activeCategory}-item-${seq}`;
+                const title = search ? `${search}-entry-${seq}` : `${activeCategory}-guide-${seq}`;
+                if (!fullContents.has(id)) {
+                    fullContents.set(id, `# ${title}\n\nDetailed investigation notes for **${id}**.`);
+                }
+                return {
+                    id,
+                    category: activeCategory,
+                    title,
+                    filePath: `knowledge_base/${activeCategory}/${title}.md`,
+                    createdAt: '2026-12-26T04:00:00Z',
+                    updatedAt: '2026-12-26T04:30:00Z'
+                };
+            });
+            return { json: { items, total, limit, offset } };
+        });
+        const targetId = '12-templates-item-21';
+        mockApi.respond('GET', `/api/knowledge/items/${targetId}`, () => ({ json: {
+            id: targetId,
+            category: '12-templates',
+            title: '12-templates-guide-21',
+            filePath: 'knowledge_base/12-templates/12-templates-guide-21.md',
+            content: fullContents.get(targetId) || `# ${targetId}\n\nLoaded body`,
+            createdAt: '2026-12-26T04:00:00Z',
+            updatedAt: '2026-12-26T04:30:00Z'
+        } }));
+        mockApi.respond('PUT', `/api/knowledge/items/${targetId}`, ({ body }) => {
+            fullContents.set(targetId, body.content);
+            return { json: { id: targetId, ...body } };
+        });
+
+        const main = await visit(page, 'knowledge-management');
+
+        // Verify stat cards reflect 187,513 total, 20 categories, 187,500 indexed, 13 pending.
+        await expect(main.getByText('187,513', { exact: true })).toBeVisible();
+        await expect(main.getByText('187,500', { exact: true })).toBeVisible();
+        await expect(main.getByText('13', { exact: true })).toBeVisible();
+
+        // First page renders summary records instead of "暂无数据".
+        await expect(main.getByText('01-docs-guide-1', { exact: true })).toBeVisible();
+        await expect(main.getByText('01-docs-guide-20', { exact: true })).toBeVisible();
+
+        // Filter by category "12-templates" (exact scenario from Issue #31 screenshot).
+        await main.locator('.semi-select').first().click();
+        await page.keyboard.type('12-templates');
+        await page.getByRole('option', { name: /\b12-templates$/ }).click();
+        await expect(main.getByText('12-templates-guide-1', { exact: true })).toBeVisible();
+
+        // Navigate to page 2 of "12-templates".
+        await main.getByRole('button', { name: 'Page 2', exact: true }).click();
+        await expect(main.getByText('12-templates-guide-21', { exact: true })).toBeVisible();
+
+        // View drawer lazy-loads full Markdown content via GET /api/knowledge/items/:id.
+        const firstRow = main.locator('tbody tr').first();
+        await firstRow.getByRole('button', { name: '查看', exact: true }).click();
+        const viewDrawer = page.getByRole('dialog');
+        await expect(viewDrawer.getByText('Detailed investigation notes for', { exact: false })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(viewDrawer).toHaveCount(0);
+
+        // Edit drawer lazy-loads existing Markdown content before editing and submits updated text.
+        await firstRow.locator('button').nth(1).click();
+        const editDrawer = page.getByRole('dialog');
+        const contentInput = editDrawer.locator('textarea');
+        await expect(contentInput).toHaveValue(/Detailed investigation notes for/);
+        await contentInput.fill('# Updated 12-templates-guide-21\n\nVerified content.');
+        await editDrawer.getByRole('button', { name: '确定', exact: true }).click();
+        await expect(editDrawer).toHaveCount(0);
+        expect(mockApi.calls('PUT', '/api/knowledge/items/12-templates-item-21').at(-1).body).toMatchObject({
+            category: '12-templates',
+            content: '# Updated 12-templates-guide-21\n\nVerified content.'
+        });
     });
 
     test('chat composer offers vision model entry when current channel lacks native image support', async ({ page, mockApi }) => {

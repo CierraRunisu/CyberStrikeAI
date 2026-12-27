@@ -1521,6 +1521,7 @@ func setupRoutes(
 				if app.knowledgeHandler == nil {
 					c.JSON(http.StatusOK, gin.H{
 						"items":   []interface{}{},
+						"total":   0,
 						"enabled": false,
 						"message": "知识库功能未启用，请前往系统设置启用知识检索功能",
 					})
@@ -1574,6 +1575,7 @@ func setupRoutes(
 						"enabled":          false,
 						"total_items":      0,
 						"indexed_items":    0,
+						"pending_items":    0,
 						"progress_percent": 0,
 						"is_complete":      false,
 						"message":          "知识库功能未启用，请前往系统设置启用知识检索功能",

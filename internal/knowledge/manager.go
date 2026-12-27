@@ -47,6 +47,41 @@ func (m *Manager) ScanKnowledgeBase() ([]string, error) {
 	}
 
 	var itemsToIndex []string
+	const scanBatchSize = 500
+	var tx *sql.Tx
+	pendingWrites := 0
+
+	ensureTx := func() (*sql.Tx, error) {
+		if tx != nil {
+			return tx, nil
+		}
+		started, beginErr := m.db.Begin()
+		if beginErr != nil {
+			return nil, fmt.Errorf("开启知识库扫描事务失败: %w", beginErr)
+		}
+		tx = started
+		pendingWrites = 0
+		return tx, nil
+	}
+
+	flushTx := func() error {
+		if tx == nil {
+			return nil
+		}
+		commitErr := tx.Commit()
+		tx = nil
+		pendingWrites = 0
+		if commitErr != nil {
+			return fmt.Errorf("提交知识库扫描事务失败: %w", commitErr)
+		}
+		return nil
+	}
+
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
 
 	// 遍历知识库目录
 	err := filepath.WalkDir(m.basePath, func(path string, d fs.DirEntry, err error) error {
@@ -76,52 +111,81 @@ func (m *Manager) ScanKnowledgeBase() ([]string, error) {
 		title := strings.TrimSuffix(filepath.Base(path), ".md")
 
 		// 读取文件内容
-		content, err := os.ReadFile(path)
+		contentBytes, err := os.ReadFile(path)
 		if err != nil {
 			m.logger.Warn("读取知识库文件失败", zap.String("path", path), zap.Error(err))
 			return nil // 继续处理其他文件
 		}
+		contentStr := string(contentBytes)
 
-		// 检查是否已存在
-		var existingID string
-		var existingContent string
-		var existingUpdatedAt time.Time
-		err = m.db.QueryRow(
-			"SELECT id, content, updated_at FROM knowledge_base_items WHERE file_path = ?",
-			path,
-		).Scan(&existingID, &existingContent, &existingUpdatedAt)
+		// 在 SQLite 内部直接比对正文是否一致，避免海量文件扫描时将全部旧正文拷贝到 Go 堆内存。
+		var existingID, existingCategory, existingTitle string
+		var sameContent int
+		queryRow := m.db.QueryRow
+		if tx != nil {
+			queryRow = tx.QueryRow
+		}
+		err = queryRow(
+			"SELECT id, category, title, CASE WHEN content IS NOT NULL AND content = ? THEN 1 ELSE 0 END FROM knowledge_base_items WHERE file_path = ?",
+			contentStr, path,
+		).Scan(&existingID, &existingCategory, &existingTitle, &sameContent)
 
 		if err == sql.ErrNoRows {
+			activeTx, txErr := ensureTx()
+			if txErr != nil {
+				return txErr
+			}
 			// 创建新项
 			id := uuid.New().String()
 			now := time.Now()
-			_, err = m.db.Exec(
+			_, err = activeTx.Exec(
 				"INSERT INTO knowledge_base_items (id, category, title, file_path, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-				id, category, title, path, string(content), now, now,
+				id, category, title, path, contentStr, now, now,
 			)
 			if err != nil {
 				return fmt.Errorf("插入知识项失败: %w", err)
 			}
-			m.logger.Info("添加知识项", zap.String("id", id), zap.String("title", title), zap.String("category", category))
-			// 新添加的项需要索引
 			itemsToIndex = append(itemsToIndex, id)
+			if len(itemsToIndex) <= 20 {
+				m.logger.Info("添加知识项", zap.String("id", id), zap.String("title", title), zap.String("category", category))
+			} else if len(itemsToIndex)%1000 == 0 {
+				m.logger.Info("批量扫描知识项进度", zap.Int("queued", len(itemsToIndex)))
+			}
+			pendingWrites++
+			if pendingWrites >= scanBatchSize {
+				if flushErr := flushTx(); flushErr != nil {
+					return flushErr
+				}
+			}
 		} else if err == nil {
-			// 检查内容是否有变化
-			contentChanged := existingContent != string(content)
-			if contentChanged {
+			if sameContent == 0 || existingCategory != category || existingTitle != title {
+				activeTx, txErr := ensureTx()
+				if txErr != nil {
+					return txErr
+				}
 				// 更新现有项
-				_, err = m.db.Exec(
+				_, err = activeTx.Exec(
 					"UPDATE knowledge_base_items SET category = ?, title = ?, content = ?, updated_at = ? WHERE id = ?",
-					category, title, string(content), time.Now(), existingID,
+					category, title, contentStr, time.Now(), existingID,
 				)
 				if err != nil {
 					return fmt.Errorf("更新知识项失败: %w", err)
 				}
-				m.logger.Info("更新知识项", zap.String("id", existingID), zap.String("title", title))
-				// 内容已更新的项需要重新索引
-				itemsToIndex = append(itemsToIndex, existingID)
-			} else {
-				m.logger.Debug("知识项未变化，跳过", zap.String("id", existingID), zap.String("title", title))
+				if sameContent == 0 {
+					// 内容已更新的项需要重新索引
+					itemsToIndex = append(itemsToIndex, existingID)
+				}
+				if len(itemsToIndex) <= 20 {
+					m.logger.Info("更新知识项", zap.String("id", existingID), zap.String("title", title))
+				} else if len(itemsToIndex)%1000 == 0 {
+					m.logger.Info("批量扫描知识项进度", zap.Int("queued", len(itemsToIndex)))
+				}
+				pendingWrites++
+				if pendingWrites >= scanBatchSize {
+					if flushErr := flushTx(); flushErr != nil {
+						return flushErr
+					}
+				}
 			}
 		} else {
 			return fmt.Errorf("查询知识项失败: %w", err)
@@ -132,6 +196,12 @@ func (m *Manager) ScanKnowledgeBase() ([]string, error) {
 
 	if err != nil {
 		return nil, err
+	}
+	if err := flushTx(); err != nil {
+		return nil, err
+	}
+	if len(itemsToIndex) > 20 {
+		m.logger.Info("知识库目录批量扫描完成", zap.Int("changedItems", len(itemsToIndex)))
 	}
 
 	return itemsToIndex, nil
@@ -290,7 +360,7 @@ func (m *Manager) GetItemsWithOptions(category string, limit, offset int, includ
 	}
 	defer rows.Close()
 
-	var items []*KnowledgeItem
+	items := make([]*KnowledgeItem, 0)
 	for rows.Next() {
 		item := &KnowledgeItem{}
 		var createdAt, updatedAt string
@@ -307,38 +377,8 @@ func (m *Manager) GetItemsWithOptions(category string, limit, offset int, includ
 			item.Content = ""
 		}
 
-		// 解析时间 - 支持多种格式
-		timeFormats := []string{
-			"2006-01-02 15:04:05.999999999-07:00",
-			"2006-01-02 15:04:05.999999999",
-			"2006-01-02T15:04:05.999999999Z07:00",
-			"2006-01-02T15:04:05Z",
-			"2006-01-02 15:04:05",
-			time.RFC3339,
-			time.RFC3339Nano,
-		}
-
-		// 解析创建时间
-		if createdAt != "" {
-			for _, format := range timeFormats {
-				parsed, err := time.Parse(format, createdAt)
-				if err == nil && !parsed.IsZero() {
-					item.CreatedAt = parsed
-					break
-				}
-			}
-		}
-
-		// 解析更新时间
-		if updatedAt != "" {
-			for _, format := range timeFormats {
-				parsed, err := time.Parse(format, updatedAt)
-				if err == nil && !parsed.IsZero() {
-					item.UpdatedAt = parsed
-					break
-				}
-			}
-		}
+		item.CreatedAt = parseKnowledgeTime(createdAt)
+		item.UpdatedAt = parseKnowledgeTime(updatedAt)
 
 		// 如果更新时间为空，使用创建时间
 		if item.UpdatedAt.IsZero() && !item.CreatedAt.IsZero() {
@@ -346,6 +386,9 @@ func (m *Manager) GetItemsWithOptions(category string, limit, offset int, includ
 		}
 
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取知识项失败: %w", err)
 	}
 
 	return items, nil
@@ -369,89 +412,117 @@ func (m *Manager) GetItemsCount(category string) (int, error) {
 	return count, nil
 }
 
+var knowledgeTimeFormats = []string{
+	"2006-01-02 15:04:05.999999999-07:00",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02T15:04:05Z",
+	"2006-01-02 15:04:05",
+	time.RFC3339,
+	time.RFC3339Nano,
+}
+
+func parseKnowledgeTime(raw string) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	for _, format := range knowledgeTimeFormats {
+		if parsed, err := time.Parse(format, raw); err == nil && !parsed.IsZero() {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
+func escapeSQLiteLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
 // SearchItemsByKeyword 按关键字搜索知识项（在所有数据中搜索，支持标题、分类、路径、内容匹配）
 func (m *Manager) SearchItemsByKeyword(keyword string, category string) ([]*KnowledgeItemSummary, error) {
+	items, _, err := m.SearchItemsSummary(keyword, category, 0, 0)
+	return items, err
+}
+
+// SearchItemsSummary 按关键字搜索知识项摘要（支持数据库层分页与总数统计）。
+func (m *Manager) SearchItemsSummary(keyword, category string, limit, offset int) ([]*KnowledgeItemSummary, int, error) {
 	if keyword == "" {
-		return nil, fmt.Errorf("搜索关键字不能为空")
+		return nil, 0, fmt.Errorf("搜索关键字不能为空")
 	}
 
-	// 构建SQL查询，使用LIKE进行关键字匹配（不区分大小写）
-	var query string
-	var args []interface{}
-
-	// SQLite的LIKE不区分大小写，使用COLLATE NOCASE或LOWER()函数
-	// 使用%keyword%进行模糊匹配
-	searchPattern := "%" + keyword + "%"
-
-	query = `
-		SELECT id, category, title, file_path, created_at, updated_at 
-		FROM knowledge_base_items 
-		WHERE (LOWER(title) LIKE LOWER(?) OR LOWER(category) LIKE LOWER(?) OR LOWER(file_path) LIKE LOWER(?) OR LOWER(content) LIKE LOWER(?))
+	searchPattern := "%" + escapeSQLiteLike(keyword) + "%"
+	whereClause := `
+		WHERE (LOWER(title) LIKE LOWER(?) ESCAPE '\'
+			OR LOWER(category) LIKE LOWER(?) ESCAPE '\'
+			OR LOWER(file_path) LIKE LOWER(?) ESCAPE '\'
+			OR LOWER(content) LIKE LOWER(?) ESCAPE '\')
 	`
-	args = append(args, searchPattern, searchPattern, searchPattern, searchPattern)
-
-	// 如果指定了分类，添加分类过滤
+	whereArgs := []interface{}{searchPattern, searchPattern, searchPattern, searchPattern}
 	if category != "" {
-		query += " AND category = ?"
-		args = append(args, category)
+		whereClause += " AND category = ?"
+		whereArgs = append(whereArgs, category)
 	}
 
-	query += " ORDER BY category, title"
+	query := "SELECT id, category, title, file_path, created_at, updated_at"
+	if limit > 0 {
+		query += ", COUNT(*) OVER()"
+	}
+	query += " FROM knowledge_base_items " + whereClause + " ORDER BY category, title"
+
+	args := append([]interface{}{}, whereArgs...)
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+		if offset > 0 {
+			query += " OFFSET ?"
+			args = append(args, offset)
+		}
+	}
 
 	rows, err := m.db.Query(query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("搜索知识项失败: %w", err)
+		return nil, 0, fmt.Errorf("搜索知识项失败: %w", err)
 	}
 	defer rows.Close()
 
-	var items []*KnowledgeItemSummary
+	items := make([]*KnowledgeItemSummary, 0)
+	total := 0
 	for rows.Next() {
 		item := &KnowledgeItemSummary{}
 		var createdAt, updatedAt string
 
-		if err := rows.Scan(&item.ID, &item.Category, &item.Title, &item.FilePath, &createdAt, &updatedAt); err != nil {
-			return nil, fmt.Errorf("扫描知识项失败: %w", err)
-		}
-
-		// 解析时间
-		timeFormats := []string{
-			"2006-01-02 15:04:05.999999999-07:00",
-			"2006-01-02 15:04:05.999999999",
-			"2006-01-02T15:04:05.999999999Z07:00",
-			"2006-01-02T15:04:05Z",
-			"2006-01-02 15:04:05",
-			time.RFC3339,
-			time.RFC3339Nano,
-		}
-
-		if createdAt != "" {
-			for _, format := range timeFormats {
-				parsed, err := time.Parse(format, createdAt)
-				if err == nil && !parsed.IsZero() {
-					item.CreatedAt = parsed
-					break
-				}
+		if limit > 0 {
+			if err := rows.Scan(&item.ID, &item.Category, &item.Title, &item.FilePath, &createdAt, &updatedAt, &total); err != nil {
+				return nil, 0, fmt.Errorf("扫描知识项失败: %w", err)
+			}
+		} else {
+			if err := rows.Scan(&item.ID, &item.Category, &item.Title, &item.FilePath, &createdAt, &updatedAt); err != nil {
+				return nil, 0, fmt.Errorf("扫描知识项失败: %w", err)
 			}
 		}
 
-		if updatedAt != "" {
-			for _, format := range timeFormats {
-				parsed, err := time.Parse(format, updatedAt)
-				if err == nil && !parsed.IsZero() {
-					item.UpdatedAt = parsed
-					break
-				}
-			}
-		}
-
+		item.CreatedAt = parseKnowledgeTime(createdAt)
+		item.UpdatedAt = parseKnowledgeTime(updatedAt)
 		if item.UpdatedAt.IsZero() && !item.CreatedAt.IsZero() {
 			item.UpdatedAt = item.CreatedAt
 		}
 
 		items = append(items, item)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("读取知识项失败: %w", err)
+	}
 
-	return items, nil
+	if limit <= 0 {
+		total = len(items)
+	} else if len(items) == 0 && offset > 0 {
+		// 当偏移量超出结果页时，补查一次真实总数以供前端修正页码。
+		if err := m.db.QueryRow("SELECT COUNT(*) FROM knowledge_base_items "+whereClause, whereArgs...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("查询搜索结果总数失败: %w", err)
+		}
+	}
+
+	return items, total, nil
 }
 
 // GetItemsSummary 获取知识项摘要列表（不包含完整内容，支持分页）
@@ -491,7 +562,7 @@ func (m *Manager) GetItemsSummary(category string, limit, offset int) ([]*Knowle
 	}
 	defer rows.Close()
 
-	var items []*KnowledgeItemSummary
+	items := make([]*KnowledgeItemSummary, 0)
 	for rows.Next() {
 		item := &KnowledgeItemSummary{}
 		var createdAt, updatedAt string
@@ -500,42 +571,17 @@ func (m *Manager) GetItemsSummary(category string, limit, offset int) ([]*Knowle
 			return nil, 0, fmt.Errorf("扫描知识项失败: %w", err)
 		}
 
-		// 解析时间
-		timeFormats := []string{
-			"2006-01-02 15:04:05.999999999-07:00",
-			"2006-01-02 15:04:05.999999999",
-			"2006-01-02T15:04:05.999999999Z07:00",
-			"2006-01-02T15:04:05Z",
-			"2006-01-02 15:04:05",
-			time.RFC3339,
-			time.RFC3339Nano,
-		}
-
-		if createdAt != "" {
-			for _, format := range timeFormats {
-				parsed, err := time.Parse(format, createdAt)
-				if err == nil && !parsed.IsZero() {
-					item.CreatedAt = parsed
-					break
-				}
-			}
-		}
-
-		if updatedAt != "" {
-			for _, format := range timeFormats {
-				parsed, err := time.Parse(format, updatedAt)
-				if err == nil && !parsed.IsZero() {
-					item.UpdatedAt = parsed
-					break
-				}
-			}
-		}
+		item.CreatedAt = parseKnowledgeTime(createdAt)
+		item.UpdatedAt = parseKnowledgeTime(updatedAt)
 
 		if item.UpdatedAt.IsZero() && !item.CreatedAt.IsZero() {
 			item.UpdatedAt = item.CreatedAt
 		}
 
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("读取知识项失败: %w", err)
 	}
 
 	return items, total, nil
@@ -557,38 +603,8 @@ func (m *Manager) GetItem(id string) (*KnowledgeItem, error) {
 		return nil, fmt.Errorf("查询知识项失败: %w", err)
 	}
 
-	// 解析时间 - 支持多种格式
-	timeFormats := []string{
-		"2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02T15:04:05.999999999Z07:00",
-		"2006-01-02T15:04:05Z",
-		"2006-01-02 15:04:05",
-		time.RFC3339,
-		time.RFC3339Nano,
-	}
-
-	// 解析创建时间
-	if createdAt != "" {
-		for _, format := range timeFormats {
-			parsed, err := time.Parse(format, createdAt)
-			if err == nil && !parsed.IsZero() {
-				item.CreatedAt = parsed
-				break
-			}
-		}
-	}
-
-	// 解析更新时间
-	if updatedAt != "" {
-		for _, format := range timeFormats {
-			parsed, err := time.Parse(format, updatedAt)
-			if err == nil && !parsed.IsZero() {
-				item.UpdatedAt = parsed
-				break
-			}
-		}
-	}
+	item.CreatedAt = parseKnowledgeTime(createdAt)
+	item.UpdatedAt = parseKnowledgeTime(updatedAt)
 
 	// 如果更新时间为空，使用创建时间
 	if item.UpdatedAt.IsZero() && !item.CreatedAt.IsZero() {
@@ -639,10 +655,15 @@ func (m *Manager) GetIndexStatus() (map[string]interface{}, error) {
 
 	// 判断是否完成
 	isComplete := indexedItems >= totalItems && totalItems > 0
+	pendingItems := totalItems - indexedItems
+	if pendingItems < 0 {
+		pendingItems = 0
+	}
 
 	return map[string]interface{}{
 		"total_items":      totalItems,
 		"indexed_items":    indexedItems,
+		"pending_items":    pendingItems,
 		"progress_percent": progressPercent,
 		"is_complete":      isComplete,
 	}, nil

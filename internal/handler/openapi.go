@@ -4208,8 +4208,38 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 				"get": map[string]interface{}{
 					"tags":        []string{"知识库"},
 					"summary":     "列出知识项",
-					"description": "获取知识库中的所有知识项",
+					"description": "分页获取知识库中的知识项摘要（支持分类与关键字筛选）",
 					"operationId": "getKnowledgeItems",
+					"parameters": []map[string]interface{}{
+						{
+							"name":        "category",
+							"in":          "query",
+							"required":    false,
+							"description": "按分类筛选",
+							"schema":      map[string]interface{}{"type": "string"},
+						},
+						{
+							"name":        "search",
+							"in":          "query",
+							"required":    false,
+							"description": "按标题、分类、路径或内容关键字搜索",
+							"schema":      map[string]interface{}{"type": "string"},
+						},
+						{
+							"name":        "limit",
+							"in":          "query",
+							"required":    false,
+							"description": "每页条目数（1-500，默认 50）",
+							"schema":      map[string]interface{}{"type": "integer"},
+						},
+						{
+							"name":        "offset",
+							"in":          "query",
+							"required":    false,
+							"description": "分页偏移量（默认 0）",
+							"schema":      map[string]interface{}{"type": "integer"},
+						},
+					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
 							"description": "获取成功",
@@ -4221,6 +4251,18 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 											"items": map[string]interface{}{
 												"type":        "array",
 												"description": "知识项列表",
+											},
+											"total": map[string]interface{}{
+												"type":        "integer",
+												"description": "匹配的知识项总数",
+											},
+											"limit": map[string]interface{}{
+												"type":        "integer",
+												"description": "每页数量",
+											},
+											"offset": map[string]interface{}{
+												"type":        "integer",
+												"description": "偏移量",
 											},
 											"enabled": map[string]interface{}{
 												"type":        "boolean",

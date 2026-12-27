@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,13 +60,52 @@ func (h *KnowledgeHandler) GetCategories(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"categories": categories})
 }
 
-// GetItems 获取知识项列表（支持按分类分页和关键字搜索，默认不返回完整内容）
+// GetItems 获取知识项列表（默认按条目分页返回摘要，兼容 categoryPage=true 的旧版分类聚合模式）
 func (h *KnowledgeHandler) GetItems(c *gin.Context) {
 	category := c.Query("category")
 	searchKeyword := c.Query("search") // 搜索关键字
+	if strings.TrimSpace(searchKeyword) == "" {
+		searchKeyword = ""
+	}
 
-	// 如果提供了搜索关键字，执行关键字搜索（在所有数据中搜索）
+	// 分页模式：默认按知识项分页（匹配前端表格与 OpenAPI 契约）；仅当显式传入 categoryPage=true 时按分类聚合返回
+	categoryPageMode := strings.EqualFold(strings.TrimSpace(c.Query("categoryPage")), "true")
+
+	// 分页参数
+	limit := 50 // 默认每页 50 条（分类分页时为分类数，项分页时为项数）
+	offset := 0
+	if limitStr := c.Query("limit"); limitStr != "" {
+		if parsed, err := parseInt(limitStr); err == nil && parsed > 0 && parsed <= 500 {
+			limit = parsed
+		}
+	}
+	if offsetStr := c.Query("offset"); offsetStr != "" {
+		if parsed, err := parseInt(offsetStr); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+
+	// 如果提供了搜索关键字，执行关键字搜索
 	if searchKeyword != "" {
+		if !categoryPageMode {
+			items, total, err := h.manager.SearchItemsSummary(searchKeyword, category, limit, offset)
+			if err != nil {
+				h.logger.Error("搜索知识项失败", zap.Error(err))
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+
+			c.JSON(http.StatusOK, gin.H{
+				"items":     items,
+				"total":     total,
+				"limit":     limit,
+				"offset":    offset,
+				"search":    searchKeyword,
+				"is_search": true,
+			})
+			return
+		}
+
 		items, err := h.manager.SearchItemsByKeyword(searchKeyword, category)
 		if err != nil {
 			h.logger.Error("搜索知识项失败", zap.Error(err))
@@ -109,23 +149,6 @@ func (h *KnowledgeHandler) GetItems(c *gin.Context) {
 			"is_search":  true,
 		})
 		return
-	}
-
-	// 分页模式：categoryPage=true 表示按分类分页，否则按项分页（向后兼容）
-	categoryPageMode := c.Query("categoryPage") != "false" // 默认使用分类分页
-
-	// 分页参数
-	limit := 50 // 默认每页 50 条（分类分页时为分类数，项分页时为项数）
-	offset := 0
-	if limitStr := c.Query("limit"); limitStr != "" {
-		if parsed, err := parseInt(limitStr); err == nil && parsed > 0 && parsed <= 500 {
-			limit = parsed
-		}
-	}
-	if offsetStr := c.Query("offset"); offsetStr != "" {
-		if parsed, err := parseInt(offsetStr); err == nil && parsed >= 0 {
-			offset = parsed
-		}
 	}
 
 	// 如果指定了 category 参数，且使用分类分页模式，则只返回该分类
@@ -555,9 +578,7 @@ func (h *KnowledgeHandler) GetStats(c *gin.Context) {
 
 // 辅助函数：解析整数
 func parseInt(s string) (int, error) {
-	var result int
-	_, err := fmt.Sscanf(s, "%d", &result)
-	return result, err
+	return strconv.Atoi(strings.TrimSpace(s))
 }
 
 func appendKnowledgeIndexError(status map[string]interface{}, message string, occurredAt time.Time) {
