@@ -51,6 +51,8 @@ const (
 
 	// 知识库工具
 	ToolListKnowledgeRiskTypes = "list_knowledge_risk_types"
+	ToolListKnowledgeItems     = "list_knowledge_items"
+	ToolGetKnowledgeItem       = "get_knowledge_item"
 	ToolSearchKnowledgeBase    = "search_knowledge_base"
 	ToolLookupSecurityTaxonomy = "lookup_security_taxonomy"
 
@@ -142,6 +144,8 @@ func IsBuiltinTool(toolName string) bool {
 		ToolRestoreProjectFact,
 		ToolProjectCredentials,
 		ToolListKnowledgeRiskTypes,
+		ToolListKnowledgeItems,
+		ToolGetKnowledgeItem,
 		ToolSearchKnowledgeBase,
 		ToolLookupSecurityTaxonomy,
 		ToolAnalyzeImage,
@@ -229,6 +233,8 @@ func GetAllBuiltinTools() []string {
 		ToolRestoreProjectFact,
 		ToolProjectCredentials,
 		ToolListKnowledgeRiskTypes,
+		ToolListKnowledgeItems,
+		ToolGetKnowledgeItem,
 		ToolSearchKnowledgeBase,
 		ToolLookupSecurityTaxonomy,
 		ToolAnalyzeImage,

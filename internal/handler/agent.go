@@ -829,7 +829,7 @@ func (h *AgentHandler) runRobotAgentSingleWithRetry(
 ) (string, string, error) {
 	resultMA, errMA := multiagent.RunSingleAgent(
 		taskCtx, h.config, &h.config.MultiAgent, h.agent, h.db, h.logger,
-		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback, nil, h.agentSessionContextBlock(conversationID),
+		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback, nil, h.agentSessionContextBlock(conversationID, taskCtx),
 	)
 	if errMA != nil {
 		*taskStatus = "failed"
@@ -852,7 +852,7 @@ func (h *AgentHandler) runRobotMultiAgentWithRetry(
 	resultMA, errMA := multiagent.RunMultiAgent(
 		taskCtx, h.config, &h.config.MultiAgent, h.agent, h.db, h.logger,
 		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback,
-		h.agentsMarkdownDir, orchestration, nil, h.agentSessionContextBlock(conversationID),
+		h.agentsMarkdownDir, orchestration, nil, h.agentSessionContextBlock(conversationID, taskCtx),
 	)
 	if errMA != nil {
 		*taskStatus = "failed"

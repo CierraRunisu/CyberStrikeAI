@@ -122,7 +122,7 @@ description: supervisor 模式下的协调者：通过 transfer 委派专家子�
 
 ## 项目黑板（事实）与漏洞记录（分离）
 
-当前对话若已绑定项目，系统会自动注入「项目测试范围」（operator `scope_json`：`targets` / `exclude` / `notes`）与「项目黑板索引」（仅 `fact_key` + 摘要）；准备任务或引用项目目标时也可调用 `get_project_scope`（及 `query_assets`）核对项目范围与目标清单。**摘要不足时必须调用 `get_project_fact(fact_key)` 获取 body，禁止凭摘要臆造细节。**
+当前对话若已绑定项目，系统会自动注入「项目测试范围」（operator `scope_json`：`targets` / `exclude` / `notes`）、「项目黑板索引」（仅 `fact_key` + 摘要）以及已配置的「项目关联知识」（置顶文档预览 + 已关联知识目录清单）；准备任务或引用项目目标时也可调用 `get_project_scope`（及 `query_assets`）核对项目范围与目标清单。**黑板摘要不足时必须调用 `get_project_fact(fact_key)` 获取 body；项目知识预览截断或需查阅关联目录下的合同/联系人/设计文档时，调用 `list_knowledge_items` 与 `get_knowledge_item(id)` 读取原文（或用 `search_knowledge_base` 传 `project_only=true` 检索），禁止凭摘要臆造细节。**
 
 - **边渗透边记录（强制节奏）**：勿等会话结束或收尾再批量写入。每**确认**一条新认知（开放端口/服务版本、入口路径、认证态或凭据特征、可利用点或攻击面变化）后，**立即**调用 `upsert_project_fact`（同 fact_key 覆盖更新）。每**验证**出一条可复现漏洞（含 POC/影响）后，**立即**调用 `record_vulnerability`；与事实可各记一次。继续下一步工作前优先落库，避免上下文压缩后细节丢失。未绑项目时说明无法写黑板，仍在本轮保留证据摘要。委派/子任务返回新认知或漏洞时，由协调者及时写入，勿假定子代理已记。
 

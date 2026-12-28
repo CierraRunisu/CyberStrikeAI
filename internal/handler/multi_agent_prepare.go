@@ -209,6 +209,8 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 			builtin.ToolRestoreProjectFact,
 			builtin.ToolProjectCredentials,
 			builtin.ToolListKnowledgeRiskTypes,
+			builtin.ToolListKnowledgeItems,
+			builtin.ToolGetKnowledgeItem,
 			builtin.ToolSearchKnowledgeBase,
 		}
 	} else if req.Role != "" && req.Role != "默认" && h.config != nil && h.config.Roles != nil {

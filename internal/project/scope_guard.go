@@ -429,7 +429,7 @@ func ScopeToolPolicy(toolName string) ScopeCheckMode {
 		"create_asset", "get_asset", "update_asset", "query_assets", "list_assets", "delete_asset", "complete_asset_scan",
 		"get_project_scope", "upsert_project_fact", "get_project_fact", "list_project_facts", "search_project_facts",
 		"deprecate_project_fact", "restore_project_fact", "project_credentials",
-		"list_knowledge_risk_types", "search_knowledge_base", "lookup_security_taxonomy",
+		"list_knowledge_risk_types", "list_knowledge_items", "get_knowledge_item", "search_knowledge_base", "lookup_security_taxonomy",
 		"get_tool_execution", "wait_tool_execution", "cancel_tool_execution",
 		"batch_task_list", "batch_task_get", "deep_assessment_list", "deep_assessment_review",
 		"record_coverage",

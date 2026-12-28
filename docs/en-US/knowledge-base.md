@@ -19,6 +19,16 @@ database:
 
 Keep the knowledge DB separate when you want portable reusable indexes.
 
+## Project Knowledge
+
+Open **Project Knowledge** in a project's details to link background documents from the shared library (such as engagement scope notes, points of contact for reporting, and target architecture or API docs) directly to a project. Linked references are available on the project page and are automatically exposed to chats, batch tasks, workflows, and deep assessments bound to the project—without duplicating the library or altering global search results.
+
+1. Link a top-level folder (a knowledge base category), or search for a document and pin it directly. Each project supports up to 32 linked categories and 16 pinned documents. You can pin documents without linking their folders.
+2. Select **Save changes** in the picker. Pinned previews share a 4,096-character budget from top to bottom (both on the project page and when injected inside a `CSAI_DATA` data envelope into project-bound AI sessions and deep assessments, without overriding operator `scope_json` boundaries). Linked folders inject only folder names and document counts to avoid context bloat; the agent can enumerate and read full documents on demand via `list_knowledge_items` and `get_knowledge_item`, or run project-scoped semantic search via `search_knowledge_base(project_only=true)`.
+3. The project page saves changes immediately when you reorder pins, unpin a document, or unlink a folder. Unlinking leaves the original documents intact. Stale references are flagged in the UI for manual cleanup and automatically skipped in model prompts.
+
+Viewing and prompt injection both require `project:read` on the project and `knowledge:read` on the knowledge base. Editing also requires `project:write`. Archived projects are read-only and skip automatic prompt injection. Linking a document preserves its existing permissions and does not make it private to the project.
+
 ## Internal Pipeline
 
 ```mermaid
@@ -82,8 +92,10 @@ Use a fixed test query set, then change one variable at a time:
 
 Enabled KB registers tools such as:
 
-- list risk types;
-- search knowledge base.
+- `list_knowledge_risk_types`: list top-level categories (annotating project-linked folders when bound to a project);
+- `list_knowledge_items`: enumerate project-linked or global category documents with keyword filtering and pagination;
+- `get_knowledge_item`: read full document text by ID with `offset_runes` / `max_runes` segmentation;
+- `search_knowledge_base`: semantic vector search across the global library, a specific `risk_type`, or the bound project's linked references (`project_only=true`).
 
 Prompt roles to query the KB before giving vulnerability validation or remediation advice when unsure.
 

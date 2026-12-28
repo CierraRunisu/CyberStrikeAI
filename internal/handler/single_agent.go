@@ -261,7 +261,7 @@ func (h *AgentHandler) SingleAgentLoopStream(c *gin.Context) {
 			roleTools,
 			progressCallback,
 			chatReasoningToClientIntent(req.Reasoning),
-			h.agentSessionContextBlock(conversationID),
+			h.agentSessionContextBlock(conversationID, taskCtxLoop),
 		)
 		_ = resolvedAIChannelID
 

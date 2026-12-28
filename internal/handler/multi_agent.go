@@ -276,7 +276,7 @@ func (h *AgentHandler) MultiAgentLoopStream(c *gin.Context) {
 			h.agentsMarkdownDir,
 			orch,
 			chatReasoningToClientIntent(req.Reasoning),
-			h.agentSessionContextBlock(conversationID),
+			h.agentSessionContextBlock(conversationID, taskCtxLoop),
 		)
 
 		if result != nil && len(result.MCPExecutionIDs) > 0 {

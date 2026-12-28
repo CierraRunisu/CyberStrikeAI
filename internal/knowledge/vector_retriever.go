@@ -63,6 +63,15 @@ func (h *VectorRetriever) Retrieve(ctx context.Context, query string, opts ...Re
 		if sf, ok := ro.DSLInfo[DSLSubIndexFilter].(string); ok {
 			req.SubIndexFilter = strings.TrimSpace(sf)
 		}
+		if cats, ok := ro.DSLInfo[DSLCategories].([]string); ok && len(cats) > 0 {
+			req.Categories = append([]string(nil), cats...)
+		}
+		if ids, ok := ro.DSLInfo[DSLAllowedItemIDs].([]string); ok && len(ids) > 0 {
+			req.AllowedItemIDs = append([]string(nil), ids...)
+		}
+		if scoped, ok := ro.DSLInfo[DSLRestrictToScope].(bool); ok && scoped {
+			req.RestrictToScope = true
+		}
 	}
 	if req.SubIndexFilter == "" && cfg != nil && strings.TrimSpace(cfg.SubIndexFilter) != "" {
 		req.SubIndexFilter = strings.TrimSpace(cfg.SubIndexFilter)

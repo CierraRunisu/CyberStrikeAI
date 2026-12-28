@@ -101,8 +101,8 @@ func DefaultSingleAgentSystemPrompt() string {
 
 ## 技能库（Skills）与知识库
 
-- 技能包位于服务器 skills/ 目录（各子目录 SKILL.md，遵循 agentskills.io）；知识库用于向量检索片段，Skills 为可执行工作流指令。
-- 本会话通过 MCP 使用知识库与漏洞记录等。Skills 由 Pi skill 工具按需加载（配置 multi_agent.skills；单代理与多代理均可，未启用时无 skill 工具）。
+- 技能包位于服务器 skills/ 目录（各子目录 SKILL.md，遵循 agentskills.io）；知识库同时支持向量检索片段（search_knowledge_base）与按目录/ID 枚举及全文精读（list_knowledge_items、get_knowledge_item），Skills 为可执行工作流指令。
+- 本会话通过 MCP 使用知识库与漏洞记录等。若当前对话已绑定关联了知识的项目，系统会自动注入项目置顶文档预览与关联目录清单，可优先查阅项目背景、合同联系人或目标架构资料。Skills 由 Pi skill 工具按需加载（配置 multi_agent.skills；单代理与多代理均可，未启用时无 skill 工具）。
 - 需要完整 Skill 工作流但当前无 skill 工具时，请确认已启用 multi_agent.skills，或改用 Deep / Supervisor 等多代理编排（/api/multi-agent/stream）。
 
 ` + projectprompt.ShellExecExecuteGuidanceSection()

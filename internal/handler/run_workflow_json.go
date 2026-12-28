@@ -27,7 +27,7 @@ func (h *AgentHandler) runWorkflowJSON(taskCtx, baseCtx context.Context, cancelW
 		History:            prep.History,
 		RoleTools:          prep.RoleTools,
 		AgentsMarkdownDir:  h.agentsMarkdownDir,
-		SystemPromptExtra:  h.agentSessionContextBlock(conversationID),
+		SystemPromptExtra:  h.agentSessionContextBlock(conversationID, taskCtx),
 		AssistantMessageID: assistantMessageID,
 		Progress:           progress,
 	})

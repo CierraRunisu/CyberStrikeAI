@@ -2324,6 +2324,7 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 					},
 				},
 			},
+			"/api/projects/{id}/knowledge": projectKnowledgePath(),
 			"/api/projects/{id}/lessons": map[string]interface{}{
 				"get": map[string]interface{}{
 					"tags": []string{"项目管理"}, "summary": "列出项目处置经验", "operationId": "listProjectLessons",

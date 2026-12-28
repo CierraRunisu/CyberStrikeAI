@@ -19,6 +19,9 @@ const (
 	DSLRiskType            = "risk_type"
 	DSLSimilarityThreshold = "similarity_threshold"
 	DSLSubIndexFilter      = "sub_index_filter"
+	DSLCategories          = "categories"
+	DSLAllowedItemIDs      = "allowed_item_ids"
+	DSLRestrictToScope     = "restrict_to_scope"
 )
 
 // FormatEmbeddingInput matches the historical indexing format so existing embeddings

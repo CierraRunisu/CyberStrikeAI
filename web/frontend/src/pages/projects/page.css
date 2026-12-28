@@ -95,6 +95,46 @@
 .project-scope-list { margin: 4px 0 0; padding-inline-start: 1.5rem; }
 .project-scope-notes { margin-top: 4px; white-space: pre-wrap; }
 
+.project-knowledge-row,
+.project-knowledge-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.project-knowledge-controls .semi-select { flex: 1 1 220px; min-width: 0; }
+.project-knowledge-source {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.project-knowledge-row .project-knowledge-source { flex: 1 1 180px; }
+.project-knowledge-pin,
+.project-knowledge-folder {
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--semi-color-border);
+}
+.project-knowledge-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+    line-height: 1.6;
+    color: var(--semi-color-text-1);
+}
+.project-knowledge-pin .project-knowledge-text {
+    max-height: 12rem;
+    overflow: auto;
+    margin-block: 8px;
+    padding: 10px;
+    border-radius: 6px;
+    background: var(--semi-color-fill-0);
+}
+
 .project-fact-key { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .project-fact-key-chip {
     font-family: "SFMono-Regular", Consolas, monospace;

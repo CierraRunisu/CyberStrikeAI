@@ -12,6 +12,7 @@ import { formatDateTime } from '../../lib/format';
 import FactsPanel from './facts-panel';
 import FactGraphPanel from './fact-graph';
 import ConversationsPanel from './conversations-panel';
+import KnowledgePanel from './knowledge-panel';
 import ScopePanel from './scope-panel';
 import SettingsPanel from './settings-panel';
 import FactFormModal from './fact-form';
@@ -27,6 +28,7 @@ export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabC
     const { hasPermission } = useAuth();
     const canWrite = hasPermission('project:write');
     const canDelete = hasPermission('project:delete');
+    const canReadKnowledge = hasPermission('project:read') && hasPermission('knowledge:read');
 
     const [revision, setRevision] = useState(0);
     const [factForm, setFactForm] = useState({ visible: false, factKey: '' });
@@ -48,9 +50,10 @@ export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabC
         { itemKey: 'facts', tab: t('projects.tabFacts', null, '事实黑板') },
         { itemKey: 'graph', tab: t('projects.tabGraph', null, '攻击路径') },
         { itemKey: 'conversations', tab: t('projects.tabConversations', null, '关联对话') },
+        ...(canReadKnowledge ? [{ itemKey: 'knowledge', tab: t('projects.knowledge.title') }] : []),
         { itemKey: 'scope', tab: t('projects.tabScope', null, '授权范围') },
         { itemKey: 'settings', tab: t('projects.tabSettings', null, '设置') }
-    ]), [t]);
+    ]), [t, canReadKnowledge]);
 
     const metrics = [
         { id: 'facts', label: t('projects.facts', null, '事实'), value: stats.data?.fact_count ?? '—', loading: stats.loading },
@@ -119,7 +122,7 @@ export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabC
                             icon={<IconRefresh />}
                             theme="borderless"
                             loading={project.loading || stats.loading}
-                            onClick={() => { project.reload(); stats.reload(); }}
+                            onClick={() => setRevision(value => value + 1)}
                         />
                         <Button type="primary" disabled={!canWrite} onClick={() => openFactForm('')}>
                             {t('projects.addFactCta', null, '+ 添加事实')}
@@ -164,6 +167,14 @@ export default function ProjectDetail({ projectId, tab, refreshToken = 0, onTabC
 
             {tab === 'conversations' && (
                 <ConversationsPanel projectId={projectId} canWrite={canWrite} onChanged={bump} />
+            )}
+
+            {tab === 'knowledge' && !canReadKnowledge && (
+                <ErrorBanner error={{ message: t('common.forbidden') }} />
+            )}
+            {tab === 'knowledge' && canReadKnowledge && current?.id === projectId && !project.error && (
+                <KnowledgePanel key={`${refreshToken}:${revision}`} projectId={projectId}
+                    canWrite={canWrite} archived={archived} onRefresh={project.reload} />
             )}
 
             {tab === 'scope' && current?.id === projectId && !project.error && (

@@ -163,6 +163,15 @@ func (r *Retriever) retrievalOptionsForRequest(req *SearchRequest) []RetrievalOp
 	if strings.TrimSpace(req.SubIndexFilter) != "" {
 		dsl[DSLSubIndexFilter] = strings.TrimSpace(req.SubIndexFilter)
 	}
+	if len(req.Categories) > 0 {
+		dsl[DSLCategories] = append([]string(nil), req.Categories...)
+	}
+	if len(req.AllowedItemIDs) > 0 {
+		dsl[DSLAllowedItemIDs] = append([]string(nil), req.AllowedItemIDs...)
+	}
+	if req.RestrictToScope {
+		dsl[DSLRestrictToScope] = true
+	}
 	if len(dsl) > 0 {
 		opts = append(opts, WithDSLInfo(dsl))
 	}
@@ -186,7 +195,7 @@ func (r *Retriever) AsRetriever() DocumentRetriever {
 	return r.activeRetriever()
 }
 
-func (r *Retriever) knowledgeEmbeddingSelectSQL(riskType, subIndexFilter string) (string, []interface{}) {
+func (r *Retriever) knowledgeEmbeddingSelectSQL(riskType, subIndexFilter string, categories, allowedItemIDs []string, restrictToScope bool) (string, []interface{}) {
 	q := `SELECT e.id, e.item_id, e.chunk_index, e.chunk_text, e.embedding, e.embedding_model, e.embedding_dim, i.category, i.title
 FROM knowledge_embeddings e
 JOIN knowledge_base_items i ON e.item_id = i.id
@@ -195,6 +204,25 @@ WHERE 1=1`
 	if strings.TrimSpace(riskType) != "" {
 		q += ` AND TRIM(i.category) = TRIM(?) COLLATE NOCASE`
 		args = append(args, riskType)
+	}
+	if restrictToScope || len(categories) > 0 || len(allowedItemIDs) > 0 {
+		switch {
+		case len(categories) > 0 && len(allowedItemIDs) > 0:
+			catsJSON, _ := json.Marshal(categories)
+			idsJSON, _ := json.Marshal(allowedItemIDs)
+			q += ` AND (i.category IN (SELECT value FROM json_each(?)) OR i.id IN (SELECT value FROM json_each(?)))`
+			args = append(args, string(catsJSON), string(idsJSON))
+		case len(categories) > 0:
+			catsJSON, _ := json.Marshal(categories)
+			q += ` AND i.category IN (SELECT value FROM json_each(?))`
+			args = append(args, string(catsJSON))
+		case len(allowedItemIDs) > 0:
+			idsJSON, _ := json.Marshal(allowedItemIDs)
+			q += ` AND i.id IN (SELECT value FROM json_each(?))`
+			args = append(args, string(idsJSON))
+		default:
+			q += ` AND 1=0`
+		}
 	}
 	if tag := strings.TrimSpace(subIndexFilter); tag != "" {
 		tag = strings.ToLower(strings.ReplaceAll(tag, " ", ""))
@@ -231,6 +259,10 @@ func (r *Retriever) vectorSearch(ctx context.Context, req *SearchRequest) ([]*Re
 		subIdxFilter = strings.TrimSpace(r.config.SubIndexFilter)
 	}
 
+	if req.RestrictToScope && len(req.Categories) == 0 && len(req.AllowedItemIDs) == 0 {
+		return []*RetrievalResult{}, nil
+	}
+
 	queryText := FormatQueryEmbeddingText(req.RiskType, req.Query)
 	queryEmbedding, err := r.embedder.EmbedText(ctx, queryText)
 	if err != nil {
@@ -242,7 +274,7 @@ func (r *Retriever) vectorSearch(ctx context.Context, req *SearchRequest) ([]*Re
 		expectedModel = r.embedder.EmbeddingModelName()
 	}
 
-	sqlStr, sqlArgs := r.knowledgeEmbeddingSelectSQL(strings.TrimSpace(req.RiskType), subIdxFilter)
+	sqlStr, sqlArgs := r.knowledgeEmbeddingSelectSQL(strings.TrimSpace(req.RiskType), subIdxFilter, req.Categories, req.AllowedItemIDs, req.RestrictToScope)
 	rows, err := r.db.QueryContext(ctx, sqlStr, sqlArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("查询向量失败: %w", err)

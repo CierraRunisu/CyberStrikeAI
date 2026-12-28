@@ -1142,7 +1142,7 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 		if idx > 0 && (resumeRequired || observed.Load()) {
 			candMessage = "Continue executing this bounded assessment step from the latest recorded state and tool observations. Do not repeat already completed probes; persist verified findings and call assessment_result when done."
 		}
-		res, runErr = multiagent.RunSingleAgent(runCtx, cand.cfg, &cand.cfg.MultiAgent, h.agent, h.db, h.logger, conv.ID, t.ProjectID, candMessage, nil, roleTools, progress, nil, h.agentSessionContextBlock(conv.ID)+"\n"+contract)
+		res, runErr = multiagent.RunSingleAgent(runCtx, cand.cfg, &cand.cfg.MultiAgent, h.agent, h.db, h.logger, conv.ID, t.ProjectID, candMessage, nil, roleTools, progress, nil, h.agentSessionContextBlock(conv.ID, runCtx)+"\n"+contract)
 		resultMu.Lock()
 		hasSubmitted := submitted != nil
 		resultMu.Unlock()

@@ -240,6 +240,8 @@ var localCoreToolNames = map[string]struct{}{
 	"get_tool_execution":    {},
 	"wait_tool_execution":   {},
 	"analyze_image":         {},
+	"list_knowledge_items":  {},
+	"get_knowledge_item":    {},
 	"search_knowledge_base": {},
 	"http-framework-test":   {},
 }

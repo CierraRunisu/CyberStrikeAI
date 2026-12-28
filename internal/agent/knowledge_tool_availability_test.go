@@ -18,12 +18,18 @@ func TestRegisteredKnowledgeToolsAreAvailableToDefaultAndSelectedRoles(t *testin
 	a := agent.NewAgent(&config.OpenAIConfig{APIKey: "test-key", BaseURL: "https://api.test.com/v1", Model: "test-model"},
 		&config.AgentConfig{MaxIterations: 10}, mcpServer, nil, logger, 10)
 	knowledge.RegisterKnowledgeTool(mcpServer, nil, nil, logger)
-	for _, role := range [][]string{nil, {builtin.ToolSearchKnowledgeBase, builtin.ToolListKnowledgeRiskTypes}} {
+	allKBTools := []string{
+		builtin.ToolSearchKnowledgeBase,
+		builtin.ToolListKnowledgeRiskTypes,
+		builtin.ToolListKnowledgeItems,
+		builtin.ToolGetKnowledgeItem,
+	}
+	for _, role := range [][]string{nil, allKBTools} {
 		available := map[string]bool{}
 		for _, tool := range a.ToolsForRole(role) {
 			available[tool.Function.Name] = true
 		}
-		for _, name := range []string{builtin.ToolSearchKnowledgeBase, builtin.ToolListKnowledgeRiskTypes} {
+		for _, name := range allKBTools {
 			if !available[name] {
 				t.Errorf("registered tool %s unavailable to role %v", name, role)
 			}

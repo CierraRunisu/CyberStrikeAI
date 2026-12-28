@@ -175,8 +175,17 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			return authorizeProjectTool(ctx, principal, db, "project:write")
 		case builtin.ToolGetProjectFact, builtin.ToolListProjectFacts, builtin.ToolSearchProjectFacts, builtin.ToolProjectCredentials:
 			return authorizeProjectTool(ctx, principal, db, "project:read")
-		case builtin.ToolListKnowledgeRiskTypes, builtin.ToolSearchKnowledgeBase, builtin.ToolLookupSecurityTaxonomy:
+		case builtin.ToolListKnowledgeRiskTypes, builtin.ToolGetKnowledgeItem, builtin.ToolLookupSecurityTaxonomy:
 			return require("knowledge:read")
+		case builtin.ToolListKnowledgeItems, builtin.ToolSearchKnowledgeBase:
+			if err := require("knowledge:read"); err != nil {
+				return err
+			}
+			projectOnly, _ := args["project_only"].(bool)
+			if projectOnly || mcpAuthorizationString(args, "project_id") != "" {
+				return authorizeProjectScopeReadTool(ctx, principal, db, args)
+			}
+			return nil
 		case builtin.ToolAnalyzeImage, builtin.ToolWebSearch, builtin.ToolWebFetch, builtin.ToolHTTPRequest, builtin.ToolReadHTTPEvidence, builtin.ToolBindHTTPEvidence:
 			return require("agent:execute")
 		case builtin.ToolASMListResources, builtin.ToolASMTestConnection,

@@ -292,7 +292,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		}
 
 		// 注册知识检索工具到MCP服务器
-		knowledge.RegisterKnowledgeTool(mcpServer, knowledgeRetriever, knowledgeManager, log.Logger)
+		knowledge.RegisterKnowledgeTool(mcpServer, knowledgeRetriever, knowledgeManager, log.Logger, knowledge.WithProjectLinkResolver(newProjectKnowledgeLinkResolver(db)))
 
 		// 创建知识库API处理器
 		knowledgeHandler = handler.NewKnowledgeHandler(knowledgeManager, knowledgeRetriever, knowledgeIndexer, db, log.Logger)
@@ -753,18 +753,20 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	})
 
 	// 设置知识库初始化器（用于动态初始化，需要在 App 创建后设置）
+	configHandler.SetKnowledgeHandler(knowledgeHandler)
 	configHandler.SetKnowledgeInitializer(func() (*handler.KnowledgeHandler, error) {
 		knowledgeHandler, err := initializeKnowledge(cfg, db, knowledgeDBConn, mcpServer, agentHandler, app, log.Logger)
 		if err != nil {
 			return nil, err
 		}
 
+		configHandler.SetKnowledgeHandler(knowledgeHandler)
 		// 动态初始化后，设置知识库工具注册器和检索器更新器
 		// 这样后续 ApplyConfig 时就能重新注册工具了
 		if app.knowledgeRetriever != nil && app.knowledgeManager != nil {
 			// 创建闭包，捕获knowledgeRetriever和knowledgeManager的引用
 			registrar := func() error {
-				knowledge.RegisterKnowledgeTool(mcpServer, app.knowledgeRetriever, app.knowledgeManager, log.Logger)
+				knowledge.RegisterKnowledgeTool(mcpServer, app.knowledgeRetriever, app.knowledgeManager, log.Logger, knowledge.WithProjectLinkResolver(newProjectKnowledgeLinkResolver(db)))
 				return nil
 			}
 			configHandler.SetKnowledgeToolRegistrar(registrar)
@@ -780,7 +782,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	if cfg.Knowledge.Enabled && knowledgeRetriever != nil && knowledgeManager != nil {
 		// 创建闭包，捕获knowledgeRetriever和knowledgeManager的引用
 		registrar := func() error {
-			knowledge.RegisterKnowledgeTool(mcpServer, knowledgeRetriever, knowledgeManager, log.Logger)
+			knowledge.RegisterKnowledgeTool(mcpServer, knowledgeRetriever, knowledgeManager, log.Logger, knowledge.WithProjectLinkResolver(newProjectKnowledgeLinkResolver(db)))
 			return nil
 		}
 		configHandler.SetKnowledgeToolRegistrar(registrar)
@@ -1678,6 +1680,7 @@ func setupRoutes(
 		protected.GET("/projects/:id/stats", projectHandler.GetProjectStats)
 		protected.GET("/projects/:id", projectHandler.GetProject)
 		protected.PUT("/projects/:id", projectHandler.UpdateProject)
+		handler.RegisterProjectKnowledgeRoutes(protected, configHandler.ActiveKnowledgeHandler)
 		protected.GET("/projects/:id/lessons", projectHandler.ListLessons)
 		protected.POST("/projects/:id/lessons/extract", projectHandler.ExtractLessons)
 		protected.DELETE("/projects/:id", projectHandler.DeleteProject)
@@ -2512,7 +2515,7 @@ func initializeKnowledge(
 	}
 
 	// 注册知识检索工具到MCP服务器
-	knowledge.RegisterKnowledgeTool(mcpServer, knowledgeRetriever, knowledgeManager, logger)
+	knowledge.RegisterKnowledgeTool(mcpServer, knowledgeRetriever, knowledgeManager, logger, knowledge.WithProjectLinkResolver(newProjectKnowledgeLinkResolver(db)))
 
 	// 创建知识库API处理器
 	knowledgeHandler := handler.NewKnowledgeHandler(knowledgeManager, knowledgeRetriever, knowledgeIndexer, db, logger)

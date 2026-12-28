@@ -413,6 +413,13 @@ CREATE TABLE projects (
     default_agent_profile TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE project_knowledge (
+    project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL CHECK(version > 0),
+    categories_json TEXT NOT NULL DEFAULT '[]',
+    pinned_item_ids_json TEXT NOT NULL DEFAULT '[]'
+);
+
 CREATE TABLE project_lessons (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

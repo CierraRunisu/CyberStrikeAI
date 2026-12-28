@@ -99,6 +99,7 @@ type ConfigHandler struct {
 	c2Runtime                  C2Runtime                  // C2 启停（可选）
 	retrieverUpdater           RetrieverUpdater           // 检索器更新器（可选）
 	knowledgeInitializer       KnowledgeInitializer       // 知识库初始化器（可选）
+	knowledgeHandler           *KnowledgeHandler          // 当前已初始化的共享知识库，由 mu 保护
 	appUpdater                 AppUpdater                 // App更新器（可选）
 	robotRestarter             RobotRestarter             // 机器人连接重启器（可选），ApplyConfig 时重启钉钉/飞书
 	audit                      *audit.Service
@@ -238,6 +239,22 @@ func (h *ConfigHandler) SetKnowledgeInitializer(initializer KnowledgeInitializer
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.knowledgeInitializer = initializer
+}
+
+// SetKnowledgeHandler publishes the same library on startup and after a live reload.
+func (h *ConfigHandler) SetKnowledgeHandler(handler *KnowledgeHandler) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.knowledgeHandler = handler
+}
+
+func (h *ConfigHandler) ActiveKnowledgeHandler() *KnowledgeHandler {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.config == nil || !h.config.Knowledge.Enabled {
+		return nil
+	}
+	return h.knowledgeHandler
 }
 
 // SetAppUpdater 设置App更新器
