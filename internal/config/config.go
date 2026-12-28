@@ -1668,6 +1668,10 @@ type ToolConfig struct {
 	Parameters       []ParameterConfig `yaml:"parameters,omitempty"`         // 参数定义（可选）
 	ArgMapping       string            `yaml:"arg_mapping,omitempty"`        // 参数映射方式: "auto", "manual", "template"（可选）
 	AllowedExitCodes []int             `yaml:"allowed_exit_codes,omitempty"` // 允许的退出码列表（某些工具在成功时也返回非零退出码）
+
+	// 只记录通过文件校验的来源。内联项没有独立文件，重名项各自保留来源。
+	SourceFile    string `yaml:"-" json:"-"`
+	SourceEnabled bool   `yaml:"-" json:"-"`
 }
 
 // ParameterConfig 参数配置
@@ -2368,6 +2372,8 @@ func LoadToolFromFile(path string) (*ToolConfig, error) {
 		return nil, fmt.Errorf("工具命令不能为空")
 	}
 
+	tool.SourceFile = path
+	tool.SourceEnabled = tool.Enabled
 	return &tool, nil
 }
 

@@ -1256,6 +1256,9 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 	if req.Tools != nil {
 		// 分离内部工具和外部工具
 		internalToolMap := make(map[string]bool)
+		// A settings editor may echo the entire list. A name alone cannot
+		// identify a file when same-name entries have different values.
+		ambiguous := make(map[string]bool)
 		// 外部工具状态：MCP名称 -> 工具名称 -> 启用状态
 		externalMCPToolMap := make(map[string]map[string]bool)
 
@@ -1269,10 +1272,16 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 				externalMCPToolMap[mcpName][toolStatus.Name] = toolStatus.Enabled
 			} else {
 				// 内部工具
+				if previous, ok := internalToolMap[toolStatus.Name]; ok && previous != toolStatus.Enabled {
+					ambiguous[toolStatus.Name] = true
+				}
 				internalToolMap[toolStatus.Name] = toolStatus.Enabled
 			}
 		}
 
+		for name := range ambiguous {
+			delete(internalToolMap, name)
+		}
 		// 更新内部工具状态
 		for i := range h.config.Security.Tools {
 			if enabled, ok := internalToolMap[h.config.Security.Tools[i].Name]; ok {
@@ -1614,6 +1623,9 @@ func (h *ConfigHandler) testOpenAI(c *gin.Context, req TestOpenAIRequest) {
 			{"role": "user", "content": "Hi"},
 		},
 		maxTokensField: 5,
+		// Some OpenAI-compatible gateways stream by default when "stream" is
+		// omitted; the probe parses a single JSON body, so ask for one explicitly.
+		"stream": false,
 	}
 
 	// OpenAI-compatible 通道使用内部客户端；Claude 通道在下方直接使用 Agent agenticclaude。
@@ -2474,45 +2486,43 @@ func (h *ConfigHandler) saveConfigWithStorage(patch *config.StorageConfig) error
 		return fmt.Errorf("保存配置文件失败: %w", err)
 	}
 
-	// 更新工具配置文件中的enabled状态
+	// 仅回写本次发生变化的文件项。不能按名称反推路径或合并同名文件。
 	if h.config.Security.ToolsDir != "" {
-		configDir := filepath.Dir(h.configPath)
-		toolsDir := h.config.Security.ToolsDir
-		if !filepath.IsAbs(toolsDir) {
-			toolsDir = filepath.Join(configDir, toolsDir)
-		}
-
-		for _, tool := range h.config.Security.Tools {
-			toolFile := filepath.Join(toolsDir, tool.Name+".yaml")
-			// 检查文件是否存在
-			if _, err := os.Stat(toolFile); os.IsNotExist(err) {
-				// 尝试.yml扩展名
-				toolFile = filepath.Join(toolsDir, tool.Name+".yml")
-				if _, err := os.Stat(toolFile); os.IsNotExist(err) {
-					h.logger.Warn("工具配置文件不存在", zap.String("tool", tool.Name))
-					continue
-				}
-			}
-
-			toolDoc, err := loadYAMLDocument(toolFile)
-			if err != nil {
-				h.logger.Warn("解析工具配置失败", zap.String("tool", tool.Name), zap.Error(err))
+		for i := range h.config.Security.Tools {
+			tool := &h.config.Security.Tools[i]
+			if tool.SourceFile == "" || tool.SourceEnabled == tool.Enabled {
 				continue
 			}
-
-			setBoolInMap(toolDoc.Content[0], "enabled", tool.Enabled)
-
-			if err := writeYAMLDocument(toolFile, toolDoc); err != nil {
+			if err := saveToolEnabled(tool); err != nil {
 				h.logger.Warn("保存工具配置文件失败", zap.String("tool", tool.Name), zap.Error(err))
 				continue
 			}
-
-			h.logger.Info("更新工具配置", zap.String("tool", tool.Name), zap.Bool("enabled", tool.Enabled))
+			tool.SourceEnabled = tool.Enabled
 		}
 	}
 
 	h.logger.Info("配置已保存", zap.String("path", h.configPath))
 	return nil
+}
+
+// 调用方持有 configFileMu。文件可能在读取设置后被替换，回写前核对当前定义。
+func saveToolEnabled(tool *config.ToolConfig) error {
+	file, err := openSettingsFile(tool.SourceFile)
+	if err != nil {
+		return err
+	}
+	var current config.ToolConfig
+	if err := file.doc.Decode(&current); err != nil {
+		return err
+	}
+	if current.Name != tool.Name || current.Command != tool.Command {
+		return errSettingsConflict
+	}
+	if current.Enabled == tool.Enabled {
+		return nil
+	}
+	setBoolInMap(file.doc.Content[0], "enabled", tool.Enabled)
+	return file.save(false, nil)
 }
 
 func loadYAMLDocument(path string) (*yaml.Node, error) {
