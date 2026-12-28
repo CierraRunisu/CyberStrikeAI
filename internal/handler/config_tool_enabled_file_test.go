@@ -119,3 +119,48 @@ func TestSaveToolEnabledSkipsReplacedDefinition(t *testing.T) {
 		t.Fatalf("replacement modified: %q (%v)", got, err)
 	}
 }
+
+func TestUpdateConfigRollsBackToolEnabledWhenSaveFails(t *testing.T) {
+	dir := t.TempDir()
+	toolsDir := filepath.Join(dir, "tools")
+	if err := os.Mkdir(toolsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	toolPath := filepath.Join(toolsDir, "query-execution-result.yaml")
+	const originalTool = "name: query_execution_result\ncommand: fixture\nenabled: true\n"
+	if err := os.WriteFile(toolPath, []byte(originalTool), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("security:\n  tools_dir: tools\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Point configPath at a missing directory so saving config.yaml fails before tool write-back.
+	brokenCfgPath := filepath.Join(dir, "missing", "config.yaml")
+	h := &ConfigHandler{configPath: brokenCfgPath, config: cfg, logger: zap.NewNop()}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"tools":[{"name":"query_execution_result","enabled":false}]}`))
+	h.UpdateConfig(c)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 when config save fails, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(cfg.Security.Tools) != 1 || !cfg.Security.Tools[0].Enabled || !cfg.Security.Tools[0].SourceEnabled {
+		t.Fatalf("failed UpdateConfig leaked mutated tool state in memory: %+v", cfg.Security.Tools)
+	}
+
+	// Restore valid configPath and perform an unrelated save: the earlier failed
+	// toggle must NOT be written out to query-execution-result.yaml.
+	h.configPath = cfgPath
+	if err := h.saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(toolPath); err != nil || string(got) != originalTool {
+		t.Fatalf("tool file rewritten after rolled-back save: %q (%v)", got, err)
+	}
+}

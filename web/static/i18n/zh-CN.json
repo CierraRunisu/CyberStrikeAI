@@ -3428,6 +3428,7 @@
       "initConnection": "初始化连接",
       "successResponse": "成功响应",
       "errorResponse": "错误响应",
+      "exportConversation": "导出对话全过程",
       "deleteConversationTurn": "删除对话轮次",
       "getMessageProcessDetails": "获取消息过程详情",
       "rerunBatchQueue": "重跑批量任务队列",

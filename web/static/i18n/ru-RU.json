@@ -3428,6 +3428,7 @@
       "initConnection": "Инициализировать подключение",
       "successResponse": "Успешный ответ",
       "errorResponse": "Ответ с ошибкой",
+      "exportConversation": "Экспортировать весь диалог",
       "deleteConversationTurn": "Удалить реплику диалога",
       "getMessageProcessDetails": "Получить сведения об обработке сообщения",
       "rerunBatchQueue": "Повторить очередь пакетных задач",

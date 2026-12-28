@@ -130,13 +130,17 @@ func (w *gzipResponseWriter) WriteHeader(code int) {
 	if w.Written() {
 		return
 	}
-	w.decide(code)
+	// Defer compression decision until Write so Gin renders (c.Data, c.DataFromReader,
+	// c.JSON) populate Content-Type and Content-Length before headers are finalized.
+	w.statusCode = code
 	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *gzipResponseWriter) WriteHeaderNow() {
 	if !w.decided {
-		w.decide(w.Status())
+		// Flushing headers with no body written yet (e.g. 204/304/HEAD or status-only
+		// responses) must not open an empty gzip stream.
+		w.decided = true
 	}
 	w.ResponseWriter.WriteHeaderNow()
 }
@@ -156,6 +160,7 @@ func (w *gzipResponseWriter) Write(data []byte) (int, error) {
 		w.decide(status)
 	}
 	if w.compressing && w.gz != nil {
+		w.Header().Del("Content-Length")
 		return w.gz.Write(data)
 	}
 	return w.ResponseWriter.Write(data)

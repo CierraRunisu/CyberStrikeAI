@@ -123,6 +123,9 @@ func (w *markdownExport) BeginConversation(c *database.Conversation, count int) 
 	if c.AgentMode != "" {
 		fmt.Fprintf(w, "- Agent mode: %s\n", c.AgentMode)
 	}
+	if c.Retest != nil && c.Retest.VulnerabilityID != "" {
+		fmt.Fprintf(w, "- Retest Vulnerability: `%s` (source conversation: `%s`)\n", c.Retest.VulnerabilityID, c.Retest.SourceConversationID)
+	}
 	fmt.Fprintf(w, "- Created At: %s\n- Updated At: %s\n- Message Count: %d\n",
 		c.CreatedAt.Format(time.RFC3339Nano), c.UpdatedAt.Format(time.RFC3339Nano), count)
 	if count == 0 {

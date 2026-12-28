@@ -27,6 +27,10 @@ func (db *DB) ExportConversation(ctx context.Context, id string, out Conversatio
 	if err != nil {
 		return err
 	}
+	conv.Retest, err = scanVulnerabilityRetest(id, tx.QueryRowContext(ctx, vulnerabilityRetestSQL, id))
+	if err != nil {
+		return err
+	}
 	var count int
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", id).Scan(&count); err != nil {
 		return err

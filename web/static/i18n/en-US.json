@@ -3428,6 +3428,7 @@
       "initConnection": "Initialize connection",
       "successResponse": "Success response",
       "errorResponse": "Error response",
+      "exportConversation": "Export full conversation",
       "deleteConversationTurn": "Delete conversation turn",
       "getMessageProcessDetails": "Get message process details",
       "rerunBatchQueue": "Rerun batch task queue",

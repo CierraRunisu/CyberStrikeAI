@@ -46,6 +46,12 @@ func TestExportConversation(t *testing.T) {
 	if err := db.UpdateAssistantMessageFinalize(reply.ID, "Meeting summary", nil, "Reviewed agenda"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(
+		`INSERT INTO vulnerability_retests (conversation_id, source_conversation_id, vulnerability_id, source_project_id, pending_prompt) VALUES (?, 'src-conv-1', 'vuln-42', 'proj-1', '')`,
+		conv.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
 
 	handler := NewConversationHandler(db, zap.NewNop())
 	request := func(query string) *httptest.ResponseRecorder {
@@ -93,6 +99,9 @@ func TestExportConversation(t *testing.T) {
 			if strings.Count(md, "Reading notes") != 2 || !strings.Contains(md, "Reviewed agenda") {
 				t.Fatalf("missing progress or reasoning: %s", md)
 			}
+			if !strings.Contains(md, "- Retest Vulnerability: `vuln-42` (source conversation: `src-conv-1`)") {
+				t.Fatalf("missing retest metadata in markdown header: %s", md)
+			}
 			prompt, first := strings.Index(md, "Summarize the meeting"), strings.Index(md, "Reading notes")
 			last, answer := strings.Index(md, "Finished review"), strings.Index(md, "Meeting summary")
 			if !(0 <= prompt && prompt < first && first < last && last < answer) {
@@ -110,6 +119,9 @@ func TestExportConversation(t *testing.T) {
 		}
 		if got.ID != conv.ID || len(got.Messages) != 2 || got.Messages[0].Content != "Summarize the meeting" {
 			t.Fatalf("unexpected conversation: %+v", got)
+		}
+		if got.Retest == nil || got.Retest.VulnerabilityID != "vuln-42" || got.Retest.SourceConversationID != "src-conv-1" {
+			t.Fatalf("missing or mismatched retest snapshot: %+v", got.Retest)
 		}
 		m := got.Messages[1]
 		if m.ID != reply.ID || m.Content != "Meeting summary" || m.ReasoningContent != "Reviewed agenda" {

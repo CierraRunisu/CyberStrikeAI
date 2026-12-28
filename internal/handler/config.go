@@ -920,6 +920,10 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 	previousAI, previousOpenAI := h.config.AI, h.config.OpenAI
 	previousVision := h.config.Vision
 	previousHitl := cloneHitlConfig(h.config.Hitl)
+	var previousTools []config.ToolConfig
+	if req.Tools != nil {
+		previousTools = append([]config.ToolConfig(nil), h.config.Security.Tools...)
+	}
 	saved := false
 	defer func() {
 		if !saved {
@@ -931,6 +935,9 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 			}
 			if auditModelUpdate {
 				h.config.Hitl = previousHitl
+			}
+			if req.Tools != nil {
+				h.config.Security.Tools = previousTools
 			}
 		}
 	}()

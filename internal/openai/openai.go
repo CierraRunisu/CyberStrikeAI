@@ -77,6 +77,10 @@ func (c *Client) ChatCompletion(ctx context.Context, payload interface{}, out in
 	if err != nil {
 		return fmt.Errorf("marshal openai payload: %w", err)
 	}
+	body, err = ensureNonStreamingChatCompletionBody(body)
+	if err != nil {
+		return fmt.Errorf("normalize openai payload: %w", err)
+	}
 
 	c.logger.Debug("sending OpenAI chat completion request",
 		zap.Int("payloadSizeKB", len(body)/1024))
@@ -221,4 +225,19 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("models list is empty")
 	}
 	return models, nil
+}
+
+// ensureNonStreamingChatCompletionBody defaults "stream": false on JSON object
+// payloads so ChatCompletion (which unmarshals a single JSON reply) works
+// reliably against OpenAI-compatible gateways that stream by default.
+func ensureNonStreamingChatCompletionBody(rawBody []byte) ([]byte, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody, &obj); err != nil || obj == nil {
+		return rawBody, nil
+	}
+	if _, exists := obj["stream"]; exists {
+		return rawBody, nil
+	}
+	obj["stream"] = json.RawMessage("false")
+	return json.Marshal(obj)
 }

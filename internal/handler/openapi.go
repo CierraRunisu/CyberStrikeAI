@@ -1429,6 +1429,52 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 					},
 				},
 			},
+			"/api/conversations/{id}/export": map[string]interface{}{
+				"get": map[string]interface{}{
+					"tags":        []string{"对话管理"},
+					"summary":     "导出对话全过程",
+					"description": "按一致性快照流式导出指定对话的全部消息与过程详情（process_details），默认返回按时间顺序排列的 Markdown 附件，也可通过 format=json 导出完整原始 JSON",
+					"operationId": "exportConversation",
+					"parameters": []map[string]interface{}{
+						{
+							"name":        "id",
+							"in":          "path",
+							"required":    true,
+							"description": "对话ID",
+							"schema":      map[string]interface{}{"type": "string"},
+						},
+						{
+							"name":        "format",
+							"in":          "query",
+							"required":    false,
+							"description": "导出格式：md（默认）或 json",
+							"schema": map[string]interface{}{
+								"type":    "string",
+								"enum":    []string{"md", "json"},
+								"default": "md",
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "文件下载",
+							"content": map[string]interface{}{
+								"text/markdown": map[string]interface{}{
+									"schema": map[string]interface{}{"type": "string"},
+								},
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{"$ref": "#/components/schemas/ConversationDetail"},
+								},
+							},
+						},
+						"400": map[string]interface{}{"description": "请求参数错误"},
+						"401": map[string]interface{}{"description": "未授权，需要有效的Token"},
+						"403": map[string]interface{}{"description": "无权访问"},
+						"404": map[string]interface{}{"description": "对话不存在"},
+						"500": map[string]interface{}{"description": "服务器内部错误"},
+					},
+				},
+			},
 			"/api/conversations/{id}/project": map[string]interface{}{
 				"put": map[string]interface{}{
 					"tags":        []string{"对话管理"},

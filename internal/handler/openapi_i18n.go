@@ -46,7 +46,8 @@ var apiDocI18nSummaryToKey = map[string]string{
 	"MCP端点": "mcpEndpoint", "列出所有工具": "listAllTools", "调用工具": "invokeTool", "初始化连接": "initConnection",
 	"成功响应": "successResponse", "错误响应": "errorResponse",
 	// 新增缺失端点
-	"删除对话轮次": "deleteConversationTurn", "获取消息过程详情": "getMessageProcessDetails",
+	"导出对话全过程": "exportConversation",
+	"删除对话轮次":  "deleteConversationTurn", "获取消息过程详情": "getMessageProcessDetails",
 	"重跑批量任务队列": "rerunBatchQueue", "修改队列元数据": "updateBatchQueueMetadata",
 	"修改队列调度配置": "updateBatchQueueSchedule", "开关Cron自动调度": "setBatchQueueScheduleEnabled",
 	"FOFA搜索": "fofaSearch", "自然语言解析为FOFA语法": "fofaParse",

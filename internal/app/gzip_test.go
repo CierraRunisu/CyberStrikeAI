@@ -86,6 +86,63 @@ func TestGzipMiddlewareCompressesJSONAndSkipsSSE(t *testing.T) {
 	}
 }
 
+func TestGzipMiddlewareStreamsDataFromReaderAndSkipsBinaryData(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(gzipMiddleware())
+
+	markdown := strings.Repeat("# Conversation Export\n\n- step: reading process details\n", 120)
+	r.GET("/api/conversations/:id/export", func(c *gin.Context) {
+		reader := strings.NewReader(markdown)
+		c.DataFromReader(http.StatusOK, int64(len(markdown)), "text/markdown; charset=utf-8", reader, nil)
+	})
+	binaryZip := []byte("PK\x03\x04" + strings.Repeat("A", 512))
+	r.GET("/api/archive.zip", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/zip", binaryZip)
+	})
+
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	// Real net/http Transport negotiates Accept-Encoding: gzip automatically
+	// and validates Content-Length framing over TCP, matching browser fetch().
+	resp, err := srv.Client().Get(srv.URL + "/api/conversations/1/export")
+	if err != nil {
+		t.Fatalf("GET export: %v", err)
+	}
+	got, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		t.Fatalf("read export body over HTTP (Content-Length mismatch): %v", readErr)
+	}
+	if string(got) != markdown {
+		t.Fatalf("export body mismatch: got %d bytes, want %d", len(got), len(markdown))
+	}
+
+	// Binary application/zip served via c.Data must NOT be gzipped.
+	rawClient := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	zipReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/archive.zip", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipReq.Header.Set("Accept-Encoding", "gzip")
+	zipResp, err := rawClient.Do(zipReq)
+	if err != nil {
+		t.Fatalf("GET archive.zip: %v", err)
+	}
+	zipBody, zipErr := io.ReadAll(zipResp.Body)
+	_ = zipResp.Body.Close()
+	if zipErr != nil {
+		t.Fatalf("read archive.zip: %v", zipErr)
+	}
+	if got := zipResp.Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("archive.zip Content-Encoding = %q, want empty", got)
+	}
+	if string(zipBody) != string(binaryZip) {
+		t.Fatalf("archive.zip body mismatch: got %d bytes, want %d", len(zipBody), len(binaryZip))
+	}
+}
+
 func TestStaticCacheControlMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

@@ -3259,6 +3259,7 @@
       "initConnection": "تهيئة الاتصال",
       "successResponse": "استجابة ناجحة",
       "errorResponse": "استجابة خطأ",
+      "exportConversation": "تصدير المحادثة كاملة",
       "deleteConversationTurn": "حذف دور في المحادثة",
       "getMessageProcessDetails": "جلب تفاصيل معالجة الرسالة",
       "rerunBatchQueue": "إعادة تشغيل طابور المهامّ المجمّعة",
