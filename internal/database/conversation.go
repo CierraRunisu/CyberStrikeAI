@@ -378,57 +378,50 @@ func (db *DB) ConversationExists(id string) (bool, error) {
 	return true, nil
 }
 
-// GetConversation 获取对话
-func (db *DB) GetConversation(id string) (*Conversation, error) {
+const conversationHeaderSQL = `SELECT id, title, pinned, COALESCE(archived, 0), archived_at, created_at, updated_at,
+    project_id, role_name, agent_mode, COALESCE(agent_profile, '') FROM conversations WHERE id = ?`
+
+func scanConversationHeader(row *sql.Row) (*Conversation, error) {
 	var conv Conversation
 	var createdAt, updatedAt string
 	var pinned, archived int
-	var archivedAt sql.NullString
-
-	var projectID sql.NullString
-	var roleName sql.NullString
-	var agentMode sql.NullString
-	err := db.QueryRow(
-		"SELECT id, title, pinned, COALESCE(archived, 0), archived_at, created_at, updated_at, project_id, role_name, agent_mode, COALESCE(agent_profile, '') FROM conversations WHERE id = ?",
-		id,
-	).Scan(&conv.ID, &conv.Title, &pinned, &archived, &archivedAt, &createdAt, &updatedAt, &projectID, &roleName, &agentMode, &conv.AgentProfile)
+	var archivedAt, projectID, roleName, agentMode sql.NullString
+	err := row.Scan(&conv.ID, &conv.Title, &pinned, &archived, &archivedAt, &createdAt, &updatedAt, &projectID, &roleName, &agentMode, &conv.AgentProfile)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("对话不存在")
-		}
-		return nil, fmt.Errorf("查询对话失败: %w", err)
+		return nil, err
 	}
-	if projectID.Valid {
-		conv.ProjectID = strings.TrimSpace(projectID.String)
-	}
+	conv.ProjectID = strings.TrimSpace(projectID.String)
 	if roleName.Valid {
 		conv.RoleName = normalizeConversationRoleName(roleName.String)
 	}
 	if agentMode.Valid {
 		conv.AgentMode = normalizeConversationAgentMode(agentMode.String)
 	}
-
-	// 尝试多种时间格式解析
-	var err1, err2 error
-	conv.CreatedAt, err1 = time.Parse("2006-01-02 15:04:05.999999999-07:00", createdAt)
-	if err1 != nil {
-		conv.CreatedAt, err1 = time.Parse("2006-01-02 15:04:05", createdAt)
-	}
-	if err1 != nil {
-		conv.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
-	}
-
-	conv.UpdatedAt, err2 = time.Parse("2006-01-02 15:04:05.999999999-07:00", updatedAt)
-	if err2 != nil {
-		conv.UpdatedAt, err2 = time.Parse("2006-01-02 15:04:05", updatedAt)
-	}
-	if err2 != nil {
-		conv.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
-	}
-
+	conv.CreatedAt = parseDBTime(createdAt)
+	conv.UpdatedAt = parseDBTime(updatedAt)
 	conv.Pinned = pinned != 0
 	conv.Archived = archived != 0
 	conv.ArchivedAt = parseNullableDBTime(archivedAt)
+	return &conv, nil
+}
+
+func (db *DB) conversationHeader(id string) (*Conversation, error) {
+	conv, err := scanConversationHeader(db.QueryRow(conversationHeaderSQL, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("对话不存在")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询对话失败: %w", err)
+	}
+	return conv, nil
+}
+
+// GetConversation 获取对话
+func (db *DB) GetConversation(id string) (*Conversation, error) {
+	conv, err := db.conversationHeader(id)
+	if err != nil {
+		return nil, err
+	}
 
 	// 加载消息
 	messages, err := db.GetMessages(id)
@@ -471,61 +464,16 @@ func (db *DB) GetConversation(id string) (*Conversation, error) {
 		}
 	}
 
-	return &conv, nil
+	return conv, nil
 }
 
 // GetConversationLite 获取对话（轻量版）：包含 messages，但不加载 process_details。
 // 用于历史会话快速切换，避免一次性把大体量过程详情灌到前端导致卡顿。
 func (db *DB) GetConversationLite(id string) (*Conversation, error) {
-	var conv Conversation
-	var createdAt, updatedAt string
-	var pinned, archived int
-	var archivedAt sql.NullString
-
-	var projectID sql.NullString
-	var roleName sql.NullString
-	var agentMode sql.NullString
-	err := db.QueryRow(
-		"SELECT id, title, pinned, COALESCE(archived, 0), archived_at, created_at, updated_at, project_id, role_name, agent_mode, COALESCE(agent_profile, '') FROM conversations WHERE id = ?",
-		id,
-	).Scan(&conv.ID, &conv.Title, &pinned, &archived, &archivedAt, &createdAt, &updatedAt, &projectID, &roleName, &agentMode, &conv.AgentProfile)
+	conv, err := db.conversationHeader(id)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("对话不存在")
-		}
-		return nil, fmt.Errorf("查询对话失败: %w", err)
+		return nil, err
 	}
-	if projectID.Valid {
-		conv.ProjectID = strings.TrimSpace(projectID.String)
-	}
-	if roleName.Valid {
-		conv.RoleName = normalizeConversationRoleName(roleName.String)
-	}
-	if agentMode.Valid {
-		conv.AgentMode = normalizeConversationAgentMode(agentMode.String)
-	}
-
-	// 尝试多种时间格式解析
-	var err1, err2 error
-	conv.CreatedAt, err1 = time.Parse("2006-01-02 15:04:05.999999999-07:00", createdAt)
-	if err1 != nil {
-		conv.CreatedAt, err1 = time.Parse("2006-01-02 15:04:05", createdAt)
-	}
-	if err1 != nil {
-		conv.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
-	}
-
-	conv.UpdatedAt, err2 = time.Parse("2006-01-02 15:04:05.999999999-07:00", updatedAt)
-	if err2 != nil {
-		conv.UpdatedAt, err2 = time.Parse("2006-01-02 15:04:05", updatedAt)
-	}
-	if err2 != nil {
-		conv.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
-	}
-
-	conv.Pinned = pinned != 0
-	conv.Archived = archived != 0
-	conv.ArchivedAt = parseNullableDBTime(archivedAt)
 
 	// 加载消息（不加载 process_details / reasoning_content，减少历史会话切换 payload）
 	messages, err := db.GetMessagesLite(id)
@@ -533,7 +481,7 @@ func (db *DB) GetConversationLite(id string) (*Conversation, error) {
 		return nil, fmt.Errorf("加载消息失败: %w", err)
 	}
 	conv.Messages = messages
-	return &conv, nil
+	return conv, nil
 }
 
 const (
@@ -548,39 +496,10 @@ const (
 // 跳过 progress 噪音事件，剥离大体积工具输出、大参数、长思考正文与重复 finalText，
 // 仅保留前端列表与状态标签所需的轻量元数据；完整单条载荷在用户展开时再按需拉取。
 func (db *DB) GetConversationSummary(id string) (*Conversation, error) {
-	var conv Conversation
-	var createdAt, updatedAt string
-	var pinned, archived int
-	var archivedAt sql.NullString
-
-	var projectID sql.NullString
-	var roleName sql.NullString
-	var agentMode sql.NullString
-	err := db.QueryRow(
-		"SELECT id, title, pinned, COALESCE(archived, 0), archived_at, created_at, updated_at, project_id, role_name, agent_mode, COALESCE(agent_profile, '') FROM conversations WHERE id = ?",
-		id,
-	).Scan(&conv.ID, &conv.Title, &pinned, &archived, &archivedAt, &createdAt, &updatedAt, &projectID, &roleName, &agentMode, &conv.AgentProfile)
+	conv, err := db.conversationHeader(id)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("对话不存在")
-		}
-		return nil, fmt.Errorf("查询对话失败: %w", err)
+		return nil, err
 	}
-	if projectID.Valid {
-		conv.ProjectID = strings.TrimSpace(projectID.String)
-	}
-	if roleName.Valid {
-		conv.RoleName = normalizeConversationRoleName(roleName.String)
-	}
-	if agentMode.Valid {
-		conv.AgentMode = normalizeConversationAgentMode(agentMode.String)
-	}
-
-	conv.CreatedAt = parseDBTime(createdAt)
-	conv.UpdatedAt = parseDBTime(updatedAt)
-	conv.Pinned = pinned != 0
-	conv.Archived = archived != 0
-	conv.ArchivedAt = parseNullableDBTime(archivedAt)
 
 	messages, err := db.GetMessages(id)
 	if err != nil {
@@ -615,7 +534,7 @@ func (db *DB) GetConversationSummary(id string) (*Conversation, error) {
 		}
 	}
 
-	return &conv, nil
+	return conv, nil
 }
 
 // GetProcessDetailsByConversationForSummary 获取对话的非 progress 过程详情（按消息分组）。
@@ -1483,73 +1402,54 @@ func (db *DB) UpdateAssistantMessageFinalize(messageID, content string, mcpExecu
 	return nil
 }
 
+const conversationMessagesSQL = `SELECT id, conversation_id, role, content, reasoning_content, mcp_execution_ids,
+    turn_started_at, created_at, updated_at FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid`
+
+// History views can still show a legacy message with malformed optional
+// metadata. An export passes no logger and requires every field to be readable.
+func scanConversationMessage(rows *sql.Rows, warn *zap.Logger) (Message, error) {
+	var msg Message
+	var reasoning, mcpIDsJSON, turnStartedAt, updatedAt sql.NullString
+	var createdAt string
+	if err := rows.Scan(&msg.ID, &msg.ConversationID, &msg.Role, &msg.Content, &reasoning, &mcpIDsJSON, &turnStartedAt, &createdAt, &updatedAt); err != nil {
+		return msg, fmt.Errorf("扫描消息失败: %w", err)
+	}
+	msg.ReasoningContent = reasoning.String
+	msg.CreatedAt = parseDBTime(createdAt)
+	msg.UpdatedAt = parseDBTime(updatedAt.String)
+	if msg.UpdatedAt.IsZero() {
+		msg.UpdatedAt = msg.CreatedAt
+	}
+	if parsed := parseDBTime(turnStartedAt.String); !parsed.IsZero() {
+		msg.TurnStartedAt = &parsed
+	}
+	if mcpIDsJSON.String != "" {
+		if err := json.Unmarshal([]byte(mcpIDsJSON.String), &msg.MCPExecutionIDs); err != nil {
+			if warn == nil {
+				return msg, fmt.Errorf("解析MCP执行ID失败: %w", err)
+			}
+			warn.Warn("解析MCP执行ID失败", zap.Error(err))
+		}
+	}
+	return msg, nil
+}
+
 // GetMessages 获取对话的所有消息
 func (db *DB) GetMessages(conversationID string) ([]Message, error) {
-	rows, err := db.Query(
-		"SELECT id, conversation_id, role, content, reasoning_content, mcp_execution_ids, turn_started_at, created_at, updated_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
-		conversationID,
-	)
+	rows, err := db.Query(conversationMessagesSQL, conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("查询消息失败: %w", err)
 	}
 	defer rows.Close()
-
 	var messages []Message
 	for rows.Next() {
-		var msg Message
-		var reasoning sql.NullString
-		var mcpIDsJSON sql.NullString
-		var turnStartedAt sql.NullString
-		var createdAt string
-		var updatedAt sql.NullString
-
-		if err := rows.Scan(&msg.ID, &msg.ConversationID, &msg.Role, &msg.Content, &reasoning, &mcpIDsJSON, &turnStartedAt, &createdAt, &updatedAt); err != nil {
-			return nil, fmt.Errorf("扫描消息失败: %w", err)
-		}
-		if reasoning.Valid {
-			msg.ReasoningContent = reasoning.String
-		}
-
-		// 尝试多种时间格式解析
-		var err error
-		msg.CreatedAt, err = time.Parse("2006-01-02 15:04:05.999999999-07:00", createdAt)
+		msg, err := scanConversationMessage(rows, db.logger)
 		if err != nil {
-			msg.CreatedAt, err = time.Parse("2006-01-02 15:04:05", createdAt)
+			return nil, err
 		}
-		if err != nil {
-			msg.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
-		}
-
-		// updated_at 兼容老库：字段不存在/为空时回退为 created_at
-		if updatedAt.Valid && strings.TrimSpace(updatedAt.String) != "" {
-			msg.UpdatedAt, err = time.Parse("2006-01-02 15:04:05.999999999-07:00", updatedAt.String)
-			if err != nil {
-				msg.UpdatedAt, err = time.Parse("2006-01-02 15:04:05", updatedAt.String)
-			}
-			if err != nil {
-				msg.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt.String)
-			}
-		}
-		if msg.UpdatedAt.IsZero() {
-			msg.UpdatedAt = msg.CreatedAt
-		}
-		if turnStartedAt.Valid && strings.TrimSpace(turnStartedAt.String) != "" {
-			if parsed := parseDBTime(turnStartedAt.String); !parsed.IsZero() {
-				msg.TurnStartedAt = &parsed
-			}
-		}
-
-		// 解析MCP执行ID
-		if mcpIDsJSON.Valid && mcpIDsJSON.String != "" {
-			if err := json.Unmarshal([]byte(mcpIDsJSON.String), &msg.MCPExecutionIDs); err != nil {
-				db.logger.Warn("解析MCP执行ID失败", zap.Error(err))
-			}
-		}
-
 		messages = append(messages, msg)
 	}
-
-	return messages, nil
+	return messages, rows.Err()
 }
 
 // GetMessagesLite 获取对话消息（不含 reasoning_content），用于历史会话快速切换。

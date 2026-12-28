@@ -7,11 +7,11 @@ import { IconChevronDown, IconDelete, IconDownload, IconEdit, IconFolder, IconPl
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import ConversationGraph from './ConversationGraph';
-import { ErrorBanner, toastError } from '../../components/ui';
-import { useI18n, useT } from '../../lib/i18n';
+import { ErrorBanner } from '../../components/ui';
+import { useT } from '../../lib/i18n';
 import { formatProjectOptionLabel } from '../../lib/project-options';
 import { formatDateTime } from '../../lib/format';
-import { downloadConversationMarkdown } from './conversation-markdown';
+import { useConversationDownload } from './conversation-markdown';
 import { FINAL_TASK_STATUSES } from './ActiveTasksBar';
 
 const { Text } = Typography;
@@ -49,22 +49,15 @@ function ConversationRow({
     const navigate = useNavigate();
     const { hasPermission } = useAuth();
     const [graphOpen, setGraphOpen] = useState(false);
-    const { t, lang } = useI18n();
+    const t = useT();
     const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
-    const [downloading, setDownloading] = useState(false);
+    const { downloading, download } = useConversationDownload(item.id);
     const title = String(item.title || t('chat.untitled', null, '未命名对话'));
-    const downloadLabel = t('contextMenu.downloadMarkdown', null, '下载 Markdown');
+    const downloadLabel = t('contextMenu.downloadConversation', null, '下载对话');
 
-    async function download(includeToolDetails) {
+    function downloadFromMenu(format) {
         setDownloadMenuOpen(false);
-        setDownloading(true);
-        try {
-            await downloadConversationMarkdown(item.id, includeToolDetails, lang);
-        } catch (error) {
-            toastError(error, t('chat.downloadConversationFailed', null, '下载对话失败'));
-        } finally {
-            setDownloading(false);
-        }
+        download(format);
     }
     return (
         <div className={`chat-conv-item ${active ? 'is-active' : ''}`}>
@@ -172,8 +165,9 @@ function ConversationRow({
                                         }
                                     }] : []),
                                     { node: 'title', name: downloadLabel },
-                                    { node: 'item', name: t('contextMenu.downloadMarkdownSummary', null, '简版'), onClick: () => download(false) },
-                                    { node: 'item', name: t('contextMenu.downloadMarkdownFull', null, '完整版'), onClick: () => download(true) }
+                                    { node: 'item', name: t('contextMenu.downloadMarkdownSummary', null, '简版 Markdown'), onClick: () => downloadFromMenu('summary') },
+                                    { node: 'item', name: t('contextMenu.downloadMarkdownFull', null, '完整版 Markdown'), onClick: () => downloadFromMenu('md') },
+                                    { node: 'item', name: t('contextMenu.downloadConversationJson', null, '完整版 JSON'), onClick: () => downloadFromMenu('json') }
                                 ]}
                             >
                                 <Button size="small" theme="borderless" aria-label={downloadLabel} title={downloadLabel}

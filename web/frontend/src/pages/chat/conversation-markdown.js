@@ -1,10 +1,13 @@
+import { useState } from 'react';
+import { toastError } from '../../components/ui';
+import { useI18n } from '../../lib/i18n';
 import { formatDateTime } from '../../lib/format';
-import { api } from '../../lib/http';
+import { api, downloadFile } from '../../lib/http';
 import { saveMarkdownFile } from '../../lib/save-markdown';
 
 const ROLE_LABELS = { user: 'User', assistant: 'Assistant', system: 'System' };
 
-function formatMarkdown(conversation, includeToolDetails, locale) {
+function formatSummary(conversation, locale) {
     // Older histories contain an internal continuation prompt, already represented in the timeline.
     const messages = (conversation.messages || []).filter(message =>
         !(message.role === 'user' && message.content?.trimStart().startsWith('【用户补充 / 中断后继续】'))
@@ -31,9 +34,6 @@ function formatMarkdown(conversation, includeToolDetails, locale) {
                 const when = date ? ` ${formatDateTime(date, locale)}` : '';
                 const description = detail.message ? `: ${detail.message}` : '';
                 lines.push(`- \`${type}\`${when}${description}`);
-                if (includeToolDetails && detail.data && (type === 'tool_call' || type === 'tool_result')) {
-                    lines.push('', '```json', JSON.stringify(detail.data, null, 2), '```', '');
-                }
             }
             lines.push('');
         }
@@ -43,11 +43,32 @@ function formatMarkdown(conversation, includeToolDetails, locale) {
     return lines.join('\n');
 }
 
-export async function downloadConversationMarkdown(id, includeToolDetails, locale) {
-    // Both legacy formats include event messages. The on-screen summary can omit or truncate them.
+async function downloadSummary(id, locale) {
+    // The legacy summary includes event messages omitted or truncated on screen.
     const conversation = await api.get(`/conversations/${encodeURIComponent(id)}`, { include_process_details: 1 }, { timeout: 120000 });
     if (conversation?.id !== id) throw new Error();
     const title = conversation.title?.trim().replace(/[\\/:*?"<>|\s]/g, '_').slice(0, 60) || 'conversation';
-    const filename = `${title}_${id.slice(0, 8)}_${includeToolDetails ? 'full' : 'summary'}.md`;
-    saveMarkdownFile(filename, formatMarkdown(conversation, includeToolDetails, locale));
+    const filename = `${title}_${id.slice(0, 8)}_summary.md`;
+    saveMarkdownFile(filename, formatSummary(conversation, locale));
+}
+
+// Use the same full export for the header and the selected sidebar row.
+export function useConversationDownload(id) {
+    const { t, lang } = useI18n();
+    const [downloading, setDownloading] = useState(false);
+
+    async function download(format) {
+        if (!id || downloading) return;
+        setDownloading(true);
+        try {
+            if (format === 'summary') await downloadSummary(id, lang);
+            else await downloadFile(`/conversations/${encodeURIComponent(id)}/export`, { query: { format } });
+        } catch (error) {
+            toastError(error, t('chat.downloadConversationFailed', null, '下载对话失败'));
+        } finally {
+            setDownloading(false);
+        }
+    }
+
+    return { downloading, download };
 }

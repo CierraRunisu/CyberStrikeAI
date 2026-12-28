@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Button, SideSheet, Space, Tag, Typography } from '@douyinfe/semi-ui';
-import { IconArticle, IconFolder, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
+import { IconArticle, IconDownload, IconFolder, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
+import { useConversationDownload } from './conversation-markdown';
 import { EvidencePanel } from '../evidence';
 
-const { Text, Title } = Typography;
+const { Title } = Typography;
 
 const MODE_TAG = {
     single: { key: 'chat.agentModePiSingle', label: '单代理', color: 'blue' },
@@ -21,6 +22,8 @@ export default function ChatHeader({
     const t = useT();
     const { hasPermission } = useAuth();
     const [evidenceOpen, setEvidenceOpen] = useState(false);
+    const { downloading, download } = useConversationDownload(conversationId);
+    const exportLabel = t('chat.exportConversation', null, '导出全过程');
     const modeTag = MODE_TAG[mode] || MODE_TAG.single;
     const title = conversation?.title || t('chat.newChat', null, '新对话');
 
@@ -88,6 +91,19 @@ export default function ChatHeader({
                         onClick={() => setEvidenceOpen(true)}
                     >
                         {t('evidence.conversationDrawerBtn', null, '会话证据')}
+                    </Button>
+                )}
+                {conversationId && (
+                    <Button
+                        theme="borderless"
+                        type="tertiary"
+                        icon={<IconDownload aria-hidden="true" />}
+                        loading={downloading}
+                        aria-label={exportLabel}
+                        title={t('chat.exportConversationHint', null, '下载包含全部消息和过程详情的 Markdown 文件')}
+                        onClick={() => download('md')}
+                    >
+                        {!narrow && exportLabel}
                     </Button>
                 )}
                 {conversationId && (
