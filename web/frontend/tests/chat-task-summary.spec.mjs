@@ -21,6 +21,71 @@ function completedConversation(text = summary) {
     return { ...CONVERSATION, messages: [CONVERSATION.messages[0], { ...CONVERSATION.messages[1], content: text, processDetails: processDetails(text) }] };
 }
 
+async function simulateUnsupportedDvh(page) {
+    // Reparse the shell stylesheet as a browser that rejects the dynamic viewport unit.
+    await page.locator('style[data-vite-dev-id$="/src/styles/app.css"]').evaluate(style => {
+        style.textContent = style.textContent.replaceAll('dvh', 'unsupportedunit');
+    });
+}
+
+test('long conversations scroll inside the message pane when dvh is unsupported', async ({ page, mockApi }) => {
+    mockApi.respond('GET', `/api/conversations/${CONVERSATION.id}`, { json: completedConversation() });
+    await page.goto(`/static/app/#/chat?conversation=${CONVERSATION.id}`);
+    const main = await ready(page);
+    await expect(main.locator('[data-chat-summary]')).toBeVisible();
+    await simulateUnsupportedDvh(page);
+    for (const viewport of [{ width: 2048, height: 1020 }, { width: 1366, height: 675 }]) {
+        await page.setViewportSize(viewport);
+        const messages = main.locator('.chat-messages');
+        const layout = await messages.evaluate(el => {
+            el.scrollTop = 300;
+            return {
+                pageHeight: document.scrollingElement.scrollHeight,
+                pageWidth: document.scrollingElement.scrollWidth,
+                messageScroll: el.scrollTop
+            };
+        });
+        expect(layout).toEqual({ pageHeight: viewport.height, pageWidth: viewport.width, messageScroll: 300 });
+        await expect(page.locator('.cs-nav-footer')).toBeInViewport({ ratio: 1 });
+        await expect(main.locator('.chat-sidebar-head')).toBeInViewport({ ratio: 1 });
+        await expect(main.locator('.chat-composer-box')).toBeInViewport({ ratio: 1 });
+    }
+});
+
+test('growing replies keep the page and composer stationary without dvh', async ({ page, mockApi }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1366, height: 675 });
+    const path = `/api/conversations/${CONVERSATION.id}`;
+    mockApi.respond('GET', '/api/agent-loop/tasks', {
+        json: { tasks: [{ conversationId: CONVERSATION.id, status: 'running' }] }
+    });
+    mockApi.respond('GET', path, { json: CONVERSATION });
+    await page.goto(`/static/app/#/chat?conversation=${CONVERSATION.id}`);
+    const main = await ready(page);
+    await expect(main.locator('.chat-active-task.is-current')).toBeVisible();
+    await expect(main.locator('[data-chat-summary]')).toBeVisible();
+    await simulateUnsupportedDvh(page);
+    const composer = main.locator('.chat-composer-box');
+    const messages = main.locator('.chat-messages');
+    const initialBox = await composer.boundingBox();
+    let previousHeight = await messages.evaluate(el => el.scrollHeight);
+
+    for (const count of [20, 80, 200]) {
+        const content = Array.from({ length: count }, (_, i) => `示例段落 ${i + 1}`).join('\n\n');
+        const reply = { ...CONVERSATION.messages[1], content };
+        mockApi.respond('GET', path, { json: { ...CONVERSATION, messages: [CONVERSATION.messages[0], reply] } });
+        await page.clock.fastForward(4000);
+        await expect(messages.getByText(`示例段落 ${count}`, { exact: true })).toBeVisible();
+        const height = await messages.evaluate(el => el.scrollHeight);
+        expect(height).toBeGreaterThan(previousHeight);
+        previousHeight = height;
+        expect(await page.evaluate(() => [window.scrollY, document.scrollingElement.scrollHeight])).toEqual([0, 675]);
+        expect(await composer.boundingBox()).toEqual(initialBox);
+        await expect(composer).toBeInViewport({ ratio: 1 });
+    }
+    expect(mockApi.writes()).toEqual([]);
+});
+
 for (const [width, colorScheme] of [[1440, 'light'], [390, 'dark']]) {
     test(`history opens at the expanded summary after 24 iterations at ${width}px`, async ({ page, mockApi }) => {
         await page.setViewportSize({ width, height: 900 });
