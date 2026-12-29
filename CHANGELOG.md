@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29 · v1.9.0 三环数据飞轮、项目知识库联动、交互式终端/C2 升级、完整对话导出及 LunaFox ASM 接入
+
+- **三环数据飞轮（Data Flywheel）与知识/技能演进闭环**：新增覆盖 Loop A（从经审定漏洞、深度测评与对话中按回执门禁提炼正/负向经验，沉淀为 6 层脱敏知识卡增量向量索引与带版本回滚及贝叶斯检索效用评分的 Agent Skills `SKILL.md`）、Loop C（零 PII 目标技术栈/WAF 指纹识别、工具实测结果遥测，以及覆盖普通对话、多代理、Pi 工具指引与深度测评规划器的 `CSAI_DATA` 战术路由）和 Loop B（Pi `session.jsonl` 优胜分支轨迹归并、OpenAI/ShareGPT SFT 与三源 DPO JSONL 导出及零联网 Mock 离线回放基准）的三环数据飞轮；同步新增 `flywheel:read` / `flywheel:write` RBAC 权限、4 标签页 Semi Design 工作台、上下文触发入口与四语种国际化词条。
+- **项目知识库联动、150k+ 文件分页与 AI 台账/范围视图（#29, #31, #33）**：支持将共享知识库目录与置顶文档绑定至项目并安全注入 AI 上下文；重构知识库条目为服务端分页并优化前端大目录渲染以支撑 150k+ 文件规模；支持对话归档与 AI 项目台账自动提取；项目详情页新增只读授权范围标签页（展示 `scope_json` 目标、排除项与备注），深度测评与项目凭据库目标范围支持资产/登录入口多选以及中英文分号、逗号、换行分隔。
+- **交互式 xterm Shell、C2 会话体验恢复与设置页 WebSocket PTY 终端**：引入共享 `XtermShell`（`xterm.js` + `FitAddon`），在 C2 会话与 WebShell 中提供行内提示符、Readline 编辑、多行粘贴排队及按会话持久化的缓冲/历史记录；恢复 C2 会话头部元信息卡片（OS 徽章、一键复制会话 ID/IP、PID、实时心跳）、批量勾选删除、Sleep 预设、植入体文件上传、SSE 实时更新与任务创建会话下拉选择器；系统设置页恢复多标签页 WebSocket PTY 终端（`/api/terminal/ws`，带 `terminal:execute` 权限校验与窗口尺寸同步）。
+- **完整对话过程一键导出与压缩响应修复（#32）**：新增 `GET /api/conversations/:id/export`（复用会话访问控制，支持时间序 Markdown 与原始 `?format=json` 一致快照导出，覆盖消息、思考链/规划/工具调用与回执、漏洞复测元数据）及聊天顶部一键导出按钮；将 `gzipResponseWriter` 压缩决策延后至首次写入以修复 `c.DataFromReader` / `c.Data` 残留未压缩 `Content-Length` 导致的导出截断问题（Thanks @mikenguyendev for #32）。
+- **LunaFox ASM 平台接入、自签 HTTPS 外部 MCP 与模型渠道定制（#26, #30）**：ASM 模块新增 LunaFox 平台对接与自签 HTTPS 外部 MCP 证书兼容；支持编辑模型通道自定义 HTTP Headers（掩码值按通道隔离保存、支持草稿态连通探针）与 OpenCode Go 会话处理；模型连通性探针统一请求非流式响应（`stream: false`），修复工具 YAML 按声明名称定位保存并在 `config.yaml` 写入失败时回滚内存态工具开关（Thanks @ariabackdev for #26）。
+- **数据访问层模块化重构、流式连接韧性与导航交互加固**：模块化拆分对话历史与管理类数据访问层（共享对话归档规则、统一审计读取、用量统计窗口、权限感知视图及存储策略发布前校验与部分失败恢复）；加固活跃对话 SSE 断线自动重连（`GET /api/agent-loop/task-events`）与结束竞态防护、兼容网关瞬态过载重试与空 `finish_reason`/`tool_calls` 容错，提升 Pi HTTP 流超时至 240s（`CYBERSTRIKE_PI_HTTP_TIMEOUT_MS` 可配）并支持热进程池 Worker 崩溃自愈；修复桌面与移动端通知/语言/主题/账户弹窗重复点击切换与折叠侧栏可达性。
+
 ## 2026-12-21 · v1.8.6 多编排配置、Pi 1.10 与容灾切换、全站多语言闭环、深度测评防死锁及双通道更新
 
 - **多编排配置（Orchestrator Profiles）、子代理白名单分组与智能体管理修复（#25, #27）**：主代理支持定义多套可选 `kind: orchestrator` 编排配置，可声明 `mode`（`deep` / `plan_execute` / `supervisor`）、`subagents` 子代理白名单与各模式 `default`（固定 `orchestrator*.md` 保持向后兼容默认行为）；白名单在运行时强制生效，打通对话（`agentProfile`）、项目默认（`default_agent_profile`）、批量队列、工作流节点与 `GET /api/multi-agent/profiles`；修复智能体管理页编辑已有 Markdown 文件（`PUT` 原文件名保留元数据）、`plan_execute`/`supervisor` 类型保存，并隔离单个解析失败或重复定义文件不再导致全局多代理不可用（Thanks @keithdrone for #27）。
