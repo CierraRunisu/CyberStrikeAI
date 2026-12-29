@@ -915,6 +915,7 @@ export default function Page() {
                         conversationId={conversationId}
                         messages={detail.messages}
                         live={live}
+                        backgroundRunning={backgroundRunning}
                         loading={detail.loading || Boolean(conversationId && !detail.conversation && !detail.error)}
                         error={detail.error}
                         onRetry={retryDetail}

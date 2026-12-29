@@ -10,30 +10,44 @@
 .project-lineage-layout .project-graph-side { margin-top: 8px; width: 100%; max-height: 380px; overflow: auto; }
 
 .dag-viewport {
-    position: relative; isolation: isolate; direction: ltr; min-width: 0; height: clamp(360px, 54svh, 600px);
-    overflow: clip; touch-action: none; user-select: none; cursor: grab; border: 1px solid var(--semi-color-border); border-radius: 9px;
-    background: radial-gradient(circle, color-mix(in srgb, var(--semi-color-text-2) 22%, transparent) 1px, transparent 1px) 0 0 / 18px 18px, var(--semi-color-bg-0);
+    position: relative; isolation: isolate; direction: ltr; min-width: 0; height: clamp(360px, calc(54 * var(--cs-svh, 1vh)), 600px);
+    overflow: hidden; overflow: clip; touch-action: none; user-select: none; cursor: grab; border: 1px solid var(--semi-color-border); border-radius: 9px;
+    background: var(--semi-color-bg-0);
 }
 .dag-viewport:active { cursor: grabbing; }
 .dag-world { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
-.dag-wires { position: absolute; inset: 0 auto auto 0; overflow: visible; pointer-events: none; color: color-mix(in srgb,var(--semi-color-primary) 28%,var(--semi-color-text-2)); }
-.dag-wires g[data-tone=evidence] { color: color-mix(in srgb,var(--semi-color-success) 58%,var(--semi-color-text-2)); }
-.dag-wires g[data-tone=result] { color: color-mix(in srgb,var(--semi-color-danger) 58%,var(--semi-color-text-2)); }
-.dag-wires g[data-tone=reference] { color: color-mix(in srgb,var(--semi-color-tertiary) 55%,var(--semi-color-primary)); }
+.dag-wires { position: absolute; inset: 0 auto auto 0; overflow: visible; pointer-events: none; color: var(--semi-color-text-2); }
+.dag-wires g[data-tone=evidence] { color: var(--semi-color-success); }
+.dag-wires g[data-tone=result] { color: var(--semi-color-danger); }
+.dag-wires g[data-tone=reference] { color: var(--semi-color-primary); }
 .dag-wires g[data-related=true] { color: var(--semi-color-primary); }
 .dag-wires text { fill: var(--semi-color-text-1); font-size: 12px; font-weight: 500; stroke: var(--semi-color-bg-0); stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
 .lineage-node {
     position: absolute; display: flex; flex-direction: column; gap: 5px; justify-content: center; padding: 10px 14px; box-sizing: border-box;
-    border: 1px solid color-mix(in srgb,var(--graph-node-color) 30%,var(--semi-color-border)); border-radius: 10px;
+    border: 1px solid var(--semi-color-border); border-radius: 10px;
     background: var(--semi-color-bg-1); color: var(--semi-color-text-0); text-align: start; font: inherit; cursor: pointer;
-    box-shadow: 0 1px 4px color-mix(in srgb,var(--semi-color-text-0) 10%,transparent);
+    box-shadow: 0 1px 4px rgba(25, 36, 56, .08);
 }
 .lineage-node[data-anchor=true] { border-color: var(--graph-node-color); box-shadow: 0 0 0 1px var(--graph-node-color); }
-.lineage-node:hover, .lineage-node[aria-pressed=true] { border-color: var(--semi-color-primary); background: color-mix(in srgb,var(--semi-color-primary) 5%,var(--semi-color-bg-1)); }
+.lineage-node:hover, .lineage-node[aria-pressed=true] { border-color: var(--semi-color-primary); background: var(--semi-color-primary-light-default); }
 .lineage-node:focus-visible, .dag-controls button:focus-visible { outline: 2px solid var(--semi-color-primary); outline-offset: 2px; }
 .dag-node-head { display: flex; width: 100%; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--semi-color-text-1); }
 .dag-node-head .graph-node-icon { width: 22px; height: 22px; }
-.dag-verdict { margin-inline-start: auto; color: color-mix(in srgb,var(--graph-node-color) 75%,var(--semi-color-text-0)); text-align: end; font-size: 11px; line-height: 1.25; }
+.dag-verdict { margin-inline-start: auto; color: var(--graph-node-color, var(--semi-color-text-1)); text-align: end; font-size: 11px; line-height: 1.25; }
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+    .dag-viewport { background: radial-gradient(circle, color-mix(in srgb, var(--semi-color-text-2) 22%, transparent) 1px, transparent 1px) 0 0 / 18px 18px, var(--semi-color-bg-0); }
+    .dag-wires { color: color-mix(in srgb, var(--semi-color-primary) 28%, var(--semi-color-text-2)); }
+    .dag-wires g[data-tone=evidence] { color: color-mix(in srgb, var(--semi-color-success) 58%, var(--semi-color-text-2)); }
+    .dag-wires g[data-tone=result] { color: color-mix(in srgb, var(--semi-color-danger) 58%, var(--semi-color-text-2)); }
+    .dag-wires g[data-tone=reference] { color: color-mix(in srgb, var(--semi-color-tertiary) 55%, var(--semi-color-primary)); }
+    .lineage-node {
+        border-color: color-mix(in srgb, var(--graph-node-color) 30%, var(--semi-color-border));
+        box-shadow: 0 1px 4px color-mix(in srgb, var(--semi-color-text-0) 10%, transparent);
+    }
+    .lineage-node[data-anchor=true] { border-color: var(--graph-node-color); box-shadow: 0 0 0 1px var(--graph-node-color); }
+    .lineage-node:hover, .lineage-node[aria-pressed=true] { border-color: var(--semi-color-primary); background: color-mix(in srgb, var(--semi-color-primary) 5%, var(--semi-color-bg-1)); }
+    .dag-verdict { color: color-mix(in srgb, var(--graph-node-color) 75%, var(--semi-color-text-0)); }
+}
 .dag-node-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 15px; font-weight: 550; line-height: 1.35; }
 .dag-controls { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: calc(100% - 20px);
     padding: 3px; border: 1px solid var(--semi-color-border); border-radius: 7px; background: var(--semi-color-bg-1); cursor: default; }

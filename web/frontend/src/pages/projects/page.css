@@ -232,7 +232,7 @@
     border-bottom: 1px solid var(--semi-color-border);
 }
 .project-graph-search-list, .project-graph-neighbors { list-style: none; margin: 0; padding: 0; }
-.project-graph-search-list { max-height: min(280px, 40svh); overflow: auto; }
+.project-graph-search-list { max-height: min(280px, calc(40 * var(--cs-svh, 1vh))); overflow: auto; }
 .project-graph-search-hit {
     display: grid;
     gap: 4px;
@@ -262,7 +262,7 @@
     flex-wrap: wrap;
     gap: 12px;
     align-items: stretch;
-    --project-graph-height: clamp(360px, 55svh, 680px);
+    --project-graph-height: clamp(360px, calc(55 * var(--cs-svh, 1vh)), 680px);
 }
 .project-graph-layout.is-compact { --project-graph-height: 320px; }
 .project-graph-viewport { flex: 999 1 470px; min-width: 0; }
@@ -272,10 +272,15 @@
     height: var(--project-graph-height);
     border: 1px solid var(--semi-color-border);
     border-radius: var(--cs-radius, 10px);
-    background:
-        radial-gradient(circle, color-mix(in srgb, var(--semi-color-text-2) 19%, transparent) .8px, transparent 1px) 0 0 / 20px 20px,
-        color-mix(in srgb, var(--semi-color-bg-1) 96%, #537cba);
+    background: var(--semi-color-bg-2);
     overflow: hidden;
+}
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+    .project-graph-canvas-wrap {
+        background:
+            radial-gradient(circle, color-mix(in srgb, var(--semi-color-text-2) 19%, transparent) .8px, transparent 1px) 0 0 / 20px 20px,
+            color-mix(in srgb, var(--semi-color-bg-1) 96%, #537cba);
+    }
 }
 .project-graph-canvas { width: 100%; height: 100%; cursor: grab; }
 .project-graph-canvas:active { cursor: grabbing; }
@@ -378,7 +383,7 @@
 
 @media (max-width: 600px) {
     .project-graph-search { flex-basis: 165px; min-width: min(125px, 100%); max-width: none; }
-    .project-graph-layout { --project-graph-height: clamp(320px, 48svh, 440px); }
+    .project-graph-layout { --project-graph-height: clamp(320px, calc(48 * var(--cs-svh, 1vh)), 440px); }
     .project-graph-layout.is-compact { --project-graph-height: 260px; }
 }
 

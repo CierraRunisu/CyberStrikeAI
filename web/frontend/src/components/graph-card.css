@@ -23,10 +23,10 @@
 }
 .graph-node:hover, .graph-node:focus-visible, .graph-node[aria-pressed="true"] {
     border-color: var(--graph-node-color);
-    background: color-mix(in srgb, var(--graph-node-color) 5%, var(--semi-color-bg-1));
+    background: var(--semi-color-bg-2);
 }
 .graph-node[aria-pressed="true"] {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--graph-node-color) 19%, transparent), 0 3px 9px rgba(20, 31, 53, .13);
+    box-shadow: 0 0 0 1px var(--graph-node-color), 0 3px 9px rgba(20, 31, 53, .13);
 }
 .graph-node-content {
     display: flex;
@@ -68,8 +68,8 @@
     width: 16px;
     height: 16px;
     border-radius: 5px;
-    color: color-mix(in srgb, var(--graph-node-color) 75%, var(--semi-color-text-0));
-    background: color-mix(in srgb, var(--graph-node-color) 13%, var(--semi-color-bg-1));
+    color: var(--graph-node-color);
+    background: var(--semi-color-fill-0);
 }
 .graph-node-title, .graph-node-keyline {
     display: block;
@@ -81,8 +81,24 @@
 }
 .graph-node--detail { font-size: calc(15px * var(--graph-node-text-scale)); }
 .graph-node:where([data-root="true"]) {
-    border-color: color-mix(in srgb, var(--graph-node-color) 31%, var(--semi-color-border));
-    background: color-mix(in srgb, var(--graph-node-color) 5%, var(--semi-color-bg-1));
+    border-color: var(--graph-node-color);
+    background: var(--semi-color-bg-2);
+}
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+    .graph-node:hover, .graph-node:focus-visible, .graph-node[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--graph-node-color) 5%, var(--semi-color-bg-1));
+    }
+    .graph-node[aria-pressed="true"] {
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--graph-node-color) 19%, transparent), 0 3px 9px rgba(20, 31, 53, .13);
+    }
+    .graph-node-icon {
+        color: color-mix(in srgb, var(--graph-node-color) 75%, var(--semi-color-text-0));
+        background: color-mix(in srgb, var(--graph-node-color) 13%, var(--semi-color-bg-1));
+    }
+    .graph-node:where([data-root="true"]) {
+        border-color: color-mix(in srgb, var(--graph-node-color) 31%, var(--semi-color-border));
+        background: color-mix(in srgb, var(--graph-node-color) 5%, var(--semi-color-bg-1));
+    }
 }
 .graph-node[data-boundary="true"] { border-style: dashed; }
 .graph-node--detail .graph-node-content {

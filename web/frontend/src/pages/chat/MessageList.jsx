@@ -136,6 +136,7 @@ export default function MessageList({
     conversationId,
     messages,
     live,
+    backgroundRunning = false,
     loading,
     error,
     onRetry,
@@ -160,7 +161,7 @@ export default function MessageList({
     const historySignature = `${list.length}:${lastMessage?.id || ''}:${lastContentSig}:${lastMessage?.processDetails?.length || 0}`;
     const summaryKey = live
         ? (live.status !== 'streaming' && live.text.trim() ? `live:${conversationId}:${live.messageId || live.id}:${textFingerprint(live.text)}` : '')
-        : (!loading && lastMessage?.role === 'assistant' && String(lastMessage.content || '').trim() ? `history:${conversationId}:${lastMessage.id}:${lastContentSig}` : '');
+        : (!loading && !backgroundRunning && lastMessage?.role === 'assistant' && String(lastMessage.content || '').trim() ? `history:${conversationId}:${lastMessage.id}:${lastContentSig}` : '');
     const signature = useMemo(() => {
         if (!live) return historySignature;
         const blockSig = live.blocks.map(block => `${block.kind}:${block.id}:${block.text ? block.text.length : 0}:${block.status || ''}`).join('|');

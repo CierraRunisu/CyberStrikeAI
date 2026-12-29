@@ -384,7 +384,7 @@
 }
 
 .assessment-graph-layout {
-    --assessment-graph-height: clamp(480px, 66svh, 720px);
+    --assessment-graph-height: clamp(480px, calc(66 * var(--cs-svh, 1vh)), 720px);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
@@ -401,9 +401,14 @@
     overflow: hidden;
     border: 1px solid var(--semi-color-border);
     border-radius: var(--semi-border-radius-medium);
-    background:
-        radial-gradient(circle, color-mix(in srgb, var(--semi-color-text-2) 17%, transparent) .8px, transparent 1px) 0 0 / 20px 20px,
-        color-mix(in srgb, var(--semi-color-bg-1) 96%, #537cba);
+    background: var(--semi-color-bg-2);
+}
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+    .assessment-graph-viewport {
+        background:
+            radial-gradient(circle, color-mix(in srgb, var(--semi-color-text-2) 17%, transparent) .8px, transparent 1px) 0 0 / 20px 20px,
+            color-mix(in srgb, var(--semi-color-bg-1) 96%, #537cba);
+    }
 }
 
 .assessment-graph-canvas { position: absolute; inset: 0; direction: ltr; }
@@ -496,7 +501,7 @@
     }
 
     .assessment-graph-layout {
-        --assessment-graph-height: clamp(390px, 58svh, 500px);
+        --assessment-graph-height: clamp(390px, calc(58 * var(--cs-svh, 1vh)), 500px);
     }
 }
 
