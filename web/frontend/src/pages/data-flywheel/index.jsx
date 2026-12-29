@@ -938,7 +938,21 @@ export default function DataFlywheelPage() {
                                     dataSource={Array.isArray(evalCases.data?.items) ? evalCases.data.items : []}
                                     onRefresh={evalCases.reload}
                                     columns={[
-                                        { title: t('flywheel.colTitle', null, '用例标题'), dataIndex: 'title' },
+                                        {
+                                            title: t('flywheel.colTitle', null, '用例标题'),
+                                            dataIndex: 'title',
+                                            render: (val, rec) => {
+                                                const cp = safeParseJSON(rec.ladder_checkpoints_json, null);
+                                                return (
+                                                    <Space spacing={6}>
+                                                        <span>{val}</span>
+                                                        {cp?.source_tier_reached ? (
+                                                            <Tag size="small" color="cyan">{cp.source_tier_reached}</Tag>
+                                                        ) : null}
+                                                    </Space>
+                                                );
+                                            }
+                                        },
                                         { title: t('flywheel.colCategory', null, '分类'), dataIndex: 'vulnerability_type', width: 125 },
                                         {
                                             title: t('flywheel.colExpected', null, '标准答案'),
@@ -1028,6 +1042,12 @@ export default function DataFlywheelPage() {
                                             dataIndex: 'fp_rejection_rate',
                                             width: 90,
                                             render: v => <strong>{pct(v)}</strong>
+                                        },
+                                        {
+                                            title: t('flywheel.colCapabilityScore'),
+                                            dataIndex: 'avg_capability_score',
+                                            width: 95,
+                                            render: v => <strong>{`${Number(v || 0).toFixed(1)}`}</strong>
                                         },
                                         {
                                             title: 'Avg Token',
@@ -1236,6 +1256,25 @@ export default function DataFlywheelPage() {
                                 {
                                     label: t('flywheel.avgTurnsTokens', null, '平均轮次 / 平均 Token'),
                                     value: `${selectedEvalRun.avg_turns} / ${formatNumber(Math.round(selectedEvalRun.avg_tokens || 0))} Tokens`
+                                },
+                                {
+                                    label: t('flywheel.colCapabilityScore'),
+                                    value: `${Number(selectedEvalRun.avg_capability_score || 0).toFixed(1)} / 100`
+                                },
+                                {
+                                    label: t('flywheel.tierDistribution'),
+                                    value: (() => {
+                                        const dist = safeParseJSON(selectedEvalRun.tier_distribution_json, {});
+                                        return (
+                                            <Space spacing={6} wrap>
+                                                {['T1', 'T2', 'T3', 'T4', 'T5', 'T0'].map(tier => (
+                                                    <Tag key={tier} size="small" color={Number(dist?.[tier]) > 0 ? 'cyan' : 'grey'}>
+                                                        {`${tier}: ${Number(dist?.[tier] || 0)}`}
+                                                    </Tag>
+                                                ))}
+                                            </Space>
+                                        );
+                                    })()
                                 }
                             ]}
                         />
@@ -1243,10 +1282,20 @@ export default function DataFlywheelPage() {
                             rowKey="case_id"
                             size="small"
                             pagination={false}
-                            scroll={{ x: 540 }}
+                            scroll={{ x: 640 }}
                             dataSource={Array.isArray(selectedRunDetails) ? selectedRunDetails : []}
                             columns={[
                                 { title: t('flywheel.colTitle', null, '用例'), dataIndex: 'title' },
+                                {
+                                    title: t('flywheel.colTierReached'),
+                                    dataIndex: 'tier_reached',
+                                    width: 105,
+                                    render: (tier, rec) => (
+                                        <Tag size="small" color={tier === 'T1' ? 'green' : tier === 'T2' ? 'cyan' : 'amber'}>
+                                            {`${tier || 'T0'} (${Number(rec.capability_score || 0).toFixed(0)})`}
+                                        </Tag>
+                                    )
+                                },
                                 { title: t('flywheel.colExpected', null, '标准答案'), dataIndex: 'expected_verdict', width: 100 },
                                 { title: t('flywheel.colPredicted', null, '模型判定'), dataIndex: 'predicted_verdict', width: 100 },
                                 {

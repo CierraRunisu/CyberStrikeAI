@@ -12,6 +12,7 @@ import (
 	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/egressgw"
 	"cyberstrike-ai/internal/evidence"
 	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/project"
@@ -27,6 +28,7 @@ type OperationsHandler struct {
 	Store       *evidence.Store
 	Research    *webresearch.Service
 	Governor    *project.NoiseGovernor
+	Egress      *egressgw.Gateway
 	ExternalMCP *mcp.ExternalMCPManager
 	DB          *database.DB
 	Config      *ConfigHandler
@@ -63,12 +65,30 @@ func (h *ConfigHandler) InitOperations(db *database.DB) error {
 			return ops.resolveNoiseProfile(ctx)
 		},
 	}
+	egw := egressgw.New(egressgw.Options{
+		DB:               db,
+		Evidence:         store,
+		Governor:         gov,
+		AllowPrivateHTTP: func() bool { return store.Config().AllowPrivateHTTP },
+		NoiseResolver: func(ctx context.Context, b egressgw.ScopeBinding) string {
+			c := evidence.WithIdentity(ctx, evidence.Identity{
+				OwnerID:        b.OwnerUserID,
+				ProjectID:      b.ProjectID,
+				ConversationID: b.ConversationID,
+			})
+			return ops.resolveNoiseProfile(c)
+		},
+	})
+	egressgw.SetDefault(egw)
+	ops.Egress = egw
+
 	base := h.config.Agent.WorkspaceRootDir
 	if base == "" {
 		base = "tmp/workspace"
 	}
 	base, _ = filepath.Abs(base)
 	sb := sandbox.New(base, func() config.SandboxConfig { return store.Config().Sandbox }, db.DBPath())
+	sb.SetEgressBinder(egw)
 	reconcileCtx, stopReconcile := context.WithTimeout(context.Background(), 15*time.Second)
 	defer stopReconcile()
 	if err := sb.Reconcile(reconcileCtx); err != nil {

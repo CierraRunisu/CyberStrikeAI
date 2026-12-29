@@ -1,6 +1,7 @@
 /** 意图（步骤）队列：服务端分页、状态筛选与单条意图详情。 */
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Select, Space, Tag, Typography } from '@douyinfe/semi-ui';
+import { IconTerminal } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
@@ -19,7 +20,7 @@ const STATUS_ORDER = [
     'uncertain', 'cleanup_unconfirmed', 'interrupted', 'retired', 'reconciled'
 ];
 
-export default function IntentsTab({ id, reloadToken, status, onStatusChange, onChanged, archived, taskStatus, revision, steps = [], canExecute = false }) {
+export default function IntentsTab({ id, reloadToken, status, onStatusChange, onChanged, archived, taskStatus, revision, steps = [], canExecute = false, onOpenTerminal }) {
     const t = useT();
     const { hasPermission } = useAuth();
     const canWrite = hasPermission(PERM_WRITE);
@@ -242,6 +243,17 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
             >
                 {selectedEnriched ? (
                     <div className="assessment-drawer">
+                        {selectedEnriched.conversation_id && onOpenTerminal ? (
+                            <div style={{ marginBottom: 8 }}>
+                                <Button
+                                    size="small"
+                                    icon={<IconTerminal />}
+                                    onClick={() => onOpenTerminal(selectedEnriched.conversation_id)}
+                                >
+                                    {t('agentTerminal.openStepBtn')}
+                                </Button>
+                            </div>
+                        ) : null}
                         {canWrite && !archived && !isTaskTerminal ? (
                             <Space wrap>
                                 {taskStatus === 'running' && ['pending', 'running'].includes(selectedEnriched.status) && !selectedEnriched.user_paused ? (

@@ -1074,7 +1074,13 @@
     "ledgerPreviewFailed": "Failed to extract project ledger preview",
     "ledgerCommitFailed": "Failed to save project ledger",
     "ledgerProjectRequired": "Please select a target project",
-    "ledgerRemoveItem": "Remove entry"
+    "ledgerRemoveItem": "Remove entry",
+    "defaultModelProfile": "Default Model Tier Profile",
+    "authorizedWindows": "Authorized Execution Windows (RoE)",
+    "addAuthorizedWindow": "Add Authorized Window",
+    "blackoutWindows": "Blackout Windows",
+    "addBlackoutWindow": "Add Blackout Window",
+    "windowLabelPlaceholder": "Window label"
   },
   "chat": {
     "runningBadge": "Running",
@@ -4334,7 +4340,14 @@
       "fixedHint": "This fixed filename sets the mode and is always that mode’s default orchestrator.",
       "profileHint": "Each orchestrator is a profile you can pick in chats, projects and batch tasks.",
       "default": "Make it the default for this mode",
-      "defaultHint": "Used when a chat doesn’t choose a profile. A fixed orchestrator*.md file for the mode takes precedence."
+      "defaultHint": "Used when a chat doesn’t choose a profile. A fixed orchestrator*.md file for the mode takes precedence.",
+      "modelTier": "Cognitive Model Tier",
+      "policyGate": "Playbook Acceptance Gate Mode",
+      "gateFullMatrix": "Full Surface Coverage Matrix (full_matrix)",
+      "gateObjectivePoc": "Objective & Receipt-Bound PoC Priority (objective_poc)",
+      "policyNoise": "Playbook Default Noise Profile",
+      "policyModelProfile": "Playbook Default Model Tier Profile",
+      "policyDirective": "Playbook Planner Directive"
     }
   },
   "settingsDisplay": {
@@ -4467,7 +4480,13 @@
     "saveVision": "Save vision model",
     "visionApplyFailed": "Vision settings were saved but could not be applied.",
     "imageHint": "Native image input is off. Configure a separate vision model below, or enable image input if the channel supports it.",
-    "visionDescription": "When the main model cannot accept images, a separate vision model can return a text summary of each image."
+    "visionDescription": "When the main model cannot accept images, a separate vision model can return a text summary of each image.",
+    "cognitiveTier": "Cognitive Model Tier",
+    "tierAuto": "Auto / Primary Channel",
+    "tierHigh": "HIGH (Planning / Decomposition / Independent Review)",
+    "tierMid": "MID (Standard Verification & Execution)",
+    "tierLow": "LOW (Recon Parsing & Summarization)",
+    "tierPriority": "In-Tier Priority (lower wins)"
   },
   "updateUi": {
     "pageHint": "Select Update to check the source and install any available version automatically.",
@@ -7238,7 +7257,8 @@
       "yielded": "Segment saved",
       "waiting_progress": "Waiting for progress",
       "archived": "Archived",
-      "stopped_no_yield": "Stopped due to inactivity"
+      "stopped_no_yield": "Stopped due to inactivity",
+      "waiting_window": "Waiting for RoE Window"
     },
     "contextUsage": "Context / window",
     "toolDefinitions": "Tool definitions",
@@ -7622,7 +7642,9 @@
         "recovered": "Assessment records recovered",
         "recovery_wait": "Waiting for recovery",
         "answer": "Answer received",
-        "completed": "Assessment completed"
+        "completed": "Assessment completed",
+        "waiting_window": "Paused for Time Window",
+        "window_resumed": "Auto-Resumed on Authorized Window"
       },
       "native_model": "Model processing",
       "native_tool": "Processing tool call",
@@ -8018,7 +8040,9 @@
       "submit": "Submit",
       "answerHint": "The answer is saved to human notes and clears the waiting-for-answer state, then the assessment continues automatically.",
       "guidanceHint": "The current executing account can submit guidance while the assessment runs; the next planning round will read it.",
-      "messagePlaceholder": "Example: prioritize verifying authorization risks in the login API and include the raw request receipts."
+      "messagePlaceholder": "Example: prioritize verifying authorization risks in the login API and include the raw request receipts.",
+      "waitingWindowBanner": "Execution is outside the project authorized window or inside a blackout period. It will auto-resume when the next authorized window opens.",
+      "waitingWindowNextBanner": "RoE window hold: {{reason}} (scheduled auto-resume: {{next}})"
     },
     "reopen": {
       "needInput": "To reopen a completed assessment, fill in at least one of: additional objective, acceptance criteria, guidance, or a new exploration intent",
@@ -8037,7 +8061,8 @@
       "stepTitlePlaceholder": "If both title and instruction are filled, it is inserted directly into the high-priority queue",
       "stepInstruction": "Detailed instruction for the injected priority intent (optional)",
       "stepInstructionPlaceholder": "Specify the entry point, inputs, expected results, and receipt requirements to verify",
-      "autoStart": "Start executing immediately after saving"
+      "autoStart": "Start executing immediately after saving",
+      "refreshProfile": "Refresh pinned playbook snapshot from latest disk definition"
     },
     "credentials": {
       "authPassword": "Username & password",
@@ -8154,7 +8179,18 @@
     "syncLedgerConfirmContent": "Consolidate ruled-out/no-issue coverage records and closed hypotheses into the bound project's test/* ledger facts, and archive finished step conversations (original transcripts and receipts are preserved). Continue?",
     "syncLedgerArchiveChatsOnlyContent": "This assessment is not bound to a project. Archive its finished step conversations (original transcripts and receipts are preserved)?",
     "syncLedgerSuccess": "Completed: archived {{archived}} chats; ledger facts created {{created}} / updated {{updated}}",
-    "syncLedgerFailed": "Failed to sync ledger or archive step conversations"
+    "syncLedgerFailed": "Failed to sync ledger or archive step conversations",
+    "modelProfile": {
+      "label": "Model Tier Profile",
+      "inherit": "Balanced Tiers (Plan HIGH / Exec MID / Recon LOW)",
+      "eco": "Eco (Prefer Mid & Low Cost Tiers)",
+      "max": "Max (Flagship High Tier Across All Phases)",
+      "test": "Test (Fast Lightweight Tier)"
+    },
+    "playbook": {
+      "label": "Playbook Profile",
+      "inheritDefault": "Follow Project or Default Playbook"
+    }
   },
   "assessmentFindingLinks": {
     "source": "Source assessment",
@@ -8494,7 +8530,10 @@
     "allowColumn": "Strict allowlist",
     "rateColumn": "Rate controls",
     "isolationColumn": "Container and network isolation",
-    "reviewChanges": "External MCP definitions changed. Review the differences before approving these services again ({{servers}})."
+    "reviewChanges": "External MCP definitions changed. Review the differences before approving these services again ({{servers}}).",
+    "networkEgressEnforced": "egress_enforced (Controlled Egress Gateway)",
+    "healthEgressGw": "Egress Gateway {{addr}} · Active Tokens {{tokens}}",
+    "healthPtySessions": "Active PTY Sessions {{count}}"
   },
   "backup": {
     "title": "Backup & Migration",
@@ -9227,6 +9266,50 @@
     "backfillUseLLM": "Refine candidate drafts with AI model (optional)",
     "backfillZeroTokenHint": "Disabled by default: generates drafts instantly via zero-token structured templates and deterministic redaction without spending model credits.",
     "backfillLLMHint": "Calls the selected AI channel to refine new historical findings and unreviewed drafts; duration scales with finding count.",
-    "backfillSuccess": "Historical sync completed: +{{created}} drafts · {{refined}} refined · +{{outcomes}} routing samples · {{attributed}} findings attributed"
+    "backfillSuccess": "Historical sync completed: +{{created}} drafts · {{refined}} refined · +{{outcomes}} routing samples · {{attributed}} findings attributed",
+    "distillLadderBtn": "Distill Ladder Case",
+    "ladderCaseCreated": "Distilled 5-Tier Capability Ladder eval case ({{tier}} · {{score}} pts)",
+    "colCapabilityScore": "Capability Score",
+    "tierDistribution": "5-Tier Capability Distribution",
+    "colTierReached": "Ladder Tier"
+  },
+  "agentTerminal": {
+    "drawerTitle": "Persistent Interactive Terminals (Live Observe & Takeover)",
+    "headerBtn": "Terminals",
+    "headerCountBtn": "Terminals ({{count}})",
+    "openBtn": "Observe / Takeover",
+    "openStepBtn": "Open Step Interactive Terminal",
+    "takeoverBtn": "Takeover Terminal",
+    "handbackBtn": "Hand Back & Mint Receipt",
+    "closeBtn": "Close Session",
+    "closeConfirmTitle": "Close Persistent Terminal Session",
+    "closeConfirmDesc": "Closing terminates the underlying PTY process or sandbox shell immediately while keeping recorded receipts. Continue?",
+    "closedSuccess": "Persistent terminal session closed",
+    "takeoverSuccess": "Operator takeover active; keystrokes now stream to the PTY",
+    "handbackSuccess": "Control handed back to Agent",
+    "handbackWithReceipt": "Control handed back to Agent (receipt {{receipt}})",
+    "observeReadOnlyHint": "Read-only observation mode active. Click \"Takeover Terminal\" first to send keystrokes.",
+    "noTakeoverPerm": "Missing terminal:execute permission; read-only observation only.",
+    "emptyCopy": "Terminal buffer has no text to copy",
+    "emptyTitle": "No Active Persistent Terminal Sessions",
+    "emptyDesc": "When an Agent opens a persistent shell, SSH, database, or debugger session via terminal_session, you can observe live output or take over control here.",
+    "bannerObserve": "Read-only live observation: mirroring the Agent PTY stream in real time without interrupting execution. Click \"Takeover Terminal\" to pause Agent writes and interact directly.",
+    "bannerAwaitingInput": "Interactive prompt detected ({{prompt}}). Take over the terminal if manual login or confirmation is needed, then hand control back.",
+    "bannerTakeover": "Operator takeover active: Agent writes to this PTY are safely held; your keystrokes go directly to the live session and hand-back mints an auditable receipt.",
+    "wsObserveLive": "Live Observation Connected",
+    "wsTakeoverLive": "Operator Takeover Live",
+    "wsConnecting": "Connecting terminal stream...",
+    "wsClosed": "Terminal stream closed",
+    "modeSandbox": "Sandbox PTY",
+    "modeHost": "Host PTY",
+    "stepPrefix": "Step",
+    "states": {
+      "idle": "Idle",
+      "agent_busy": "Agent Running",
+      "awaiting_input": "Awaiting Input",
+      "operator_takeover": "Operator Takeover",
+      "exited": "Exited",
+      "running": "Agent Running"
+    }
   }
 }

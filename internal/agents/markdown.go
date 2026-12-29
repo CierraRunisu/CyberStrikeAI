@@ -6,11 +6,15 @@
 package agents
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"cyberstrike-ai/internal/config"
@@ -36,31 +40,35 @@ const (
 
 // FrontMatter 对应 Markdown 文件头部字段（与文档示例一致）。
 type FrontMatter struct {
-	Name          string      `yaml:"name"`
-	ID            string      `yaml:"id"`
-	Description   string      `yaml:"description"`
-	Tools         interface{} `yaml:"tools"` // 字符串 "A, B" 或 []string
-	MaxIterations int         `yaml:"max_iterations"`
-	BindRole      string      `yaml:"bind_role,omitempty"`
-	Kind          string      `yaml:"kind,omitempty"`      // orchestrator = 主代理（也接受 plan_execute / supervisor 简写）
-	Mode          string      `yaml:"mode,omitempty"`      // 主代理：deep | plan_execute | supervisor
-	SubAgents     interface{} `yaml:"subagents,omitempty"` // 主代理：允许委派的子代理 ID；空表示全部
-	Default       bool        `yaml:"default,omitempty"`   // 主代理：是否为该模式的默认主代理
+	Name           string                       `yaml:"name"`
+	ID             string                       `yaml:"id"`
+	Description    string                       `yaml:"description"`
+	Tools          interface{}                  `yaml:"tools,omitempty"` // 字符串 "A, B" 或 []string
+	MaxIterations  int                          `yaml:"max_iterations,omitempty"`
+	BindRole       string                       `yaml:"bind_role,omitempty"`
+	ModelTier      string                       `yaml:"model_tier,omitempty"`      // 可选认知层级：high | mid | low
+	Kind           string                       `yaml:"kind,omitempty"`            // orchestrator = 主代理（也接受 plan_execute / supervisor 简写）
+	Mode           string                       `yaml:"mode,omitempty"`            // 主代理：deep | plan_execute | supervisor
+	SubAgents      interface{}                  `yaml:"subagents,omitempty"`       // 主代理：允许委派的子代理 ID；空表示全部
+	Default        bool                         `yaml:"default,omitempty"`         // 主代理：是否为该模式的默认主代理
+	PlaybookPolicy *config.PlaybookPolicyConfig `yaml:"playbook_policy,omitempty"` // 主代理：跨入口联动剧本策略
 }
 
 // OrchestratorMarkdown 从 agents 目录解析出的主代理（编排配置）定义。
 type OrchestratorMarkdown struct {
-	Filename      string
-	AgentName     string // 编排配置 ID；写入流式事件过滤
-	DisplayName   string
-	Description   string
-	Instruction   string
-	MaxIterations int
-	Mode          string   // deep | plan_execute | supervisor
-	SubAgents     []string // 子代理白名单；空表示全部
-	Default       bool     // 文件中显式声明 default: true
-	IsDefault     bool     // 解析后是否为该模式实际使用的默认主代理
-	Fixed         bool     // 是否为固定文件名（orchestrator*.md）
+	Filename       string
+	AgentName      string // 编排配置 ID；写入流式事件过滤
+	DisplayName    string
+	Description    string
+	Instruction    string
+	MaxIterations  int
+	ModelTier      string
+	Mode           string                       // deep | plan_execute | supervisor
+	SubAgents      []string                     // 子代理白名单；空表示全部
+	Default        bool                         // 文件中显式声明 default: true
+	IsDefault      bool                         // 解析后是否为该模式实际使用的默认主代理
+	Fixed          bool                         // 是否为固定文件名（orchestrator*.md）
+	PlaybookPolicy *config.PlaybookPolicyConfig // 跨入口联动剧本策略
 }
 
 // MarkdownDirLoad 一次扫描 agents 目录的结果（子代理不含主代理文件）。
@@ -313,6 +321,83 @@ func parseMarkdownAgentRaw(filename string, content string) (FrontMatter, string
 	return fm, body, nil
 }
 
+func normalizePlaybookPolicy(in *config.PlaybookPolicyConfig) *config.PlaybookPolicyConfig {
+	if in == nil {
+		return nil
+	}
+	cp := config.PlaybookPolicyConfig{
+		DefaultNoiseProfile: strings.ToLower(strings.TrimSpace(in.DefaultNoiseProfile)),
+		AcceptanceGateMode:  strings.ToLower(strings.TrimSpace(in.AcceptanceGateMode)),
+		DefaultModelProfile: config.NormalizeModelProfile(in.DefaultModelProfile),
+		PlannerDirective:    strings.TrimSpace(in.PlannerDirective),
+	}
+	if cp.DefaultModelProfile == "inherit" && strings.TrimSpace(in.DefaultModelProfile) == "" {
+		cp.DefaultModelProfile = ""
+	}
+	if cp.DefaultNoiseProfile == "" && cp.AcceptanceGateMode == "" && cp.DefaultModelProfile == "" && cp.PlannerDirective == "" {
+		return nil
+	}
+	return &cp
+}
+
+// Snapshot creates an immutable SHA-256 pinned snapshot of an orchestrator profile.
+func (o *OrchestratorMarkdown) Snapshot() *config.PinnedPlaybookSnapshot {
+	if o == nil {
+		return nil
+	}
+	policy := normalizePlaybookPolicy(o.PlaybookPolicy)
+	subs := append([]string(nil), o.SubAgents...)
+	canonical, _ := json.Marshal(struct {
+		ID            string                       `json:"id"`
+		Mode          string                       `json:"mode"`
+		MaxIterations int                          `json:"max_iterations,omitempty"`
+		SubAgents     []string                     `json:"subagents,omitempty"`
+		Policy        *config.PlaybookPolicyConfig `json:"policy,omitempty"`
+		Instruction   string                       `json:"instruction"`
+	}{
+		ID:            o.AgentName,
+		Mode:          o.Mode,
+		MaxIterations: o.MaxIterations,
+		SubAgents:     subs,
+		Policy:        policy,
+		Instruction:   strings.TrimSpace(o.Instruction),
+	})
+	sum := sha256.Sum256(canonical)
+	return &config.PinnedPlaybookSnapshot{
+		AgentName:     o.AgentName,
+		DisplayName:   o.DisplayName,
+		Filename:      o.Filename,
+		Mode:          o.Mode,
+		Instruction:   o.Instruction,
+		MaxIterations: o.MaxIterations,
+		SubAgents:     subs,
+		Policy:        policy,
+		SHA256:        hex.EncodeToString(sum[:]),
+		PinnedAt:      time.Now().UTC().Format(time.RFC3339),
+	}
+}
+
+// OrchestratorFromSnapshot reconstructs a runtime OrchestratorMarkdown from a pinned snapshot.
+func OrchestratorFromSnapshot(snap *config.PinnedPlaybookSnapshot) *OrchestratorMarkdown {
+	if snap == nil || strings.TrimSpace(snap.AgentName) == "" {
+		return nil
+	}
+	mode := NormalizeOrchestratorMode(snap.Mode)
+	if mode == "" {
+		mode = ModeDeep
+	}
+	return &OrchestratorMarkdown{
+		Filename:       snap.Filename,
+		AgentName:      snap.AgentName,
+		DisplayName:    snap.DisplayName,
+		Instruction:    snap.Instruction,
+		MaxIterations:  snap.MaxIterations,
+		Mode:           mode,
+		SubAgents:      append([]string(nil), snap.SubAgents...),
+		PlaybookPolicy: normalizePlaybookPolicy(snap.Policy),
+	}
+}
+
 func orchestratorFromParsed(filename string, fm FrontMatter, body string, mode string) *OrchestratorMarkdown {
 	display := strings.TrimSpace(fm.Name)
 	if display == "" {
@@ -323,16 +408,18 @@ func orchestratorFromParsed(filename string, fm FrontMatter, body string, mode s
 		rawID = SlugID(display)
 	}
 	return &OrchestratorMarkdown{
-		Filename:      filepath.Base(strings.TrimSpace(filename)),
-		AgentName:     sanitizeAgentAgentID(rawID),
-		DisplayName:   display,
-		Description:   strings.TrimSpace(fm.Description),
-		Instruction:   strings.TrimSpace(body),
-		MaxIterations: fm.MaxIterations,
-		Mode:          mode,
-		SubAgents:     dedupeIDs(parseToolsField(fm.SubAgents)),
-		Default:       fm.Default,
-		Fixed:         OrchestratorMarkdownKind(filename) != "",
+		Filename:       filepath.Base(strings.TrimSpace(filename)),
+		AgentName:      sanitizeAgentAgentID(rawID),
+		DisplayName:    display,
+		Description:    strings.TrimSpace(fm.Description),
+		Instruction:    strings.TrimSpace(body),
+		MaxIterations:  fm.MaxIterations,
+		ModelTier:      config.NormalizeModelTier(fm.ModelTier),
+		Mode:           mode,
+		SubAgents:      dedupeIDs(parseToolsField(fm.SubAgents)),
+		Default:        fm.Default,
+		Fixed:          OrchestratorMarkdownKind(filename) != "",
+		PlaybookPolicy: normalizePlaybookPolicy(fm.PlaybookPolicy),
 	}
 }
 
@@ -358,15 +445,17 @@ func orchestratorConfigFromOrchestrator(o *OrchestratorMarkdown) config.MultiAge
 		return config.MultiAgentSubConfig{}
 	}
 	return config.MultiAgentSubConfig{
-		ID:            o.AgentName,
-		Name:          o.DisplayName,
-		Description:   o.Description,
-		Instruction:   o.Instruction,
-		MaxIterations: o.MaxIterations,
-		Kind:          "orchestrator",
-		Mode:          o.Mode,
-		SubAgents:     append([]string(nil), o.SubAgents...),
-		Default:       o.Default,
+		ID:             o.AgentName,
+		Name:           o.DisplayName,
+		Description:    o.Description,
+		Instruction:    o.Instruction,
+		MaxIterations:  o.MaxIterations,
+		ModelTier:      o.ModelTier,
+		Kind:           "orchestrator",
+		Mode:           o.Mode,
+		SubAgents:      append([]string(nil), o.SubAgents...),
+		Default:        o.Default,
+		PlaybookPolicy: normalizePlaybookPolicy(o.PlaybookPolicy),
 	}
 }
 
@@ -387,12 +476,14 @@ func subAgentFromFrontMatter(filename string, fm FrontMatter, body string) (conf
 	out.RoleTools = parseToolsField(fm.Tools)
 	out.MaxIterations = fm.MaxIterations
 	out.BindRole = strings.TrimSpace(fm.BindRole)
+	out.ModelTier = config.NormalizeModelTier(fm.ModelTier)
 	out.Kind = strings.TrimSpace(fm.Kind)
 	if isOrch, mode, _ := ClassifyMarkdownAgent(filename, fm.Kind, fm.Mode); isOrch {
 		out.Kind = "orchestrator"
 		out.Mode = mode
 		out.SubAgents = dedupeIDs(parseToolsField(fm.SubAgents))
 		out.Default = fm.Default
+		out.PlaybookPolicy = normalizePlaybookPolicy(fm.PlaybookPolicy)
 	}
 	return out, nil
 }
@@ -714,6 +805,7 @@ func BuildMarkdownFile(sub config.MultiAgentSubConfig) ([]byte, error) {
 		Description:   sub.Description,
 		MaxIterations: sub.MaxIterations,
 		BindRole:      sub.BindRole,
+		ModelTier:     config.NormalizeModelTier(sub.ModelTier),
 	}
 	kind := strings.TrimSpace(sub.Kind)
 	mode := strings.TrimSpace(sub.Mode)
@@ -737,6 +829,7 @@ func BuildMarkdownFile(sub config.MultiAgentSubConfig) ([]byte, error) {
 			fm.SubAgents = ids
 		}
 		fm.Default = sub.Default
+		fm.PlaybookPolicy = normalizePlaybookPolicy(sub.PlaybookPolicy)
 	}
 	if len(sub.RoleTools) > 0 {
 		fm.Tools = sub.RoleTools

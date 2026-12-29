@@ -18,6 +18,7 @@ import (
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/mcp/builtin"
+	"cyberstrike-ai/internal/modeltier"
 	"cyberstrike-ai/internal/project"
 	"cyberstrike-ai/internal/promptguard"
 	"cyberstrike-ai/internal/reasoning"
@@ -42,8 +43,23 @@ type piRun struct {
 	reasoning                                         *reasoning.ClientIntent
 	child                                             bool
 	maxTurns                                          int
+	fallbackOverride                                  []config.OpenAIConfig
 	extraTools                                        []agentruntime.Tool
 	extraExecute                                      agentruntime.ToolExecutor
+}
+
+func cloneConfigWithCandidates(base *config.Config, cands []modeltier.Candidate) (*config.Config, []config.OpenAIConfig) {
+	if base == nil || len(cands) == 0 {
+		return base, nil
+	}
+	cp := *base
+	cp.OpenAI = cands[0].OpenAI
+	cp.MultiAgent.Runtime = config.EffectiveRuntimeForChannel(base.MultiAgent.Runtime, cp.OpenAI)
+	var fallbacks []config.OpenAIConfig
+	for _, fb := range cands[1:] {
+		fallbacks = append(fallbacks, fb.OpenAI)
+	}
+	return &cp, fallbacks
 }
 
 type chatImagesKey struct{}
@@ -102,9 +118,34 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		}
 		subs = agents.MergeYAMLAndMarkdown(subs, loaded.SubAgents)
 	}
-	profile, profileMode, err := SelectAgentProfile(loaded, ResolveAgentProfileID(ctx, db, conversationID, projectID), mode)
+	resolvedProfileID := ResolveAgentProfileID(ctx, db, conversationID, projectID)
+	profile, profileMode, err := SelectAgentProfile(loaded, resolvedProfileID, mode)
 	if err != nil {
 		return nil, err
+	}
+	// Immutable playbook pinning across multi-turn / multi-day conversations:
+	// reuse the conversation's pinned snapshot if it matches the selected profile,
+	// otherwise capture and pin the snapshot on first execution.
+	if db != nil && strings.TrimSpace(conversationID) != "" {
+		_, snapJSON, _ := db.GetConversationPinnedProfile(conversationID)
+		if strings.TrimSpace(snapJSON) != "" {
+			var snap config.PinnedPlaybookSnapshot
+			if json.Unmarshal([]byte(snapJSON), &snap) == nil && snap.AgentName != "" {
+				if resolvedProfileID == "" || strings.EqualFold(snap.AgentName, resolvedProfileID) {
+					if pinnedOrch := agents.OrchestratorFromSnapshot(&snap); pinnedOrch != nil {
+						pinnedOrch.IsDefault = profile != nil && profile.IsDefault
+						profile = pinnedOrch
+						profileMode = pinnedOrch.Mode
+					}
+				}
+			}
+		} else if profile != nil {
+			if snap := profile.Snapshot(); snap != nil {
+				if rawSnap, mErr := json.Marshal(snap); mErr == nil {
+					_ = db.SetConversationPinnedProfile(conversationID, snap.SHA256, string(rawSnap))
+				}
+			}
+		}
 	}
 	mode = profileMode
 	if mode != "plan_execute" {
@@ -158,7 +199,22 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 	if profile != nil && !profile.IsDefault {
 		sessionKey = mode + ":" + profile.AgentName
 	}
-	main := &piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt, systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent, sessionKey: sessionKey, maxTurns: resolveMaxIterations(cfg, orchestratorMaxIterations)}
+	effectiveModelProfile := ResolveEffectiveModelProfile(ctx, db, conversationID, projectID, profile)
+	mainCfg := cfg
+	var mainFallbacks []config.OpenAIConfig
+	if effectiveModelProfile != modeltier.ProfileInherit {
+		mainTier := modeltier.TierHigh
+		if profile != nil && profile.ModelTier != "" {
+			mainTier = profile.ModelTier
+		}
+		if cands, cErr := modeltier.ResolveCandidates(cfg, modeltier.ResolveOptions{
+			Profile:       effectiveModelProfile,
+			RequestedTier: mainTier,
+		}); cErr == nil && len(cands) > 0 {
+			mainCfg, mainFallbacks = cloneConfigWithCandidates(cfg, cands)
+		}
+	}
+	main := &piRun{cfg: mainCfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt, systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent, sessionKey: sessionKey, maxTurns: resolveMaxIterations(mainCfg, orchestratorMaxIterations), fallbackOverride: mainFallbacks}
 	str := map[string]any{"type": "string"}
 	main.extraTools = []agentruntime.Tool{
 		{Name: "task", Description: "Delegate a concrete task to a named specialist and return its evidence-backed result", Parameters: piToolSchema(map[string]any{"subagent_type": str, "description": str}, "subagent_type", "description")},
@@ -233,8 +289,22 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		}
 		// A child may narrow its parent's catalog, never expand it.
 		parentNames := main.availableCatalog
-		childPrompt := project.AppendVisionImageAnalysisIfReady(project.AppendSystemPromptBlock(sub.Instruction, extra), cfg.VisionReady()) + "\n\nOriginal user task:\n" + message
-		child := &piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: id, systemPrompt: childPrompt, systemPromptPrefix: sub.Instruction, roleTools: tools, catalogAllow: parentNames, progress: progress, reasoning: intent, child: true, sessionKey: call.ID, maxTurns: sub.MaxIterations}
+		childCfg := cfg
+		var childFallbacks []config.OpenAIConfig
+		if effectiveModelProfile != modeltier.ProfileInherit {
+			subTier := sub.ModelTier
+			if subTier == "" {
+				subTier = modeltier.DefaultSpecialistTier(id)
+			}
+			if cands, cErr := modeltier.ResolveCandidates(cfg, modeltier.ResolveOptions{
+				Profile:       effectiveModelProfile,
+				RequestedTier: subTier,
+			}); cErr == nil && len(cands) > 0 {
+				childCfg, childFallbacks = cloneConfigWithCandidates(cfg, cands)
+			}
+		}
+		childPrompt := project.AppendVisionImageAnalysisIfReady(project.AppendSystemPromptBlock(sub.Instruction, extra), childCfg.VisionReady()) + "\n\nOriginal user task:\n" + message
+		child := &piRun{cfg: childCfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: id, systemPrompt: childPrompt, systemPromptPrefix: sub.Instruction, roleTools: tools, catalogAllow: parentNames, progress: progress, reasoning: intent, child: true, sessionKey: call.ID, maxTurns: sub.MaxIterations, fallbackOverride: childFallbacks}
 		res, err := child.run(callCtx, task)
 		if res == nil {
 			return agentruntime.ToolResult{}, err
@@ -420,7 +490,20 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	}
 	req.RetryMax = r.cfg.MultiAgent.Runtime.ModelRetryMaxRetries
 	req.RetryMaxDelayMS = r.cfg.MultiAgent.Runtime.ModelRetryMaxBackoffSec * 1000
-	req.FallbackModels = buildPiFailoverModels(r.cfg, oa, r.reasoning, r.conversationID)
+	if len(r.fallbackOverride) > 0 {
+		fbModels := make([]agentruntime.Model, 0, len(r.fallbackOverride))
+		for _, fbOA := range r.fallbackOverride {
+			if SamePhysicalAIChannel(fbOA, oa) {
+				continue
+			}
+			m := piModelConfig(fbOA, r.reasoning, r.conversationID)
+			annotatePiModelChannel(r.cfg, fbOA, &m)
+			fbModels = append(fbModels, m)
+		}
+		req.FallbackModels = fbModels
+	} else {
+		req.FallbackModels = buildPiFailoverModels(r.cfg, oa, r.reasoning, r.conversationID)
+	}
 	var idsMu sync.Mutex
 	var ids []string
 	var nestedUsage agentruntime.ToolUsage

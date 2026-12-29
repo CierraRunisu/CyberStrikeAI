@@ -468,6 +468,11 @@ func EvaluateProjectScope(db *database.DB, ctx context.Context, projectID, conve
 	if err != nil || proj == nil {
 		return nil
 	}
+	if TimeWindowToolPolicy(toolName) {
+		if twViolation := EvaluateProjectTimeWindow(proj, TimeWindowClockFromContext(ctx)); twViolation != nil {
+			return twViolation
+		}
+	}
 	guard := BuildTargetScopeGuardFromProject(proj)
 	if v := guard.CheckValueWithMode(args, mode); v != nil {
 		return v

@@ -135,7 +135,7 @@ export function useAgentRun({
         });
     }, [clearReconnectTimer, clearTaskSyncTimer, conversationRef, flushLive, onSettled, requestDetailReload]);
 
-    const send = useCallback(({ message, attachments, mode, agentProfile, projectId, role, aiChannelId, reasoning, hitl, requireHumanApproval }) => {
+    const send = useCallback(({ message, attachments, mode, agentProfile, modelProfile, projectId, role, aiChannelId, reasoning, hitl, requireHumanApproval }) => {
         clearTaskSyncTimer();
         const run = {
             live: createLiveState({ conversationId: conversationRef.current }),
@@ -161,6 +161,7 @@ export function useAgentRun({
             message,
             conversationId: conversationRef.current || '',
             aiChannelId,
+            modelProfile: typeof modelProfile === 'string' ? modelProfile : undefined,
             reasoning,
             hitl,
             requireHumanApproval: requireHumanApproval || undefined

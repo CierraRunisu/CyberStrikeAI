@@ -51,7 +51,7 @@ function useElapsed(startedAt, endedAt, active) {
     return `${minutes}m${seconds % 60}s`;
 }
 
-const MessageRow = memo(function MessageRow({ message, canDelete, onDeleteTurn }) {
+const MessageRow = memo(function MessageRow({ message, canDelete, onDeleteTurn, onOpenTerminalSession }) {
     const t = useT();
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
@@ -93,14 +93,14 @@ const MessageRow = memo(function MessageRow({ message, canDelete, onDeleteTurn }
                     </span>
                 </div>
                 {content || blocks.length > 0
-                    ? <TurnBody text={content} blocks={blocks} events={null} isAssistant={!isUser} />
+                    ? <TurnBody text={content} blocks={blocks} events={null} isAssistant={!isUser} onOpenTerminalSession={onOpenTerminalSession} />
                     : <Text type="tertiary">—</Text>}
             </div>
         </div>
     );
 });
 
-function LiveRow({ live }) {
+function LiveRow({ live, onOpenTerminalSession }) {
     const t = useT();
     const meta = LIVE_STATUS_META[live.status] || LIVE_STATUS_META.streaming;
     const elapsed = useElapsed(live.startedAt, live.endedAt, live.status === 'streaming');
@@ -121,6 +121,7 @@ function LiveRow({ live }) {
                     events={live.events}
                     streaming={live.status === 'streaming'}
                     openReasoning={live.status === 'streaming'}
+                    onOpenTerminalSession={onOpenTerminalSession}
                 />
                 {live.error && <div className="chat-live-error">{live.error}</div>}
                 {live.notice && <div className="chat-live-notice">{live.notice}</div>}
@@ -141,7 +142,8 @@ export default function MessageList({
     error,
     onRetry,
     canDelete,
-    onDeleteTurn
+    onDeleteTurn,
+    onOpenTerminalSession
 }) {
     const t = useT();
     const scrollRef = useRef(null);
@@ -264,9 +266,10 @@ export default function MessageList({
                         message={message}
                         canDelete={canDelete}
                         onDeleteTurn={onDeleteTurn}
+                        onOpenTerminalSession={onOpenTerminalSession}
                     />
                 ))}
-                {live && <LiveRow live={live} />}
+                {live && <LiveRow live={live} onOpenTerminalSession={onOpenTerminalSession} />}
                 {error && !loading && (
                     <Button icon={<IconRefresh />} theme="borderless" onClick={onRetry} className="chat-retry-inline">
                         {t('common.refresh', null, '刷新')}

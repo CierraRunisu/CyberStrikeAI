@@ -28,24 +28,31 @@ type ScopeConstraint struct {
 
 // projectScopePayload 解析 projects.scope_json（约定字段，可扩展）。
 type projectScopePayload struct {
-	Targets       []string          `json:"targets"`
-	Exclude       []string          `json:"exclude"`
-	Notes         string            `json:"notes"`
-	Constraints   []ScopeConstraint `json:"constraints"`
-	NoiseProfile  string            `json:"noise_profile"`
-	StrictTargets bool              `json:"strict_targets,omitempty"`
+	Targets             []string          `json:"targets"`
+	Exclude             []string          `json:"exclude"`
+	Notes               string            `json:"notes"`
+	Constraints         []ScopeConstraint `json:"constraints"`
+	NoiseProfile        string            `json:"noise_profile"`
+	StrictTargets       bool              `json:"strict_targets,omitempty"`
+	AuthorizedWindows   []TimeWindowRule  `json:"authorized_windows,omitempty"`
+	BlackoutWindows     []TimeWindowRule  `json:"blackout_windows,omitempty"`
+	DefaultModelProfile string            `json:"default_model_profile,omitempty"`
 }
 
 // ParsedProjectScope holds normalized operator project scope fields from projects.scope_json.
 type ParsedProjectScope struct {
-	Targets        []string          `json:"targets"`
-	Exclude        []string          `json:"exclude"`
-	Notes          string            `json:"notes,omitempty"`
-	Constraints    []ScopeConstraint `json:"constraints,omitempty"`
-	NoiseProfile   string            `json:"noise_profile,omitempty"`
-	StrictTargets  bool              `json:"strict_targets,omitempty"`
-	ValidJSON      bool              `json:"valid_json"`
-	HasKnownFields bool              `json:"has_known_fields"`
+	Targets             []string          `json:"targets"`
+	Exclude             []string          `json:"exclude"`
+	Notes               string            `json:"notes,omitempty"`
+	Constraints         []ScopeConstraint `json:"constraints,omitempty"`
+	NoiseProfile        string            `json:"noise_profile,omitempty"`
+	StrictTargets       bool              `json:"strict_targets,omitempty"`
+	AuthorizedWindows   []TimeWindowRule  `json:"authorized_windows,omitempty"`
+	BlackoutWindows     []TimeWindowRule  `json:"blackout_windows,omitempty"`
+	TimeWindowError     string            `json:"time_window_error,omitempty"`
+	DefaultModelProfile string            `json:"default_model_profile,omitempty"`
+	ValidJSON           bool              `json:"valid_json"`
+	HasKnownFields      bool              `json:"has_known_fields"`
 }
 
 // IsNoopScopeEntry reports whether a targets/exclude entry is empty or a common
@@ -89,12 +96,13 @@ func ParseProjectScope(raw string) ParsedProjectScope {
 		return ParsedProjectScope{ValidJSON: true}
 	}
 	var payload struct {
-		Targets       []string          `json:"targets"`
-		Exclude       []string          `json:"exclude"`
-		Notes         string            `json:"notes"`
-		Constraints   []ScopeConstraint `json:"constraints"`
-		NoiseProfile  string            `json:"noise_profile"`
-		StrictTargets bool              `json:"strict_targets,omitempty"`
+		Targets             []string          `json:"targets"`
+		Exclude             []string          `json:"exclude"`
+		Notes               string            `json:"notes"`
+		Constraints         []ScopeConstraint `json:"constraints"`
+		NoiseProfile        string            `json:"noise_profile"`
+		StrictTargets       bool              `json:"strict_targets,omitempty"`
+		DefaultModelProfile string            `json:"default_model_profile,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
 		return ParsedProjectScope{ValidJSON: false}
@@ -103,6 +111,12 @@ func ParseProjectScope(raw string) ParsedProjectScope {
 	exclude := FilterScopeEntries(payload.Exclude)
 	notes := strings.TrimSpace(payload.Notes)
 	noise := strings.TrimSpace(payload.NoiseProfile)
+	modelProf := strings.ToLower(strings.TrimSpace(payload.DefaultModelProfile))
+	authWins, blackWins, twErr := ParseAndValidateScopeTimeWindows(trimmed)
+	twErrStr := ""
+	if twErr != nil {
+		twErrStr = twErr.Error()
+	}
 	var constraints []ScopeConstraint
 	for _, rule := range payload.Constraints {
 		if (rule.Kind != "allow" && rule.Kind != "deny") || (rule.Origin != "human" && rule.Origin != "goals") {
@@ -117,16 +131,21 @@ func ParseProjectScope(raw string) ParsedProjectScope {
 		}
 	}
 	hasKnown := len(targets) > 0 || len(exclude) > 0 || notes != "" ||
-		len(constraints) > 0 || buildNoiseProfileBlock(noise) != "" || payload.StrictTargets
+		len(constraints) > 0 || buildNoiseProfileBlock(noise) != "" || payload.StrictTargets ||
+		len(authWins) > 0 || len(blackWins) > 0 || twErrStr != "" || modelProf != ""
 	return ParsedProjectScope{
-		Targets:        targets,
-		Exclude:        exclude,
-		Notes:          notes,
-		Constraints:    constraints,
-		NoiseProfile:   noise,
-		StrictTargets:  payload.StrictTargets,
-		ValidJSON:      true,
-		HasKnownFields: hasKnown,
+		Targets:             targets,
+		Exclude:             exclude,
+		Notes:               notes,
+		Constraints:         constraints,
+		NoiseProfile:        noise,
+		StrictTargets:       payload.StrictTargets,
+		AuthorizedWindows:   authWins,
+		BlackoutWindows:     blackWins,
+		TimeWindowError:     twErrStr,
+		DefaultModelProfile: modelProf,
+		ValidJSON:           true,
+		HasKnownFields:      hasKnown,
 	}
 }
 
@@ -184,6 +203,22 @@ func BuildScopeBlock(proj *database.Project) string {
 	b.WriteString("\n若目标不在已授权 targets 内或命中 exclude，不得主动扫描/利用；需用户明确扩大授权后再继续。\n")
 	if parsed.StrictTargets && len(parsed.Targets) > 0 {
 		b.WriteString("当前项目已开启**目标白名单严格模式（strict_targets）**：除只读记录与公开资料检索外，所有针对非 targets 主机或 IP 的工具调用将被程序强制拦截。\n")
+	}
+	if parsed.TimeWindowError != "" {
+		b.WriteString("\n**授权测试时间窗告警**：时间窗配置存在错误（" + parsed.TimeWindowError + "），在管理员修复前主动探测工具将被门禁默认拦截。\n")
+	} else {
+		if len(parsed.AuthorizedWindows) > 0 {
+			b.WriteString("\n**允许测试时间窗（authorized_windows）**：\n")
+			for _, w := range parsed.AuthorizedWindows {
+				b.WriteString("- " + FormatTimeWindowSummary(w) + "\n")
+			}
+		}
+		if len(parsed.BlackoutWindows) > 0 {
+			b.WriteString("\n**禁测封网时间窗（blackout_windows · 最高优先级阻断）**：\n")
+			for _, w := range parsed.BlackoutWindows {
+				b.WriteString("- " + FormatTimeWindowSummary(w) + "\n")
+			}
+		}
 	}
 	b.WriteString(noise)
 	return promptguard.Neutralize(b.String())

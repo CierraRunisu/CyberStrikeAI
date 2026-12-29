@@ -32,15 +32,18 @@ type OfflineEvalExecutor func(
 
 // EvalCaseRunDetail records per-case predicted vs expected verdicts inside FlywheelEvalRun.DetailsJSON.
 type EvalCaseRunDetail struct {
-	CaseID           string `json:"case_id"`
-	Title            string `json:"title"`
-	ExpectedVerdict  string `json:"expected_verdict"`
-	PredictedVerdict string `json:"predicted_verdict"`
-	Correct          bool   `json:"correct"`
-	Turns            int    `json:"turns"`
-	Tokens           int    `json:"tokens"`
-	DurationMS       int64  `json:"duration_ms"`
-	ResponseExcerpt  string `json:"response_excerpt,omitempty"`
+	CaseID           string   `json:"case_id"`
+	Title            string   `json:"title"`
+	ExpectedVerdict  string   `json:"expected_verdict"`
+	PredictedVerdict string   `json:"predicted_verdict"`
+	Correct          bool     `json:"correct"`
+	TierReached      string   `json:"tier_reached"`
+	CapabilityScore  float64  `json:"capability_score"`
+	Capabilities     []string `json:"capabilities,omitempty"`
+	Turns            int      `json:"turns"`
+	Tokens           int      `json:"tokens"`
+	DurationMS       int64    `json:"duration_ms"`
+	ResponseExcerpt  string   `json:"response_excerpt,omitempty"`
 }
 
 // StartEvalRunRequest configures an offline benchmark replay run.
@@ -212,6 +215,8 @@ func (s *Service) RunOfflineEvaluation(ctx context.Context, req StartEvalRunRequ
 
 	startWall := time.Now()
 	var tp, tn, fp, fn, totalTurns, totalTokens int
+	var totalCapScore float64
+	tierCounts := map[string]int{}
 	var modelLabel string
 	details := make([]EvalCaseRunDetail, 0, len(cases))
 
@@ -259,6 +264,9 @@ func (s *Service) RunOfflineEvaluation(ctx context.Context, req StartEvalRunRequ
 		}
 		totalTurns += out.Turns
 		totalTokens += out.TotalTokens
+		tierReached, capScore, caps := ScoreOfflineEvalCaseLadder(ec, pred, correct, out.ResponseText, fixtures)
+		totalCapScore += capScore
+		tierCounts[tierReached]++
 
 		details = append(details, EvalCaseRunDetail{
 			CaseID:           ec.ID,
@@ -266,6 +274,9 @@ func (s *Service) RunOfflineEvaluation(ctx context.Context, req StartEvalRunRequ
 			ExpectedVerdict:  ec.ExpectedVerdict,
 			PredictedVerdict: pred,
 			Correct:          correct,
+			TierReached:      tierReached,
+			CapabilityScore:  capScore,
+			Capabilities:     caps,
 			Turns:            out.Turns,
 			Tokens:           out.TotalTokens,
 			DurationMS:       out.DurationMS,
@@ -293,6 +304,8 @@ func (s *Service) RunOfflineEvaluation(ctx context.Context, req StartEvalRunRequ
 	}
 	runRecord.AvgTurns = math.Round((float64(totalTurns)/float64(len(cases)))*100) / 100
 	runRecord.AvgTokens = math.Round((float64(totalTokens)/float64(len(cases)))*10) / 10
+	runRecord.AvgCapabilityScore = math.Round((totalCapScore/float64(len(cases)))*10) / 10
+	runRecord.TierDistributionJSON = FormatTierDistributionJSON(tierCounts)
 	runRecord.TotalDurationMS = time.Since(startWall).Milliseconds()
 	runRecord.DetailsJSON = string(detailsBytes)
 

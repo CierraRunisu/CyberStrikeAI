@@ -57,6 +57,40 @@ export default function SettingsPanel({ project, canWrite, canDelete, onChanged,
         { value: 'allow', label: t('projects.constraintAllow', null, '允许') },
         { value: 'deny', label: t('projects.constraintDeny', null, '禁止') }
     ];
+    const modelProfiles = [
+        { value: '', label: t('deepAssessments.modelProfile.inherit') },
+        { value: 'eco', label: t('deepAssessments.modelProfile.eco') },
+        { value: 'max', label: t('deepAssessments.modelProfile.max') },
+        { value: 'test', label: t('deepAssessments.modelProfile.test') }
+    ];
+    const authWindows = Array.isArray(scope?.authorized_windows) ? scope.authorized_windows : [];
+    const blackoutWindows = Array.isArray(scope?.blackout_windows) ? scope.blackout_windows : [];
+    const updateWindowRule = (field, index, patch) => {
+        const list = field === 'authorized_windows' ? authWindows : blackoutWindows;
+        updateScope({
+            [field]: list.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+        });
+    };
+    const addRecurringWindow = field => {
+        const list = field === 'authorized_windows' ? authWindows : blackoutWindows;
+        updateScope({
+            [field]: [
+                ...list,
+                {
+                    label: '',
+                    timezone: 'Asia/Shanghai',
+                    days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+                    start_clock: '22:00',
+                    end_clock: '06:00'
+                }
+            ]
+        });
+    };
+    const removeWindowRule = (field, index) => {
+        const list = field === 'authorized_windows' ? authWindows : blackoutWindows;
+        const next = list.filter((_, idx) => idx !== index);
+        updateScope({ [field]: next });
+    };
 
     const formatScope = () => {
         const raw = form.scope_json.trim();
@@ -253,6 +287,98 @@ export default function SettingsPanel({ project, canWrite, canDelete, onChanged,
                                 {noiseProfiles.map(({ value, label }) => <Radio key={value} value={value}>{label}</Radio>)}
                             </RadioGroup>
                         </div>
+                        <div className="project-form-field">
+                            <Text strong size="small"><span id={`${labelId}-model-profile`}>{t('projects.defaultModelProfile')}</span></Text>
+                            <Select
+                                aria-labelledby={`${labelId}-model-profile`}
+                                disabled={!canWrite}
+                                value={scope.default_model_profile || ''}
+                                optionList={modelProfiles}
+                                onChange={val => updateScope({ default_model_profile: val || undefined })}
+                                style={{ maxWidth: 320 }}
+                            />
+                        </div>
+                        {[
+                            ['authorized_windows', authWindows, t('projects.authorizedWindows'), t('projects.addAuthorizedWindow')],
+                            ['blackout_windows', blackoutWindows, t('projects.blackoutWindows'), t('projects.addBlackoutWindow')]
+                        ].map(([fieldKey, rules, sectionTitle, addLabel]) => (
+                            <div className="project-form-field" key={fieldKey}>
+                                <Space wrap>
+                                    <Text strong size="small">{sectionTitle}</Text>
+                                    <Button size="small" disabled={!canWrite} onClick={() => addRecurringWindow(fieldKey)}>
+                                        {addLabel}
+                                    </Button>
+                                </Space>
+                                {rules.map((win, idx) => {
+                                    const isAbsolute = Boolean(win?.start || win?.end) && !win?.start_clock;
+                                    return (
+                                        <Space key={`${fieldKey}-${idx}`} wrap style={{ marginTop: 6 }}>
+                                            <Input
+                                                style={{ width: 130 }}
+                                                value={win?.label || ''}
+                                                disabled={!canWrite}
+                                                placeholder={t('projects.windowLabelPlaceholder')}
+                                                onChange={val => updateWindowRule(fieldKey, idx, { label: val })}
+                                            />
+                                            {isAbsolute ? (
+                                                <>
+                                                    <Input
+                                                        style={{ width: 210 }}
+                                                        value={win?.start || ''}
+                                                        disabled={!canWrite}
+                                                        placeholder="2027-01-15T00:00:00+08:00"
+                                                        onChange={val => updateWindowRule(fieldKey, idx, { start: val })}
+                                                    />
+                                                    <Input
+                                                        style={{ width: 210 }}
+                                                        value={win?.end || ''}
+                                                        disabled={!canWrite}
+                                                        placeholder="2027-01-16T00:00:00+08:00"
+                                                        onChange={val => updateWindowRule(fieldKey, idx, { end: val })}
+                                                    />
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Input
+                                                        style={{ width: 135 }}
+                                                        value={win?.timezone || ''}
+                                                        disabled={!canWrite}
+                                                        placeholder="Asia/Shanghai"
+                                                        onChange={val => updateWindowRule(fieldKey, idx, { timezone: val })}
+                                                    />
+                                                    <Input
+                                                        style={{ width: 155 }}
+                                                        value={Array.isArray(win?.days) ? win.days.join(',') : ''}
+                                                        disabled={!canWrite}
+                                                        placeholder="mon,tue,wed,thu,fri"
+                                                        onChange={val => updateWindowRule(fieldKey, idx, {
+                                                            days: String(val || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+                                                        })}
+                                                    />
+                                                    <Input
+                                                        style={{ width: 84 }}
+                                                        value={win?.start_clock || ''}
+                                                        disabled={!canWrite}
+                                                        placeholder="22:00"
+                                                        onChange={val => updateWindowRule(fieldKey, idx, { start_clock: val })}
+                                                    />
+                                                    <Input
+                                                        style={{ width: 84 }}
+                                                        value={win?.end_clock || ''}
+                                                        disabled={!canWrite}
+                                                        placeholder="06:00"
+                                                        onChange={val => updateWindowRule(fieldKey, idx, { end_clock: val })}
+                                                    />
+                                                </>
+                                            )}
+                                            <Button size="small" disabled={!canWrite} onClick={() => removeWindowRule(fieldKey, idx)}>
+                                                {t('common.delete', null, '删除')}
+                                            </Button>
+                                        </Space>
+                                    );
+                                })}
+                            </div>
+                        ))}
                         <div className="project-switch-row">
                             <Switch
                                 aria-labelledby={`${labelId}-strict-targets`}

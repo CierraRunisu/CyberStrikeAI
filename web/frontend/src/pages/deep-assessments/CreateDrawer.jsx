@@ -9,7 +9,7 @@ import { modelChannelOptions, selectedModelChannelName } from '../../lib/model-c
 import { useResource } from '../../components/hooks';
 import { Drawer, ErrorBanner, toastError, toastSuccess } from '../../components/ui';
 import ProjectFormModal from '../projects/project-form';
-import { policyOptions, severityOptions, rateOptions, OutputLanguageField, proxyOptions } from './RuntimeConfigDrawers';
+import { policyOptions, severityOptions, rateOptions, modelProfileOptions, OutputLanguageField, proxyOptions } from './RuntimeConfigDrawers';
 
 const approvalOptions = t => [
     { value: '', label: t('common.default') },
@@ -160,8 +160,10 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                 scope: String(values.scope || '').trim(),
                 criteria: String(values.criteria || '').trim(),
                 project_id: values.project_id || '',
+                agent_profile: values.agent_profile || '',
                 role: values.role || '',
                 model: values.model || '',
+                model_profile: values.model_profile || 'inherit',
                 language: values.language || lang,
                 fallback_models: Array.isArray(values.fallback_models) ? values.fallback_models : [],
                 hitl_policy: values.hitl_policy || '',
@@ -195,6 +197,8 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
     const models = modelChannelOptions((options?.models || []).map(item => [item.id, item]));
     const roles = assessmentRoleOptions(options?.roles, t);
     const projects = (options?.projects || []).map(project => ({ value: project.id, label: project.name || project.id }));
+    const playbooks = (Array.isArray(options?.agent_profiles) ? options.agent_profiles : [])
+        .map(item => ({ value: item.id, label: item.name ? `${item.name} (${item.id})` : item.id }));
 
     return (
         <Drawer
@@ -236,7 +240,7 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                 <Form
                     id={formId}
                     getFormApi={instance => { formApi.current = instance; }}
-                    initValues={{ concurrency: 2, auto_resume: true, hitl_policy: '', noise_profile: '', capability_policy: 'shadow', proxy_mode: 'inherit', no_yield_minutes: 0, no_yield_min_severity: 'medium', role: '', language: lang, project_id: initialProjectId || '' }}
+                    initValues={{ concurrency: 2, auto_resume: true, hitl_policy: '', noise_profile: '', capability_policy: 'shadow', proxy_mode: 'inherit', no_yield_minutes: 0, no_yield_min_severity: 'medium', role: '', agent_profile: '', model_profile: 'inherit', language: lang, project_id: initialProjectId || '' }}
                     labelPosition="top"
                     autoScrollToError
                     onSubmit={submit}
@@ -276,6 +280,18 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                             label={t('deepAssessments.model', null, '模型渠道')}
                             optionList={[{ value: '', label: t('common.default') }, ...models]}
                             renderSelectedItem={selectedModelChannelName}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.Select
+                            field="model_profile"
+                            label={t('deepAssessments.modelProfile.label')}
+                            optionList={modelProfileOptions(t)}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.Select
+                            field="agent_profile"
+                            label={t('deepAssessments.playbook.label')}
+                            optionList={[{ value: '', label: t('deepAssessments.playbook.inheritDefault') }, ...playbooks]}
                             style={{ width: '100%' }}
                         />
                         <Form.Select

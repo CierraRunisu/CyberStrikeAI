@@ -1,11 +1,12 @@
 /** 深度测评工作台：状态控制、事件轮询与分区标签页。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banner, Button, Space, Tabs, TextArea, Typography } from '@douyinfe/semi-ui';
-import { IconDelete, IconRefresh } from '@douyinfe/semi-icons';
+import { IconDelete, IconRefresh, IconTerminal } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
 import { useInterval, useResource } from '../../components/hooks';
+import AgentTerminalDrawer, { useAgentTerminalSessions } from '../../components/AgentTerminalDrawer';
 import {
     PageHeader, Drawer, ErrorBanner, StatusTag, confirmAction, toastError, toastSuccess, toastWarning
 } from '../../components/ui';
@@ -59,6 +60,12 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
     const [messageText, setMessageText] = useState('');
     const [configOpen, setConfigOpen] = useState(false);
     const [reopenOpen, setReopenOpen] = useState(false);
+    const [terminalDrawer, setTerminalDrawer] = useState({ open: false, filterConversationId: '' });
+    const termSessions = useAgentTerminalSessions({
+        assessmentId: id,
+        enabled: Boolean(id),
+        pollMs: 6000
+    });
     const messageTitle = messageMode === 'answer'
         ? t('deepAssessments.answer', null, '答复并继续')
         : t('deepAssessments.guidance', null, '补充线索或调整方向');
@@ -258,6 +265,17 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
         <Button key="back" theme="borderless" onClick={onBack}>{t('deepAssessments.workbenchPage.backToList', null, '返回列表')}</Button>,
         <Button key="refresh" icon={<IconRefresh />} onClick={refreshAll} loading={resource.loading && !busy}>{t('deepAssessments.refresh', null, '刷新')}</Button>,
         <Button
+            key="terminals"
+            theme={termSessions.takeoverCount > 0 ? 'solid' : 'light'}
+            type={termSessions.takeoverCount > 0 ? 'warning' : 'tertiary'}
+            icon={<IconTerminal />}
+            onClick={() => setTerminalDrawer({ open: true, filterConversationId: '' })}
+        >
+            {termSessions.activeCount > 0
+                ? t('agentTerminal.headerCountBtn', { count: termSessions.activeCount })
+                : t('agentTerminal.headerBtn')}
+        </Button>,
+        <Button
             key="start"
             theme="solid"
             type="primary"
@@ -339,6 +357,28 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                 {t('flywheel.distillAction', null, '提炼入飞轮')}
             </Button>
         ) : null,
+        hasPermission('flywheel:write') ? (
+            <Button
+                key="flywheel-ladder"
+                loading={busy === 'flywheel-ladder'}
+                disabled={!task || Boolean(busy)}
+                onClick={async () => {
+                    setBusy('flywheel-ladder');
+                    try {
+                        const res = await api.post('/flywheel/eval/cases', { assessment_id: id });
+                        const tier = res?.ladder?.tier_reached || 'T1';
+                        const score = res?.ladder?.capability_score ?? 100;
+                        toastSuccess(t('flywheel.ladderCaseCreated', { tier, score }));
+                    } catch (err) {
+                        toastError(err);
+                    } finally {
+                        setBusy('');
+                    }
+                }}
+            >
+                {t('flywheel.distillLadderBtn')}
+            </Button>
+        ) : null,
         <Button
             key="delete"
             type="danger"
@@ -363,6 +403,8 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     {task?.archived ? <StatusTag status="archived" label={statusText(t, 'archived')} /> : null}
                     {task && needsReview(task) ? <StatusTag status="needs_review" label={statusText(t, 'needs_review')} /> : null}
                     {task ? <Text type="tertiary">{t('deepAssessments.workbenchPage.metaModel', null, '模型')} {resource.data?.model_channel_name || task.model || t('deepAssessments.default', null, '系统默认')}</Text> : null}
+                    {task?.model_profile && task.model_profile !== 'inherit' ? <Text type="tertiary">{`${t('deepAssessments.modelProfile.label')} ${t(`deepAssessments.modelProfile.${task.model_profile}`)}`}</Text> : null}
+                    {task?.agent_profile ? <Text type="tertiary">{`${t('deepAssessments.playbook.label')} ${task.pinned_playbook?.name || task.agent_profile}`}</Text> : null}
                     {task ? <Text type="tertiary">{t('deepAssessments.workbenchPage.metaConcurrency', null, '并发')} {task.concurrency || 2}</Text> : null}
                     {task?.proxy_mode ? <Text type="tertiary">{t('deepAssessments.workbenchPage.metaProxy', null, '代理')} {task.proxy_mode}</Text> : null}
                     {task?.role ? <Text type="tertiary">{t('deepAssessments.role', null, '角色')} {task.role}</Text> : null}
@@ -380,6 +422,22 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     bordered
                     closeIcon={null}
                     description={t('deepAssessments.workbenchPage.archivedBanner', null, '测评已归档。恢复到列表后才能继续控制、关联资产或补充方向。')}
+                />
+            ) : null}
+            {task?.status === 'waiting_window' ? (
+                <Banner
+                    type="warning"
+                    bordered
+                    closeIcon={null}
+                    className="assessment-banner"
+                    description={
+                        task.window_hold?.next_open_at
+                            ? t('deepAssessments.workbenchPage.waitingWindowNextBanner', {
+                                reason: task.window_hold.reason || '',
+                                next: formatDateTime(task.window_hold.next_open_at)
+                            })
+                            : (task.window_hold?.reason || t('deepAssessments.workbenchPage.waitingWindowBanner'))
+                    }
                 />
             ) : null}
             {task?.status === 'blocked' ? (
@@ -499,6 +557,7 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                         revision={task.revision}
                         steps={task.steps}
                         canExecute={canExecute}
+                        onOpenTerminal={convId => setTerminalDrawer({ open: true, filterConversationId: convId || '' })}
                         onChanged={() => {
                             setReloadToken(value => value + 1);
                             resource.reload({ silent: true });
@@ -595,6 +654,14 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     loadEvents(true);
                     resource.reload({ silent: true });
                 }}
+            />
+
+            <AgentTerminalDrawer
+                visible={terminalDrawer.open}
+                assessmentId={id}
+                filterConversationId={terminalDrawer.filterConversationId}
+                onClose={() => setTerminalDrawer({ open: false, filterConversationId: '' })}
+                onSessionsChanged={() => termSessions.reload({ silent: true })}
             />
         </div>
     );

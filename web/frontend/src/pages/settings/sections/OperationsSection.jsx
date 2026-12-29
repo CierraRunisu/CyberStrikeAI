@@ -92,6 +92,19 @@ export default function OperationsSection() {
                 <label className="settings-field">
                     {t('operations.sandboxNetwork', null, 'Docker 网络')}
                     <Input value={form.sandbox?.network || 'none'} disabled={locked} onChange={v => sandbox('network', v)} />
+                    <Space spacing={4} wrap style={{ marginTop: 6 }}>
+                        {['none', 'egress_enforced', 'bridge'].map(preset => (
+                            <Button
+                                key={preset}
+                                size="small"
+                                theme={(form.sandbox?.network || 'none') === preset ? 'solid' : 'light'}
+                                disabled={locked}
+                                onClick={() => sandbox('network', preset)}
+                            >
+                                {preset === 'egress_enforced' ? t('operations.networkEgressEnforced') : preset}
+                            </Button>
+                        ))}
+                    </Space>
                 </label>
                 {[
                     ['memory_mib', t('operations.sandboxMemory', null, '内存上限 MiB')],
@@ -153,6 +166,19 @@ export default function OperationsSection() {
                         <Tag color={health.sandbox?.available ? 'green' : 'grey'}>
                             {health.sandbox?.available ? t('operations.dockerAvailable') : t('operations.dockerUnavailable')} ({health.sandbox?.network_mode || 'none'})
                         </Tag>
+                        {health.egress_gateway && (
+                            <Tag color={health.egress_gateway.listening ? 'cyan' : 'grey'}>
+                                {t('operations.healthEgressGw', {
+                                    addr: health.egress_gateway.listening ? `127.0.0.1:${health.egress_gateway.listen_port}` : 'idle',
+                                    tokens: health.egress_gateway.active_tokens || 0
+                                })}
+                            </Tag>
+                        )}
+                        {health.pty_sessions && (
+                            <Tag color="purple">
+                                {t('operations.healthPtySessions', { count: health.pty_sessions.active_sessions || 0 })}
+                            </Tag>
+                        )}
                         <Tag color="indigo">
                             {t('operations.healthNoise', {
                                 hosts: health.noise_governor?.active_hosts || 0,

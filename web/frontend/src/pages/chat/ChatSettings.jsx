@@ -7,7 +7,7 @@ import { ErrorBanner, toastError } from '../../components/ui';
 import { api } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { modelChannelName, modelChannelOptions, selectedModelChannelName } from '../../lib/model-channel';
-import { REASONING_EFFORTS, REASONING_MODES, reasoningSummary } from './useModelPreferences';
+import { MODEL_PROFILES, REASONING_EFFORTS, REASONING_MODES, reasoningSummary } from './useModelPreferences';
 
 const { Text } = Typography;
 const HITL_MODES = ['off', 'approval', 'review_edit'];
@@ -166,6 +166,23 @@ export function ModelSettings({ model, busy, canReadConfig }) {
                         disabled={busy || model.config.loading || Boolean(model.config.error)}
                     />
                     <ErrorBanner error={model.config.error} onRetry={() => model.config.reload()} />
+                    {model.setModelProfile && (
+                        <Select
+                            className="chat-reasoning-channel"
+                            aria-label={t('deepAssessments.modelProfile.label')}
+                            value={model.modelProfile || 'inherit'}
+                            optionList={MODEL_PROFILES.map(val => ({
+                                value: val,
+                                label: t(`deepAssessments.modelProfile.${val}`)
+                            }))}
+                            arrowIcon={<IconChevronRight size="small" />}
+                            borderless
+                            onSelect={model.setModelProfile}
+                            dropdownMatchSelectWidth={false}
+                            dropdownStyle={{ maxWidth: 'calc(100vw - 32px)' }}
+                            disabled={busy}
+                        />
+                    )}
                 </>
             ) : <Text type="tertiary" className="chat-reasoning-channel-label">{defaultLabel}</Text>}
             <Slider

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"cyberstrike-ai/internal/agents"
+	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/multiagent"
 
 	"github.com/gin-gonic/gin"
@@ -49,13 +50,15 @@ func (h *AgentHandler) applyChatAgentProfile(req *ChatRequest, conversationID, p
 
 // agentProfileView 供前端选择编排配置的精简信息（不含指令全文）。
 type agentProfileView struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Mode        string   `json:"mode"`
-	SubAgents   []string `json:"subagents,omitempty"`
-	IsDefault   bool     `json:"is_default"`
-	Filename    string   `json:"filename"`
+	ID             string                       `json:"id"`
+	Name           string                       `json:"name"`
+	Description    string                       `json:"description,omitempty"`
+	Mode           string                       `json:"mode"`
+	SubAgents      []string                     `json:"subagents,omitempty"`
+	IsDefault      bool                         `json:"is_default"`
+	Filename       string                       `json:"filename"`
+	PlaybookPolicy *config.PlaybookPolicyConfig `json:"playbook_policy,omitempty"`
+	SHA256         string                       `json:"sha256,omitempty"`
 }
 
 func agentProfileViews(load *agents.MarkdownDirLoad) []agentProfileView {
@@ -64,9 +67,14 @@ func agentProfileViews(load *agents.MarkdownDirLoad) []agentProfileView {
 		return out
 	}
 	for _, p := range load.Profiles {
+		sha := ""
+		if snap := p.Snapshot(); snap != nil {
+			sha = snap.SHA256
+		}
 		out = append(out, agentProfileView{
 			ID: p.AgentName, Name: p.DisplayName, Description: p.Description, Mode: p.Mode,
 			SubAgents: append([]string(nil), p.SubAgents...), IsDefault: p.IsDefault, Filename: p.Filename,
+			PlaybookPolicy: p.PlaybookPolicy, SHA256: sha,
 		})
 	}
 	return out

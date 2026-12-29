@@ -798,8 +798,18 @@ func (db *DB) SetConversationAgentMode(id, agentMode string) error {
 }
 
 // SetConversationAgentProfile 保存对话选择的编排配置；空字符串表示沿用项目默认或模式默认主代理。
+// 当切换至不同的编排配置时，自动清空已固化的旧剧本快照，以便下一轮重新固化新剧本。
 func (db *DB) SetConversationAgentProfile(id, profileID string) error {
-	_, err := db.Exec("UPDATE conversations SET agent_profile = ? WHERE id = ?", strings.TrimSpace(profileID), id)
+	trimmed := strings.TrimSpace(profileID)
+	current, _ := db.GetConversationAgentProfile(id)
+	if !strings.EqualFold(current, trimmed) {
+		_, err := db.Exec("UPDATE conversations SET agent_profile = ?, pinned_profile_sha256 = '', pinned_profile_json = '' WHERE id = ?", trimmed, id)
+		if err != nil {
+			return fmt.Errorf("更新对话编排配置失败: %w", err)
+		}
+		return nil
+	}
+	_, err := db.Exec("UPDATE conversations SET agent_profile = ? WHERE id = ?", trimmed, id)
 	if err != nil {
 		return fmt.Errorf("更新对话编排配置失败: %w", err)
 	}
@@ -814,6 +824,42 @@ func (db *DB) GetConversationAgentProfile(id string) (string, error) {
 		return "", nil
 	}
 	return strings.TrimSpace(profile), err
+}
+
+// SetConversationModelProfile 保存对话的模型分层档位（inherit | eco | max | test）。
+func (db *DB) SetConversationModelProfile(id, modelProfile string) error {
+	_, err := db.Exec("UPDATE conversations SET model_profile = ? WHERE id = ?", strings.TrimSpace(modelProfile), id)
+	if err != nil {
+		return fmt.Errorf("更新对话模型分层策略失败: %w", err)
+	}
+	return nil
+}
+
+// GetConversationModelProfile 读取对话保存的模型分层档位。
+func (db *DB) GetConversationModelProfile(id string) (string, error) {
+	var mp string
+	err := db.QueryRow("SELECT COALESCE(model_profile, '') FROM conversations WHERE id = ?", id).Scan(&mp)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return strings.TrimSpace(mp), err
+}
+
+// SetConversationPinnedProfile 固化对话首次执行时的剧本快照与 SHA-256 指纹。
+func (db *DB) SetConversationPinnedProfile(id, sha256Hex, snapshotJSON string) error {
+	_, err := db.Exec("UPDATE conversations SET pinned_profile_sha256 = ?, pinned_profile_json = ? WHERE id = ?",
+		strings.TrimSpace(sha256Hex), strings.TrimSpace(snapshotJSON), id)
+	return err
+}
+
+// GetConversationPinnedProfile 读取对话已固化的剧本快照与 SHA-256 指纹。
+func (db *DB) GetConversationPinnedProfile(id string) (sha256Hex string, snapshotJSON string, err error) {
+	err = db.QueryRow("SELECT COALESCE(pinned_profile_sha256, ''), COALESCE(pinned_profile_json, '') FROM conversations WHERE id = ?", id).
+		Scan(&sha256Hex, &snapshotJSON)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	return strings.TrimSpace(sha256Hex), strings.TrimSpace(snapshotJSON), err
 }
 
 func conversationProjectIDColumn(alias string) string {

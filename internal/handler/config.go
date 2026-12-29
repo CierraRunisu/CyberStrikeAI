@@ -2780,6 +2780,16 @@ func updateAIConfig(doc *yaml.Node, cfg config.AIConfig) error {
 		setStringInMap(channelNode, "api_key", ch.APIKey)
 		setStringInMap(channelNode, "base_url", ch.BaseURL)
 		setStringInMap(channelNode, "model", ch.Model)
+		if tier := config.NormalizeModelTier(ch.Tier); tier != "" {
+			setStringInMap(channelNode, "tier", tier)
+		} else {
+			removeKeyFromMap(channelNode, "tier")
+		}
+		if ch.TierPriority > 0 {
+			setIntInMap(channelNode, "tier_priority", ch.TierPriority)
+		} else {
+			removeKeyFromMap(channelNode, "tier_priority")
+		}
 		if ch.ImageInput != "" {
 			setStringInMap(channelNode, "image_input", ch.ImageInput)
 		}

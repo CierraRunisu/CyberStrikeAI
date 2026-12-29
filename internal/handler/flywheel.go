@@ -481,6 +481,8 @@ func (h *FlywheelHandler) ListEvalCases(c *gin.Context) {
 				canSrc = h.db.UserCanAccessResource(session.UserID, session.Scope, "project", items[i].SourceProjectID)
 			case items[i].SourceVulnerabilityID != "":
 				canSrc = h.db.UserCanAccessResource(session.UserID, session.Scope, "vulnerability", items[i].SourceVulnerabilityID)
+			case items[i].SourceAssessmentID != "":
+				canSrc = h.db.UserCanAccessResource(session.UserID, session.Scope, "deep_assessment", items[i].SourceAssessmentID)
 			case items[i].OwnerUserID != "" && items[i].OwnerUserID == session.UserID:
 				canSrc = true
 			}
@@ -488,15 +490,36 @@ func (h *FlywheelHandler) ListEvalCases(c *gin.Context) {
 				items[i].SourceProjectID = ""
 				items[i].SourceVulnerabilityID = ""
 				items[i].SourceConversationID = ""
+				items[i].SourceAssessmentID = ""
 			}
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
+func (h *FlywheelHandler) GetAssessmentCapabilityLadder(c *gin.Context) {
+	aid := strings.TrimSpace(c.Param("id"))
+	if aid == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "assessment id 不能为空"})
+		return
+	}
+	session, _ := security.CurrentSession(c)
+	if session.Scope != database.RBACScopeAll && !h.db.UserCanAccessResource(session.UserID, session.Scope, "deep_assessment", aid) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权访问该深度测评任务"})
+		return
+	}
+	ladder, err := h.svc.EvaluateAssessmentCapabilityLadder(aid, c.Query("canary_nonce"), c.Query("challenge_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ladder": ladder})
+}
+
 func (h *FlywheelHandler) CreateEvalCase(c *gin.Context) {
 	var req struct {
 		VulnerabilityID string `json:"vulnerability_id"`
+		AssessmentID    string `json:"assessment_id"`
 		Title           string `json:"title"`
 		VulnType        string `json:"vulnerability_type"`
 		ExpectedVerdict string `json:"expected_verdict"`
@@ -508,6 +531,19 @@ func (h *FlywheelHandler) CreateEvalCase(c *gin.Context) {
 		return
 	}
 	session, _ := security.CurrentSession(c)
+	if aid := strings.TrimSpace(req.AssessmentID); aid != "" {
+		if session.Scope != database.RBACScopeAll && !h.db.UserCanAccessResource(session.UserID, session.Scope, "deep_assessment", aid) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "无权访问该深度测评任务"})
+			return
+		}
+		ec, ladder, err := h.svc.CreateEvalCaseFromAssessment(aid, session.UserID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "ladder": ladder})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"eval_case": ec, "ladder": ladder})
+		return
+	}
 	if vid := strings.TrimSpace(req.VulnerabilityID); vid != "" {
 		if session.Scope != database.RBACScopeAll && !h.db.UserCanAccessResource(session.UserID, session.Scope, "vulnerability", vid) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "无权访问该漏洞记录"})
@@ -599,10 +635,11 @@ func (h *FlywheelHandler) RunEvaluation(c *gin.Context) {
 	}
 	if h.audit != nil && run != nil {
 		h.audit.RecordOK(c, "flywheel", "run_offline_eval", "执行飞轮离线回归评测", "flywheel_eval_run", run.ID, map[string]any{
-			"flywheel_enabled":  run.FlywheelEnabled,
-			"case_count":        run.CaseCount,
-			"recall_rate":       run.RecallRate,
-			"fp_rejection_rate": run.FPRejectionRate,
+			"flywheel_enabled":     run.FlywheelEnabled,
+			"case_count":           run.CaseCount,
+			"recall_rate":          run.RecallRate,
+			"fp_rejection_rate":    run.FPRejectionRate,
+			"avg_capability_score": run.AvgCapabilityScore,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"eval_run": run})

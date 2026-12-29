@@ -5,6 +5,7 @@ import { resolveEffectiveVision } from '../../lib/model-channel';
 
 export const REASONING_MODES = ['default', 'off', 'on', 'auto'];
 export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const MODEL_PROFILES = ['inherit', 'eco', 'max', 'test'];
 
 export function reasoningSummary(t, mode, effort) {
     if (mode !== 'off' && effort) {
@@ -39,6 +40,7 @@ export function useModelPreferences(canReadConfig) {
     const [storedChannel, setChannel] = useChatPreference('cyberstrike-chat-ai-channel', '');
     const [storedMode, setMode] = useChatPreference('cyberstrike-chat-reasoning-mode', 'default');
     const [storedEffort, setEffort] = useChatPreference('cyberstrike-chat-reasoning-effort', '');
+    const [storedModelProfile, setModelProfile] = useChatPreference('cyberstrike-chat-model-profile', 'inherit');
     const fullConfig = useResource(({ signal } = {}) => api.get('/config', { include_tools: 0 }, { signal }), [canReadConfig], { skip: !canReadConfig });
     const aiData = fullConfig.data?.ai;
     const config = { ...fullConfig, data: aiData };
@@ -58,13 +60,15 @@ export function useModelPreferences(canReadConfig) {
     );
     const mode = REASONING_MODES.includes(storedMode) ? storedMode : 'default';
     const effort = REASONING_EFFORTS.includes(storedEffort) ? storedEffort : '';
+    const modelProfile = MODEL_PROFILES.includes(storedModelProfile) ? storedModelProfile : 'inherit';
     const reasoning = {
         mode: mode === 'default' ? undefined : mode,
         effort: mode === 'off' ? undefined : effort || undefined
     };
 
     return {
-        channel, channels, setChannel, config, mode, setMode, effort, setEffort, overrideBlocked,
+        channel, channels, setChannel, config, mode, setMode, effort, setEffort,
+        modelProfile, setModelProfile, overrideBlocked,
         vision: {
             ready: visionReady,
             model: visionModel,
@@ -73,6 +77,7 @@ export function useModelPreferences(canReadConfig) {
         waitingForChannel: Boolean(canReadConfig && storedChannel && config.loading),
         request: {
             aiChannelId: canReadConfig ? channel || undefined : undefined,
+            modelProfile,
             reasoning: reasoning.mode || reasoning.effort ? reasoning : undefined
         }
     };

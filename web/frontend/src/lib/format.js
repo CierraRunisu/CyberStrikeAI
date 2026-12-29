@@ -24,6 +24,7 @@ export const STATUS_COLOR = {
     running: 'blue',
     pending: 'amber',
     queued: 'amber',
+    waiting_window: 'amber',
     paused: 'grey',
     success: 'green',
     succeeded: 'green',

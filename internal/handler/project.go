@@ -80,6 +80,10 @@ func (h *ProjectHandler) CreateProject(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if err := project.ValidateProjectScopeJSON(req.ScopeJSON); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	p := &database.Project{
 		Name:                strings.TrimSpace(req.Name),
 		Description:         clampProjectDescription(req.Description),
@@ -211,6 +215,12 @@ func (h *ProjectHandler) UpdateProject(c *gin.Context) {
 	}
 	if req.DefaultAgentProfile != nil {
 		if err := h.validateProjectAgentProfile(*req.DefaultAgentProfile); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if req.ScopeJSON != nil {
+		if err := project.ValidateProjectScopeJSON(*req.ScopeJSON); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}

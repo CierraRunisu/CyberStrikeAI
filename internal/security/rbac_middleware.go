@@ -159,6 +159,11 @@ func permissionForRequest(method, fullPath string) string {
 		return crudPermission(method, "config")
 	case strings.HasPrefix(path, "/storage"):
 		return crudPermission(method, "storage")
+	case strings.HasPrefix(path, "/terminal-sessions"):
+		if method == http.MethodGet || method == http.MethodHead {
+			return "chat:read"
+		}
+		return "terminal:execute"
 	case strings.HasPrefix(path, "/terminal"):
 		return "terminal:execute"
 	case strings.HasPrefix(path, "/audit"):

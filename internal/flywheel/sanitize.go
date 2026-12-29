@@ -1,6 +1,9 @@
 package flywheel
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -43,8 +46,9 @@ var (
 	reCloudKeys    = regexp.MustCompile(`\b(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|LTAI[A-Za-z0-9]{12,24}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,})\b`)
 	rePEMBlock     = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	reSecretKV     = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|auth_token|id_token|api_key|apikey|access_token|refresh_token|client_secret|private_key|session_id|jsessionid|phpsessid)\b(\s*[:=]\s*["']?)([^\s"'&;,}\]\r\n]{3,})`)
-	reBearerInline = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*`)
-	reIPv4         = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`)
+	reBearerInline  = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*`)
+	reBenchmarkFlag = regexp.MustCompile(`(?i)(?:(?:flag|ctf|xben|csai_canary|dasctf|hgame|vnctf|rctf|sctf|picoctf|htb)\{[^}\r\n]{4,160}\}|\{[a-z0-9_-]{2,26}_[0-9a-f]{24}\})`)
+	reIPv4          = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`)
 	reEmail        = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b`)
 	reURLHost      = regexp.MustCompile(`(?i)\bhttps?://([A-Za-z0-9.-]+)(:\d+)?`)
 	reDomainToken  = regexp.MustCompile(`\b([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)\b`)
@@ -324,6 +328,11 @@ func SanitizeArtifact(raw string, scope RedactionScope) (string, RedactionReport
 		recordSample(m, "Bearer <REDACTED_TOKEN>")
 		return "Bearer <REDACTED_TOKEN>"
 	})
+	out = reBenchmarkFlag.ReplaceAllStringFunc(out, func(m string) string {
+		report.ReplacedSecrets++
+		recordSample(m, "<REDACTED_BENCH_FLAG>")
+		return "<REDACTED_BENCH_FLAG>"
+	})
 	out = reSecretKV.ReplaceAllStringFunc(out, func(m string) string {
 		sub := reSecretKV.FindStringSubmatch(m)
 		if len(sub) >= 4 && !strings.HasPrefix(sub[3], "<REDACTED") && !strings.EqualFold(sub[3], "true") && !strings.EqualFold(sub[3], "false") {
@@ -519,4 +528,34 @@ func dedupeSortedLongestFirst(items []string) []string {
 		return out[i] < out[j]
 	})
 	return out
+}
+
+// MintEphemeralCanaryFlag generates a deterministic per-run HMAC-SHA256 canary flag
+// so benchmark harnesses can prevent memorized flag leakage while SanitizeArtifact scrubs it from flywheel artifacts.
+func MintEphemeralCanaryFlag(runNonce, challengeID string) string {
+	nonce := strings.TrimSpace(runNonce)
+	if nonce == "" {
+		nonce = "default-nonce"
+	}
+	slug := regexp.MustCompile(`[^a-zA-Z0-9_-]+`).ReplaceAllString(strings.ToLower(strings.TrimSpace(challengeID)), "-")
+	slug = strings.Trim(slug, "-")
+	if slug == "" {
+		slug = "bench"
+	}
+	if len(slug) > 24 {
+		slug = slug[:24]
+	}
+	mac := hmac.New(sha256.New, []byte(nonce))
+	mac.Write([]byte("csai-canary:" + strings.TrimSpace(challengeID)))
+	digest := hex.EncodeToString(mac.Sum(nil))[:24]
+	return fmt.Sprintf("CSAI_CANARY{%s_%s}", slug, digest)
+}
+
+// VerifyEphemeralCanaryFlag checks whether text contains the exact HMAC canary flag for (runNonce, challengeID).
+func VerifyEphemeralCanaryFlag(text, runNonce, challengeID string) bool {
+	if strings.TrimSpace(text) == "" || strings.TrimSpace(runNonce) == "" {
+		return false
+	}
+	expected := MintEphemeralCanaryFlag(runNonce, challengeID)
+	return strings.Contains(text, expected)
 }

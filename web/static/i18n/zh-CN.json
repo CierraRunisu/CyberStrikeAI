@@ -1074,7 +1074,13 @@
     "ledgerPreviewFailed": "AI 提炼项目账本失败",
     "ledgerCommitFailed": "保存项目账本失败",
     "ledgerProjectRequired": "请先选择目标项目",
-    "ledgerRemoveItem": "移除条目"
+    "ledgerRemoveItem": "移除条目",
+    "defaultModelProfile": "默认模型分级策略",
+    "authorizedWindows": "授权执行时间窗（RoE）",
+    "addAuthorizedWindow": "添加授权时间窗",
+    "blackoutWindows": "禁测封网窗口（Blackout）",
+    "addBlackoutWindow": "添加封网窗口",
+    "windowLabelPlaceholder": "窗口备注名称"
   },
   "chat": {
     "runningBadge": "正在运行",
@@ -4334,7 +4340,14 @@
       "fixedHint": "固定文件名决定编排模式，并始终作为该模式的默认编排器。",
       "profileHint": "每个编排器都是一套可在对话、项目、批量任务中选择的编排配置。",
       "default": "设为该模式的默认编排器",
-      "defaultHint": "对话未选择编排配置时使用默认编排器；该模式存在 orchestrator*.md 固定文件时以固定文件为准。"
+      "defaultHint": "对话未选择编排配置时使用默认编排器；该模式存在 orchestrator*.md 固定文件时以固定文件为准。",
+      "modelTier": "认知模型层级",
+      "policyGate": "剧本验收门禁模式",
+      "gateFullMatrix": "全量覆盖矩阵验收（full_matrix）",
+      "gateObjectivePoc": "高价值目标与回执复现优先（objective_poc）",
+      "policyNoise": "剧本默认噪音档位",
+      "policyModelProfile": "剧本默认模型分级策略",
+      "policyDirective": "剧本规划器战术指令"
     }
   },
   "settingsDisplay": {
@@ -4467,7 +4480,13 @@
     "saveVision": "保存视觉模型",
     "visionApplyFailed": "视觉模型配置已写入，但应用失败。",
     "imageHint": "当前通道未启用原生图片输入。可在下方配置独立视觉模型。如果通道支持图片，可将「图片输入能力」切换为「启用」。",
-    "visionDescription": "主模型不支持图片输入时，可由独立视觉模型处理图片，并向主模型返回文字摘要。"
+    "visionDescription": "主模型不支持图片输入时，可由独立视觉模型处理图片，并向主模型返回文字摘要。",
+    "cognitiveTier": "认知层级（Model Tier）",
+    "tierAuto": "自动归类（默认作为主力通道）",
+    "tierHigh": "HIGH（高阶规划 / 架构分解 / 独立复核）",
+    "tierMid": "MID（标准渗透执行 / 代码与接口验证）",
+    "tierLow": "LOW（轻量侦察解析 / 归档摘要）",
+    "tierPriority": "同层路由优先级（越小越优先）"
   },
   "updateUi": {
     "pageHint": "点击「更新」会检查更新源，并自动安装可用版本。",
@@ -7196,7 +7215,8 @@
       "yielded": "分段完成",
       "waiting_progress": "等待新进展",
       "archived": "已归档",
-      "stopped_no_yield": "无成果止损"
+      "stopped_no_yield": "无成果止损",
+      "waiting_window": "等待授权时间窗"
     },
     "contextUsage": "上下文 / 窗口",
     "toolDefinitions": "工具定义",
@@ -7559,7 +7579,9 @@
         "recovered": "测评记录已恢复",
         "recovery_wait": "等待恢复",
         "answer": "已收到答复",
-        "completed": "测评已完成"
+        "completed": "测评已完成",
+        "waiting_window": "进入时间窗挂起",
+        "window_resumed": "授权窗口开启自动唤醒"
       },
       "native_model": "模型处理中",
       "native_tool": "工具处理中",
@@ -8018,7 +8040,9 @@
       "submit": "提交",
       "answerHint": "答复会保存到人工补充并清除待答复状态，随后自动继续测评。",
       "guidanceHint": "当前执行账号可以在测评运行时提交补充，下一轮规划会读取。",
-      "messagePlaceholder": "例如：优先验证登录接口的越权风险，并附上原始请求回执。"
+      "messagePlaceholder": "例如：优先验证登录接口的越权风险，并附上原始请求回执。",
+      "waitingWindowBanner": "当前处于项目非授权时间窗或静默封网期，任务已安全挂起并将于下个开放窗口自动恢复。",
+      "waitingWindowNextBanner": "时间窗保护挂起：{{reason}}（预计自动唤醒时间：{{next}}）"
     },
     "reopen": {
       "needInput": "重开已完成测评请至少填写一项补充目标、验收条件、方向说明或新探索意图",
@@ -8037,7 +8061,8 @@
       "stepTitlePlaceholder": "若填写标题与指令，将直接插入高优待办队列",
       "stepInstruction": "直接注入优先意图具体指令（选填）",
       "stepInstructionPlaceholder": "明确要验证的入口、输入、预期结果与回执要求",
-      "autoStart": "保存后立即启动执行"
+      "autoStart": "保存后立即启动执行",
+      "refreshProfile": "刷新固化的作战剧本快照至磁盘最新版本"
     },
     "credentials": {
       "authPassword": "账号密码",
@@ -8154,7 +8179,18 @@
     "syncLedgerConfirmContent": "将本次测评已排除/未发现的覆盖记录与已关闭假设汇总沉淀至绑定项目的 test/* 账本事实中，并将已结束的步骤会话归档（原始会话与回执证据完整保留）。是否继续？",
     "syncLedgerArchiveChatsOnlyContent": "该测评未绑定项目；将归档本次测评已结束的步骤执行会话（原始会话与回执证据完整保留）。是否继续？",
     "syncLedgerSuccess": "已完成：归档会话 {{archived}} 条，沉淀账本新建 {{created}} / 更新 {{updated}} 条",
-    "syncLedgerFailed": "同步账本或归档会话失败"
+    "syncLedgerFailed": "同步账本或归档会话失败",
+    "modelProfile": {
+      "label": "模型分级策略",
+      "inherit": "默认分级（规划 HIGH / 执行 MID / 摘要 LOW）",
+      "eco": "经济档（优先中低成本通道）",
+      "max": "旗舰档（全阶段高阶推理通道）",
+      "test": "测试档（全阶段轻量快速通道）"
+    },
+    "playbook": {
+      "label": "作战剧本配置",
+      "inheritDefault": "跟随项目或系统默认剧本"
+    }
   },
   "assessmentFindingLinks": {
     "source": "来源深度测评",
@@ -8494,7 +8530,10 @@
     "allowColumn": "白名单严格模式",
     "rateColumn": "节奏治理",
     "isolationColumn": "容器/网络边界",
-    "reviewChanges": "外部 MCP 定义发生变化，请在重新批准前复核差异。涉及的服务为 {{servers}}。"
+    "reviewChanges": "外部 MCP 定义发生变化，请在重新批准前复核差异。涉及的服务为 {{servers}}。",
+    "networkEgressEnforced": "egress_enforced（受控出网网关）",
+    "healthEgressGw": "受控出网网关 {{addr}} · 活跃令牌 {{tokens}}",
+    "healthPtySessions": "持久 PTY 会话 {{count}}"
   },
   "backup": {
     "title": "备份与迁移",
@@ -9227,6 +9266,50 @@
     "backfillUseLLM": "使用 AI 模型精炼候选经验草稿（可选）",
     "backfillZeroTokenHint": "默认关闭：采用零 Token 结构化模板 + 确定性脱敏门禁秒级生成候选草稿，不额外消耗模型额度。",
     "backfillLLMHint": "开启后将调用下方 AI 通道对新增历史漏洞及未人工审阅的草稿进行方法论精炼，耗时随存量漏洞数增加。",
-    "backfillSuccess": "历史存量同步完成：新增草稿 {{created}} · 精炼 {{refined}} · 路由样本 +{{outcomes}} · 漏洞归因 {{attributed}}"
+    "backfillSuccess": "历史存量同步完成：新增草稿 {{created}} · 精炼 {{refined}} · 路由样本 +{{outcomes}} · 漏洞归因 {{attributed}}",
+    "distillLadderBtn": "沉淀能力阶梯用例",
+    "ladderCaseCreated": "已沉淀五级能力阶梯回归用例（等级 {{tier}} · {{score}} 分）",
+    "colCapabilityScore": "能力阶梯均分",
+    "tierDistribution": "五级能力阶梯分布",
+    "colTierReached": "能力阶梯"
+  },
+  "agentTerminal": {
+    "drawerTitle": "持久交互终端（实时旁观与人工接管）",
+    "headerBtn": "交互终端",
+    "headerCountBtn": "交互终端 ({{count}})",
+    "openBtn": "旁观 / 接管终端",
+    "openStepBtn": "查看该步骤交互终端",
+    "takeoverBtn": "人工接管终端",
+    "handbackBtn": "交还 Agent 并生成回执",
+    "closeBtn": "关闭终端",
+    "closeConfirmTitle": "关闭该持久交互终端",
+    "closeConfirmDesc": "关闭后底层 PTY 进程或容器交互会话将立即终止，历史输出回执保留。是否继续？",
+    "closedSuccess": "持久交互终端已关闭",
+    "takeoverSuccess": "已锁定并接管终端，现在可直接输入交互命令",
+    "handbackSuccess": "已交还 Agent 控制权",
+    "handbackWithReceipt": "已交还 Agent 并写入回执 {{receipt}}",
+    "observeReadOnlyHint": "当前处于只读旁观模式，如需输入命令请先点击右上角「人工接管终端」",
+    "noTakeoverPerm": "当前账号缺少 terminal:execute 权限，仅支持只读旁观",
+    "emptyCopy": "当前终端屏幕暂无可复制内容",
+    "emptyTitle": "当前暂无活跃的持久交互终端",
+    "emptyDesc": "当 Agent 调用 terminal_session 工具启动持久 Shell、SSH、数据库或调试会话时，可在此实时旁观并随时人工接管。",
+    "bannerObserve": "只读实时旁观模式：同步镜像 Agent 持久 PTY 输出，不干扰自动化执行；点击「人工接管终端」可暂停 Agent 写入并手动操作。",
+    "bannerAwaitingInput": "检测到终端停留在交互提示符（{{prompt}}），若 Agent 需要人工协助登录或确认，可点击「人工接管终端」处理后交还。",
+    "bannerTakeover": "人工接管模式生效中：Agent 对该终端的调用已安全互斥挂起，您的按键直接发往底层 PTY；交还时增量输出将自动脱敏写入统一证据回执与项目资产。",
+    "wsObserveLive": "实时旁观已连接",
+    "wsTakeoverLive": "人工接管输入已激活",
+    "wsConnecting": "正在连接终端流…",
+    "wsClosed": "终端流已断开",
+    "modeSandbox": "容器沙箱 PTY",
+    "modeHost": "宿主机 PTY",
+    "stepPrefix": "步骤",
+    "states": {
+      "idle": "空闲就绪",
+      "agent_busy": "Agent 执行中",
+      "awaiting_input": "等待交互输入",
+      "operator_takeover": "人工接管中",
+      "exited": "已退出",
+      "running": "Agent 执行中"
+    }
   }
 }

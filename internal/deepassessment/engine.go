@@ -48,11 +48,15 @@ type ReopenInput struct {
 	Guidance        string
 	NewStep         *Step
 	AutoStart       bool
+	AgentProfile    *string
+	PinnedProfile   *config.PinnedPlaybookSnapshot
+	ClearPin        bool
 }
 
 type RuntimeConfigUpdate struct {
 	Concurrency        *int
 	Model              *string
+	ModelProfile       *string
 	HasFallbackModels  bool
 	FallbackModels     []string
 	NoiseProfile       *string
@@ -83,7 +87,7 @@ func (e *Engine) ReopenTask(id, executor string, revision int64, in ReopenInput)
 	e.mu.Unlock()
 
 	hasAddition := strings.TrimSpace(in.AppendObjective) != "" || strings.TrimSpace(in.AppendCriteria) != "" ||
-		strings.TrimSpace(in.Guidance) != "" || in.NewStep != nil
+		strings.TrimSpace(in.Guidance) != "" || in.NewStep != nil || in.AgentProfile != nil || in.PinnedProfile != nil || in.ClearPin
 	var targetRev int64
 	err := e.Store.Change(id, "", "reopened", "原地重开测评，保留既有探索图与证据上下文。", func(t *Task) error {
 		if t.Archived {
@@ -95,8 +99,19 @@ func (e *Engine) ReopenTask(id, executor string, revision int64, in ReopenInput)
 		if t.Status == "completed" && !hasAddition {
 			return fmt.Errorf("重开已完成测评请补充新目标、新验收条件、补充方向或新增意图")
 		}
-		if t.Status != "completed" && t.Status != "cancelled" && t.Status != "stopped_no_yield" && t.Status != "paused" && t.Status != "blocked" && t.Status != "waiting_progress" {
+		if t.Status != "completed" && t.Status != "cancelled" && t.Status != "stopped_no_yield" && t.Status != "paused" && t.Status != "blocked" && t.Status != "waiting_progress" && t.Status != "waiting_window" {
 			return ErrConflict
+		}
+		if in.AgentProfile != nil {
+			t.AgentProfile = strings.TrimSpace(*in.AgentProfile)
+		}
+		if in.ClearPin {
+			t.PinnedProfile = nil
+			t.PinnedProfileSHA256 = ""
+		} else if in.PinnedProfile != nil {
+			cp := *in.PinnedProfile
+			t.PinnedProfile = &cp
+			t.PinnedProfileSHA256 = cp.SHA256
 		}
 		wasInheritedSingle := t.AcceptanceMode != AcceptanceModePerItem && strings.TrimSpace(t.Criteria) == strings.TrimSpace(t.Objective)
 		if extraObj := strings.TrimSpace(in.AppendObjective); extraObj != "" {
@@ -166,6 +181,9 @@ func (e *Engine) UpdateRuntimeConfig(id string, revision int64, upd RuntimeConfi
 		}
 		if upd.Model != nil {
 			t.Model = strings.TrimSpace(*upd.Model)
+		}
+		if upd.ModelProfile != nil {
+			t.ModelProfile = strings.TrimSpace(*upd.ModelProfile)
 		}
 		if upd.HasFallbackModels {
 			cleaned := make([]string, 0, len(upd.FallbackModels))
@@ -245,7 +263,7 @@ func (e *Engine) startWithReopen(id, executor string, revision int64, automatic,
 	if current.Revision != revision || current.Archived || Active(current.Status) || current.Status == "completed" || isStoppedStatus(current.Status) && !reopen || reopen && !isStoppedStatus(current.Status) {
 		return ErrConflict
 	}
-	if automatic && current.Status != "recovering" && current.Status != "waiting_retry" && current.Status != "waiting_progress" {
+	if automatic && current.Status != "recovering" && current.Status != "waiting_retry" && current.Status != "waiting_progress" && current.Status != "waiting_window" {
 		return ErrConflict
 	}
 	resolved, err := e.Store.ReconcileKnownCalls(id, "")
@@ -269,7 +287,7 @@ func (e *Engine) startWithReopen(id, executor string, revision int64, automatic,
 		if t.Revision != revision || Active(t.Status) || t.Status == "completed" || isStoppedStatus(t.Status) && !reopen || reopen && !isStoppedStatus(t.Status) {
 			return ErrConflict
 		}
-		if automatic && t.Status != "recovering" && t.Status != "waiting_retry" && t.Status != "waiting_progress" {
+		if automatic && t.Status != "recovering" && t.Status != "waiting_retry" && t.Status != "waiting_progress" && t.Status != "waiting_window" {
 			return ErrConflict
 		}
 		if len(unknown) > 0 {
@@ -498,6 +516,7 @@ func (e *Engine) run(parent context.Context, id string) {
 	planning, reviewing, decomposing, needPlan := false, false, false, true
 	decomposer, hasDecomposer := e.Runtime.(GoalDecomposer)
 	assetSyncer, hasAssetSyncer := e.Runtime.(AssetSynchronizer)
+	windowChecker, hasWindowChecker := e.Runtime.(TimeWindowChecker)
 	lastChange, changeErr := e.Store.ChangeVersion(id)
 	if changeErr != nil {
 		return
@@ -588,9 +607,13 @@ func (e *Engine) run(parent context.Context, id string) {
 			})
 			return
 		}
+		var windowHold *TimeWindowHold
+		if hasWindowChecker {
+			windowHold = windowChecker.CheckTimeWindow(t)
+		}
 		// A worker completion makes dependent work runnable immediately, even
 		// while another worker or the planner is still waiting for a model.
-		if !inRetryCooldown {
+		if !inRetryCooldown && windowHold == nil {
 			for _, step := range t.Queue() {
 				if len(workers) >= t.Concurrency {
 					break
@@ -680,6 +703,11 @@ func (e *Engine) run(parent context.Context, id string) {
 						} else if runErr != nil {
 							s.Status = "failed"
 							s.Summary = Clip(runErr.Error(), 16000)
+						} else if out.Status == "window_paused" {
+							s.Status = "pending"
+							if s.Attempts > 0 {
+								s.Attempts--
+							}
 						} else if out.Status == "yielded" {
 							if out.Progress == s.LastProgress {
 								s.StalledSegments++
@@ -762,6 +790,23 @@ func (e *Engine) run(parent context.Context, id string) {
 				ready = ready || t.Ready(s)
 			}
 			if ready {
+				if windowHold != nil {
+					if windowHold.NoFutureWindow || windowHold.ResumeAt == nil {
+						stop("paused", windowHold.Reason)
+						return
+					}
+					wake := windowHold.ResumeAt.UTC()
+					_ = e.Store.Change(id, "", "waiting_window", windowHold.Reason, func(current *Task) error {
+						if current.Status != "running" || ctx.Err() != nil {
+							return ErrConflict
+						}
+						current.Status = "waiting_window"
+						current.Summary = Clip(windowHold.Reason, 12000)
+						current.NextWake = &wake
+						return nil
+					})
+					return
+				}
 				continue
 			}
 			if len(t.Steps) == 0 {
@@ -987,6 +1032,9 @@ func (e *Engine) StartRecovery() {
 			waiting, err := e.Store.List("", "all", "waiting_retry", "", 100, 0)
 			if err == nil {
 				tasks = append(tasks, waiting...)
+				if winTasks, wErr := e.Store.List("", "all", "waiting_window", "", 100, 0); wErr == nil {
+					tasks = append(tasks, winTasks...)
+				}
 				more, err := e.Store.List("", "all", "waiting_progress", "", 100, 0)
 				if err == nil {
 					tasks = append(tasks, more...)
@@ -1016,7 +1064,7 @@ func (e *Engine) StartRecovery() {
 						return
 					}
 					_ = e.Store.Change(t.ID, "", "recovery_wait", err.Error(), func(current *Task) error {
-						if current.Status == "recovering" || current.Status == "waiting_retry" || current.Status == "waiting_progress" {
+						if current.Status == "recovering" || current.Status == "waiting_retry" || current.Status == "waiting_progress" || current.Status == "waiting_window" {
 							current.Status = "paused"
 							current.Summary = err.Error()
 						}

@@ -140,7 +140,7 @@ func (s *Service) PreviewDataset(filter DatasetExportFilter) (*DatasetPreview, e
 
 func (s *Service) exportSFTTrajectories(filter DatasetExportFilter, format string, prune bool, maxRecords int, out io.Writer) (int, int, error) {
 	// Select conversations linked to confirmed/fixed vulnerabilities (backed by completed tool executions).
-	query := `SELECT DISTINCT c.id, COALESCE(c.project_id,'')
+	query := `SELECT DISTINCT c.id, COALESCE(c.project_id,''), COALESCE(c.agent_profile,''), COALESCE(c.pinned_profile_sha256,'')
 		FROM conversations c
 		JOIN vulnerabilities v ON v.conversation_id = c.id
 		WHERE v.status IN ('confirmed','fixed') AND v.manually_archived = 0
@@ -157,11 +157,11 @@ func (s *Service) exportSFTTrajectories(filter DatasetExportFilter, format strin
 	if err != nil {
 		return 0, 0, err
 	}
-	type convRef struct{ id, projectID string }
+	type convRef struct{ id, projectID, agentProfile, pinnedSHA string }
 	var candidates []convRef
 	for rows.Next() {
 		var cr convRef
-		if rows.Scan(&cr.id, &cr.projectID) == nil {
+		if rows.Scan(&cr.id, &cr.projectID, &cr.agentProfile, &cr.pinnedSHA) == nil {
 			candidates = append(candidates, cr)
 		}
 	}
@@ -189,9 +189,17 @@ func (s *Service) exportSFTTrajectories(filter DatasetExportFilter, format strin
 		}
 		var record any
 		if format == "sharegpt_jsonl" {
-			record = formatShareGPTRecord(sanTurns)
+			rec := formatShareGPTRecord(sanTurns)
+			if cr.agentProfile != "" || cr.pinnedSHA != "" {
+				rec["playbook"] = map[string]string{"profile": cr.agentProfile, "sha256": cr.pinnedSHA}
+			}
+			record = rec
 		} else {
-			record = map[string]any{"messages": sanTurns}
+			rec := map[string]any{"messages": sanTurns}
+			if cr.agentProfile != "" || cr.pinnedSHA != "" {
+				rec["metadata"] = map[string]string{"agent_profile": cr.agentProfile, "pinned_profile_sha256": cr.pinnedSHA}
+			}
+			record = rec
 		}
 		lineBytes, err := json.Marshal(record)
 		if err != nil {

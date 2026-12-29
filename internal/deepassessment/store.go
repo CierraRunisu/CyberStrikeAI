@@ -239,7 +239,7 @@ func (s *Store) Delete(id string) error {
 // Recover prepares safe segments for automatic continuation. A call with no
 // committed receipt remains uncertain and is never automatically replayed.
 func (s *Store) Recover() error {
-	rows, err := s.DB.Query(`SELECT id FROM deep_assessments t WHERE status IN ('running','pausing','cancelling','recovering','waiting_retry','waiting_progress')
+	rows, err := s.DB.Query(`SELECT id FROM deep_assessments t WHERE status IN ('running','pausing','cancelling','recovering','waiting_retry','waiting_progress','waiting_window')
  OR (status='cancelled' AND EXISTS(SELECT 1 FROM json_each(t.payload,'$.steps') st WHERE json_extract(st.value,'$.status') IN ('running','pausing','interrupted')))`)
 	if err != nil {
 		return err

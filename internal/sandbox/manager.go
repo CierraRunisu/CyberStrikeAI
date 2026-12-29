@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,13 +25,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const ManagedInternalNetwork = "csai-egress-net"
+
+// EgressBinder issues and revokes per-sandbox controlled proxy credentials when Network == "egress_enforced".
+type EgressBinder interface {
+	IssueScopeProxy(scopeKey, ownerID, convID, projID, hostAddr string) (httpURL, socksURL string, port int, err error)
+	RevokeScope(scopeKey string)
+}
+
 type Instance struct {
-	Name      string    `json:"name"`
-	Scope     string    `json:"scope"`
-	Root      string    `json:"root"`
-	Image     string    `json:"image"`
-	Network   string    `json:"network"`
-	CreatedAt time.Time `json:"created_at"`
+	Name          string    `json:"name"`
+	Scope         string    `json:"scope"`
+	Root          string    `json:"root"`
+	Image         string    `json:"image"`
+	Network       string    `json:"network"`
+	EgressManaged bool      `json:"egress_managed,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 type Manager struct {
 	instance  string
@@ -38,6 +48,7 @@ type Manager struct {
 	root      string
 	instances map[string]Instance
 	config    func() config.SandboxConfig
+	egress    EgressBinder
 	run       func(context.Context, ...string) ([]byte, error)
 }
 
@@ -60,6 +71,30 @@ func New(root string, cfg func() config.SandboxConfig, instanceID ...string) *Ma
 func docker(ctx context.Context, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 }
+func (m *Manager) SetEgressBinder(b EgressBinder) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.egress = b
+	m.mu.Unlock()
+}
+
+func (m *Manager) ensureInternalNetworkLocked(ctx context.Context) (string, error) {
+	out, err := m.run(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}", ManagedInternalNetwork)
+	if err != nil {
+		if createOut, cErr := m.run(ctx, "network", "create", "--internal", "--label", "csai.managed=egress-net", ManagedInternalNetwork); cErr != nil {
+			return "", fmt.Errorf("创建隔离内部网络 %s 失败: %s", ManagedInternalNetwork, safeDockerError(createOut))
+		}
+		out, _ = m.run(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}", ManagedInternalNetwork)
+	}
+	gw := strings.TrimSpace(string(out))
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" || gw == "" {
+		return "host.docker.internal", nil
+	}
+	return gw, nil
+}
+
 func (m *Manager) Enabled() bool { return m != nil && m.config().Enabled }
 func shortHash(s string) string  { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:12]) }
 func (m *Manager) Workspace(owner, conversation string) (string, error) {
@@ -107,12 +142,50 @@ func (m *Manager) Ensure(ctx context.Context, scope, root string) (Instance, err
 			return Instance{}, e
 		}
 	}
-	args := []string{"run", "--detach", "--name", name, "--label", "csai.managed=task", "--label", "csai.instance=" + m.instance, "--label", "csai.scope=" + shortHash(scope), "--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--memory", strconv.Itoa(cfg.MemoryMiB) + "m", "--memory-swap", strconv.Itoa(cfg.MemoryMiB) + "m", "--cpus", strconv.FormatFloat(cfg.CPUs, 'f', 2, 64), "--pids-limit", strconv.Itoa(cfg.PIDs), "--network", cfg.Network, "--mount", "type=bind,source=" + root + ",target=" + root, "--tmpfs", "/tmp:rw,nosuid,nodev,size=268435456,mode=1777", "--workdir", root, "--env", "TMPDIR=/tmp", "--env", "HOME=/tmp", "--entrypoint", "/bin/sh", cfg.Image, "-c", "while :; do sleep 3600; done"}
+	dockerNet := cfg.Network
+	var extraRunArgs []string
+	egressManaged := false
+	if cfg.Network == "egress_enforced" {
+		if m.egress == nil {
+			return Instance{}, errors.New("沙箱已配置为 egress_enforced，但宿主受控出站网关未初始化")
+		}
+		gwHost, nErr := m.ensureInternalNetworkLocked(ctx)
+		if nErr != nil {
+			return Instance{}, nErr
+		}
+		ownerID, convID, _ := strings.Cut(scope, "\x00")
+		httpProxy, socksProxy, _, pErr := m.egress.IssueScopeProxy(scope, ownerID, convID, "", gwHost)
+		if pErr != nil {
+			return Instance{}, pErr
+		}
+		dockerNet = ManagedInternalNetwork
+		egressManaged = true
+		if runtime.GOOS == "linux" {
+			extraRunArgs = append(extraRunArgs, "--add-host", "host.docker.internal:host-gateway")
+		}
+		extraRunArgs = append(extraRunArgs,
+			"--env", "HTTP_PROXY="+httpProxy,
+			"--env", "HTTPS_PROXY="+httpProxy,
+			"--env", "ALL_PROXY="+socksProxy,
+			"--env", "http_proxy="+httpProxy,
+			"--env", "https_proxy="+httpProxy,
+			"--env", "all_proxy="+socksProxy,
+			"--env", "NO_PROXY=127.0.0.1,localhost",
+			"--env", "no_proxy=127.0.0.1,localhost",
+		)
+	}
+
+	args := []string{"run", "--detach", "--name", name, "--label", "csai.managed=task", "--label", "csai.instance=" + m.instance, "--label", "csai.scope=" + shortHash(scope), "--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--memory", strconv.Itoa(cfg.MemoryMiB) + "m", "--memory-swap", strconv.Itoa(cfg.MemoryMiB) + "m", "--cpus", strconv.FormatFloat(cfg.CPUs, 'f', 2, 64), "--pids-limit", strconv.Itoa(cfg.PIDs), "--network", dockerNet}
+	args = append(args, extraRunArgs...)
+	args = append(args, "--mount", "type=bind,source="+root+",target="+root, "--tmpfs", "/tmp:rw,nosuid,nodev,size=268435456,mode=1777", "--workdir", root, "--env", "TMPDIR=/tmp", "--env", "HOME=/tmp", "--entrypoint", "/bin/sh", cfg.Image, "-c", "while :; do sleep 3600; done")
 	out, e := m.run(ctx, args...)
 	if e != nil {
+		if egressManaged && m.egress != nil {
+			m.egress.RevokeScope(scope)
+		}
 		return Instance{}, fmt.Errorf("创建沙箱失败（请检查 Docker、镜像和网络配置）: %s", safeDockerError(out))
 	}
-	instance := Instance{Name: name, Scope: scope, Root: root, Image: cfg.Image, Network: cfg.Network, CreatedAt: time.Now().UTC()}
+	instance := Instance{Name: name, Scope: scope, Root: root, Image: cfg.Image, Network: cfg.Network, EgressManaged: egressManaged, CreatedAt: time.Now().UTC()}
 	m.instances[scope] = instance
 	return instance, nil
 }
@@ -175,6 +248,76 @@ func (m *Manager) Prepare(ctx context.Context, cmd *exec.Cmd, scope, root string
 	return nil
 }
 
+// PrepareInteractive wraps cmd in an interactive `docker exec -i -t` inside the
+// confined task sandbox container, preserving all container security & egress boundaries.
+func (m *Manager) PrepareInteractive(ctx context.Context, cmd *exec.Cmd, scope, root string, extraEnv ...string) (bool, string, error) {
+	if !m.Enabled() {
+		return false, "", nil
+	}
+	instance, e := m.Ensure(ctx, scope, root)
+	if e != nil {
+		return false, "", e
+	}
+	cwd := cmd.Dir
+	if cwd == "" {
+		cwd = root
+	}
+	cwd, e = Confine(root, cwd, true)
+	if e != nil {
+		return false, "", e
+	}
+	original := append([]string{}, cmd.Args...)
+	if len(original) == 0 {
+		return false, "", errors.New("empty command")
+	}
+	original[0] = filepath.Base(original[0])
+	execToken := uuid.NewString()
+	args := []string{
+		"docker", "exec", "-i", "-t",
+		"--workdir", cwd,
+		"--env", "TERM=xterm-256color",
+		"--env", "COLUMNS=120",
+		"--env", "LINES=36",
+		"--env", "CSAI_EXEC_TOKEN=" + execToken,
+	}
+	env := os.Environ()
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "CSAI_HTTP_PROXY_CONFIG=") ||
+			strings.HasPrefix(entry, "HTTP_PROXY=") ||
+			strings.HasPrefix(entry, "HTTPS_PROXY=") ||
+			strings.HasPrefix(entry, "ALL_PROXY=") ||
+			strings.HasPrefix(entry, "NO_PROXY=") {
+			if k, _, ok := strings.Cut(entry, "="); ok {
+				args = append(args, "--env", k)
+				env = append(env, entry)
+			}
+		}
+	}
+	for _, kv := range extraEnv {
+		if strings.TrimSpace(kv) != "" {
+			args = append(args, "--env", kv)
+		}
+	}
+	args = append(args, instance.Name)
+	args = append(args, original...)
+	path, e := exec.LookPath("docker")
+	if e != nil {
+		return false, "", e
+	}
+	cmd.Path = path
+	cmd.Args = args
+	cmd.Dir = ""
+	cmd.Env = env
+	cmd.Cancel = func() error {
+		err := m.terminateExec(instance.Name, execToken)
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		return err
+	}
+	return true, instance.Name, nil
+}
+
 // terminateExec stops only the canceled docker-exec process tree inside the
 // container, preserving the session container and /tmp for subsequent steps.
 func (m *Manager) terminateExec(containerName, token string) error {
@@ -193,8 +336,12 @@ func (m *Manager) Invalidate(scope string) {
 		return
 	}
 	m.mu.Lock()
+	eg := m.egress
 	delete(m.instances, scope)
 	m.mu.Unlock()
+	if eg != nil {
+		eg.RevokeScope(scope)
+	}
 }
 func (m *Manager) Stop(scope string) error {
 	if m == nil {
@@ -202,7 +349,11 @@ func (m *Manager) Stop(scope string) error {
 	}
 	m.mu.Lock()
 	instance, ok := m.instances[scope]
+	eg := m.egress
 	m.mu.Unlock()
+	if eg != nil {
+		eg.RevokeScope(scope)
+	}
 	if !ok {
 		return nil
 	}

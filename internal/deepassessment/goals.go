@@ -167,8 +167,8 @@ func (s *Store) SaveConstraints(taskID, origin string, constraints []AssessmentC
 }
 
 // EffectiveNoiseProfile returns the task's override when set, otherwise the
-// linked project's noise_profile from scope_json.
-func EffectiveNoiseProfile(taskNoise, projectScopeJSON string) string {
+// linked project's noise_profile from scope_json, falling back to playbookDefaults.
+func EffectiveNoiseProfile(taskNoise, projectScopeJSON string, playbookDefaults ...string) string {
 	if n := strings.TrimSpace(taskNoise); n != "" {
 		if n == "off" {
 			return ""
@@ -179,7 +179,15 @@ func EffectiveNoiseProfile(taskNoise, projectScopeJSON string) string {
 		NoiseProfile string `json:"noise_profile"`
 	}
 	if json.Unmarshal([]byte(strings.TrimSpace(projectScopeJSON)), &payload) == nil {
-		if n := strings.TrimSpace(payload.NoiseProfile); n != "" && n != "off" {
+		if n := strings.TrimSpace(payload.NoiseProfile); n != "" {
+			if n == "off" {
+				return ""
+			}
+			return n
+		}
+	}
+	for _, d := range playbookDefaults {
+		if n := strings.TrimSpace(d); n != "" && n != "off" {
 			return n
 		}
 	}
@@ -207,8 +215,14 @@ func RenderTaskExecutionPolicy(t *Task, goals []AssessmentGoal, constraints []As
 			fmt.Fprintf(&b, "- [%s/%s] %q\n", c.Kind, c.Origin, c.Text)
 		}
 	}
-	if noise := EffectiveNoiseProfile(t.NoiseProfile, projectScopeJSON); noise != "" {
+	if noise := EffectiveNoiseProfile(t.NoiseProfile, projectScopeJSON, t.PlaybookDefaultNoiseProfile()); noise != "" {
 		b.WriteString(project.BuildNoiseProfileBlock(noise))
+	}
+	if t != nil && t.PinnedProfile != nil {
+		fmt.Fprintf(&b, "\n[已固化场景剧本 · %s (%s · sha256:%s)]\n", t.PinnedProfile.DisplayName, t.PinnedProfile.AgentName, Clip(t.PinnedProfileSHA256, 12))
+		if dir := t.PlaybookPlannerDirective(); dir != "" {
+			b.WriteString(dir + "\n")
+		}
 	}
 	return b.String()
 }

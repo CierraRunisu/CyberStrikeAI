@@ -8,9 +8,48 @@ import (
 	"cyberstrike-ai/internal/agents"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/modeltier"
+	"cyberstrike-ai/internal/project"
 )
 
 type agentProfileKey struct{}
+type modelProfileKey struct{}
+
+// WithModelProfile 为本次运行显式指定模型认知分层策略（inherit | eco | max | test）。
+func WithModelProfile(ctx context.Context, modelProfile string) context.Context {
+	return context.WithValue(ctx, modelProfileKey{}, strings.TrimSpace(modelProfile))
+}
+
+func modelProfileOverride(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	v, ok := ctx.Value(modelProfileKey{}).(string)
+	return v, ok
+}
+
+// ResolveEffectiveModelProfile 按优先级解析模型认知分层档位：
+// 运行上下文显式指定 > 对话保存的选择 > 剧本默认策略 > 项目 scope_json.default_model_profile > inherit。
+func ResolveEffectiveModelProfile(ctx context.Context, db *database.DB, conversationID, projectID string, profile *agents.OrchestratorMarkdown) string {
+	var ctxOverride, convPref, playbookPref, projPref string
+	if v, ok := modelProfileOverride(ctx); ok && strings.TrimSpace(v) != "" {
+		ctxOverride = v
+	}
+	if db != nil {
+		if cid := strings.TrimSpace(conversationID); cid != "" {
+			convPref, _ = db.GetConversationModelProfile(cid)
+		}
+		if pid := strings.TrimSpace(projectID); pid != "" {
+			if proj, err := db.GetProject(pid); err == nil && proj != nil {
+				projPref = project.ParseProjectScope(proj.ScopeJSON).DefaultModelProfile
+			}
+		}
+	}
+	if profile != nil && profile.PlaybookPolicy != nil {
+		playbookPref = profile.PlaybookPolicy.DefaultModelProfile
+	}
+	return modeltier.EffectiveModelProfile(ctxOverride, convPref, playbookPref, projPref)
+}
 
 // WithAgentProfile 为本次运行显式指定编排配置（主代理 ID），优先于对话与项目上的设置。
 // 传入空字符串表示显式使用模式默认主代理（忽略对话与项目设置）。

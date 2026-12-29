@@ -51,9 +51,13 @@ type Task struct {
 	ProxyPolicy            *config.ProxyConfig `json:"proxy_policy,omitempty"`
 	DecomposeGoals         bool                `json:"decompose_goals,omitempty"`
 	GoalsDecomposed        bool                `json:"goals_decomposed,omitempty"`
-	Role                   string              `json:"role"`
-	Model                  string              `json:"model"`
-	Language               string              `json:"language,omitempty"`
+	Role                   string                         `json:"role"`
+	Model                  string                         `json:"model"`
+	ModelProfile           string                         `json:"model_profile,omitempty"`
+	AgentProfile           string                         `json:"agent_profile,omitempty"`
+	PinnedProfileSHA256    string                         `json:"pinned_profile_sha256,omitempty"`
+	PinnedProfile          *config.PinnedPlaybookSnapshot `json:"pinned_profile,omitempty"`
+	Language               string                         `json:"language,omitempty"`
 	HITLPolicy             string              `json:"hitl_policy"`
 	Concurrency            int                 `json:"concurrency"`
 	MaxRounds              int                 `json:"max_rounds,omitempty"`
@@ -188,6 +192,20 @@ type AssetSynchronizer interface {
 	SyncAssets(*Task) error
 }
 
+// TimeWindowHold describes an active testing-window suspension for a task.
+type TimeWindowHold struct {
+	Reason         string
+	ResumeAt       *time.Time
+	NoFutureWindow bool
+}
+
+// TimeWindowChecker is an optional Runtime extension checked before dispatching
+// target-acting worker steps. Offline planning, goal decomposition, and final
+// review of already-collected evidence remain permitted outside the window.
+type TimeWindowChecker interface {
+	CheckTimeWindow(*Task) *TimeWindowHold
+}
+
 func (t *Task) EffectiveScope() string {
 	scope := strings.TrimSpace(t.Scope)
 	if scope == "" || scope == strings.TrimSpace(t.Objective) {
@@ -265,7 +283,51 @@ func (t *Task) Validate() error {
 	default:
 		return fmt.Errorf("invalid proxy_mode (must be inherit, direct, fixed, or pool)")
 	}
+	switch strings.ToLower(strings.TrimSpace(t.ModelProfile)) {
+	case "", "inherit", "eco", "max", "test":
+		if strings.EqualFold(strings.TrimSpace(t.ModelProfile), "inherit") {
+			t.ModelProfile = ""
+		} else {
+			t.ModelProfile = strings.ToLower(strings.TrimSpace(t.ModelProfile))
+		}
+	default:
+		return fmt.Errorf("invalid model_profile (must be inherit, eco, max, or test)")
+	}
 	return nil
+}
+
+// EffectiveAcceptanceGateMode returns "objective_first" or "full_coverage" (default).
+func (t *Task) EffectiveAcceptanceGateMode() string {
+	if t != nil && t.PinnedProfile != nil && t.PinnedProfile.Policy != nil {
+		if strings.EqualFold(strings.TrimSpace(t.PinnedProfile.Policy.AcceptanceGateMode), "objective_first") {
+			return "objective_first"
+		}
+	}
+	return "full_coverage"
+}
+
+// PlaybookDefaultNoiseProfile returns the pinned playbook's default noise profile when present.
+func (t *Task) PlaybookDefaultNoiseProfile() string {
+	if t != nil && t.PinnedProfile != nil && t.PinnedProfile.Policy != nil {
+		return strings.TrimSpace(t.PinnedProfile.Policy.DefaultNoiseProfile)
+	}
+	return ""
+}
+
+// PlaybookDefaultModelProfile returns the pinned playbook's default model profile when present.
+func (t *Task) PlaybookDefaultModelProfile() string {
+	if t != nil && t.PinnedProfile != nil && t.PinnedProfile.Policy != nil {
+		return strings.TrimSpace(t.PinnedProfile.Policy.DefaultModelProfile)
+	}
+	return ""
+}
+
+// PlaybookPlannerDirective returns the pinned playbook's custom planner/reviewer directive when present.
+func (t *Task) PlaybookPlannerDirective() string {
+	if t != nil && t.PinnedProfile != nil && t.PinnedProfile.Policy != nil {
+		return strings.TrimSpace(t.PinnedProfile.Policy.PlannerDirective)
+	}
+	return ""
 }
 
 func (t *Task) Step(id string) *Step {

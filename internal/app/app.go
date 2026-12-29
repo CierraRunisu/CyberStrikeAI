@@ -23,6 +23,7 @@ import (
 	"cyberstrike-ai/internal/c2"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/egressgw"
 	"cyberstrike-ai/internal/flywheel"
 	"cyberstrike-ai/internal/handler"
 	"cyberstrike-ai/internal/hitl"
@@ -38,6 +39,7 @@ import (
 	"cyberstrike-ai/internal/security"
 	"cyberstrike-ai/internal/skillpackage"
 	"cyberstrike-ai/internal/storage"
+	"cyberstrike-ai/internal/termsession"
 	"cyberstrike-ai/internal/toolguard"
 
 	"github.com/gin-gonic/gin"
@@ -528,6 +530,9 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	skillsHandler.SetAudit(auditSvc)
 	fofaHandler := handler.NewFofaHandler(cfg, log.Logger)
 	terminalHandler := handler.NewTerminalHandler(log.Logger)
+	terminalHandler.SetDB(db)
+	terminalHandler.SetAudit(auditSvc)
+	terminalHandler.BindSessionHooks()
 	if db != nil {
 		skillsHandler.SetDB(db) // 设置数据库连接以便获取调用统计
 	}
@@ -1077,6 +1082,12 @@ func (a *App) Shutdown() {
 
 func (a *App) shutdown() {
 	defer func() {
+		if tm := termsession.Default(); tm != nil {
+			tm.Close()
+		}
+		if egw := egressgw.Default(); egw != nil {
+			_ = egw.Close()
+		}
 		if sb := sandbox.Default(); sb != nil {
 			if err := sb.Close(); err != nil {
 				a.logger.Warn("Sandbox cleanup unconfirmed", zap.Error(err))
@@ -1512,6 +1523,13 @@ func setupRoutes(
 		protected.POST("/terminal/run/stream", terminalHandler.RunCommandStream)
 		protected.GET("/terminal/ws", terminalHandler.RunCommandWS)
 
+		// Agent 持久化交互 PTY 会话（实时旁观、人工暂停接管与回执交还）
+		protected.GET("/terminal-sessions", terminalHandler.ListTerminalSessions)
+		protected.GET("/terminal-sessions/:id", terminalHandler.GetTerminalSession)
+		protected.POST("/terminal-sessions/:id/takeover", terminalHandler.TakeoverTerminalSession)
+		protected.DELETE("/terminal-sessions/:id", terminalHandler.CloseTerminalSession)
+		protected.GET("/terminal-sessions/:id/ws", terminalHandler.WatchTerminalSessionWS)
+
 		// 平台审计日志
 		handler.RegisterAuditRoutes(protected, auditHandler)
 
@@ -1580,6 +1598,7 @@ func setupRoutes(
 				flywheelRoutes.GET("/eval/cases", app.flywheelHandler.ListEvalCases)
 				flywheelRoutes.POST("/eval/cases", app.flywheelHandler.CreateEvalCase)
 				flywheelRoutes.DELETE("/eval/cases/:id", app.flywheelHandler.DeleteEvalCase)
+				flywheelRoutes.GET("/eval/assessment-ladder/:id", app.flywheelHandler.GetAssessmentCapabilityLadder)
 				flywheelRoutes.GET("/eval/runs", app.flywheelHandler.ListEvalRuns)
 				flywheelRoutes.GET("/eval/runs/:id", app.flywheelHandler.GetEvalRun)
 				flywheelRoutes.POST("/eval/runs", app.flywheelHandler.RunEvaluation)

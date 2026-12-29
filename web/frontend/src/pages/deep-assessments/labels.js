@@ -178,7 +178,7 @@ export function canStart(task) {
 
 export function canPause(task) {
     return Boolean(task) && !task.archived
-        && ['running', 'recovering', 'waiting_retry', 'waiting_progress'].includes(task.status);
+        && ['running', 'recovering', 'waiting_retry', 'waiting_progress', 'waiting_window'].includes(task.status);
 }
 
 export function canCancel(task) {

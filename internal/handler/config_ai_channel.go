@@ -21,6 +21,8 @@ type AIChannelUpdate struct {
 	APIKey              *string `json:"api_key,omitempty"`
 	Model               *string `json:"model,omitempty"`
 	ImageInput          *string `json:"image_input,omitempty"`
+	Tier                *string `json:"tier,omitempty"`
+	TierPriority        *int    `json:"tier_priority,omitempty"`
 	ContextProfile      *string `json:"context_profile,omitempty"`
 	ContextWindow       *int    `json:"context_window,omitempty"`
 	MaxTotalTokens      *int    `json:"max_total_tokens,omitempty"`
@@ -99,6 +101,22 @@ func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
 		ch.ImageInput = ""
 	}
 
+	if u.Tier != nil {
+		rawTier := strings.TrimSpace(*u.Tier)
+		if rawTier == "" {
+			ch.Tier = ""
+		} else if norm := config.NormalizeModelTier(rawTier); norm != "" {
+			ch.Tier = norm
+		} else {
+			return nil, fmt.Errorf("模型层级 tier 无效（仅支持 high、mid、low 或留空）")
+		}
+	}
+	if u.TierPriority != nil {
+		if *u.TierPriority < 0 || *u.TierPriority > 10000 {
+			return nil, fmt.Errorf("tier_priority 须在 0..10000 之间")
+		}
+		ch.TierPriority = *u.TierPriority
+	}
 	for _, field := range []struct{ target, value *string }{
 		{&ch.Name, u.Name},
 		{&ch.Provider, u.Provider},

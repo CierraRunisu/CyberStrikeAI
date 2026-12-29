@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Collapse, Spin, Tag, Typography } from '@douyinfe/semi-ui';
 import { MarkdownView, JsonViewer } from '../../components/ui';
+import { extractTerminalSessionId } from '../../components/AgentTerminalDrawer';
 import { api, errorMessage } from '../../lib/http';
 import { formatNumber } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
@@ -94,7 +95,7 @@ function ReasoningBlock({ block, defaultOpen }) {
     );
 }
 
-function ToolBlock({ block, index, total }) {
+function ToolBlock({ block, index, total, onOpenTerminalSession }) {
     const { t } = useI18n();
     const [open, setOpen] = useState(false);
     const [loadedArgs, setLoadedArgs] = useState(undefined);
@@ -157,13 +158,32 @@ function ToolBlock({ block, index, total }) {
     const resultText = open ? effectiveResult : '';
 
     const name = block.toolName || t('chat.unknownTool', null, '未知工具');
+    const isTerminalTool = name === 'terminal_session';
+    const terminalSessionId = useMemo(
+        () => (isTerminalTool ? extractTerminalSessionId(effectiveArgs, effectiveResult) : ''),
+        [isTerminalTool, effectiveArgs, effectiveResult]
+    );
     const header = (
         <span className="chat-tool-head">
             <span className="chat-tool-name">
                 {block.agentName ? `${block.agentName} · ` : ''}
                 {t('chat.callTool', { name, index, total }, `调用工具: ${name} (${index}/${total})`)}
             </span>
-            <Tag size="small" color={meta.color} shape="circle">{t(meta.key)}</Tag>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {isTerminalTool && onOpenTerminalSession && (
+                    <button
+                        type="button"
+                        className="chat-link-btn"
+                        onClick={event => {
+                            event.stopPropagation();
+                            onOpenTerminalSession(terminalSessionId);
+                        }}
+                    >
+                        {t('agentTerminal.openBtn')}
+                    </button>
+                )}
+                <Tag size="small" color={meta.color} shape="circle">{t(meta.key)}</Tag>
+            </span>
         </span>
     );
     if (!hasBody) {
@@ -270,7 +290,8 @@ const TurnBody = memo(function TurnBody({
     events,
     streaming = false,
     openReasoning = false,
-    isAssistant = false
+    isAssistant = false,
+    onOpenTerminalSession
 }) {
     const { t } = useI18n();
     const list = Array.isArray(blocks) ? blocks : [];
@@ -285,7 +306,7 @@ const TurnBody = memo(function TurnBody({
                 }
                 if (block.kind === 'tool') {
                     toolIndex += 1;
-                    return <ToolBlock key={block.id} block={block} index={toolIndex} total={toolCount} />;
+                    return <ToolBlock key={block.id} block={block} index={toolIndex} total={toolCount} onOpenTerminalSession={onOpenTerminalSession} />;
                 }
                 if (block.kind === 'iteration') {
                     return (

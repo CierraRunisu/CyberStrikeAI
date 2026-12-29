@@ -11,9 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"cyberstrike-ai/internal/agents"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
+	"cyberstrike-ai/internal/multiagent"
 	"cyberstrike-ai/internal/security"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -122,9 +124,15 @@ func (h *AgentHandler) DeepAssessmentOptions(c *gin.Context) {
 	}
 	models := []gin.H{}
 	for id, ch := range cfg.AI.Channels {
-		models = append(models, gin.H{"id": id, "name": ch.Name, "model": ch.Model})
+		models = append(models, gin.H{"id": id, "name": ch.Name, "model": ch.Model, "tier": config.NormalizeModelTier(ch.Tier), "tier_priority": ch.TierPriority})
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i]["id"].(string) < models[j]["id"].(string) })
+	agentProfiles := []agentProfileView{}
+	if strings.TrimSpace(h.agentsMarkdownDir) != "" {
+		if load, loadErr := agents.LoadMarkdownAgentsDir(h.agentsMarkdownDir); loadErr == nil {
+			agentProfiles = agentProfileViews(load)
+		}
+	}
 	roles := make([]gin.H, 0, len(cfg.Roles))
 	for name, role := range cfg.Roles {
 		if !role.Enabled {
@@ -146,10 +154,38 @@ func (h *AgentHandler) DeepAssessmentOptions(c *gin.Context) {
 			return
 		}
 		for _, p := range list {
-			projects = append(projects, gin.H{"id": p.ID, "name": p.Name})
+			projects = append(projects, gin.H{"id": p.ID, "name": p.Name, "default_agent_profile": p.DefaultAgentProfile})
 		}
 	}
-	c.JSON(200, gin.H{"models": models, "roles": roles, "projects": projects})
+	c.JSON(200, gin.H{"models": models, "roles": roles, "projects": projects, "agent_profiles": agentProfiles})
+}
+
+func (h *AgentHandler) resolveAndPinPlaybookSnapshot(profileID, projectID string) (string, *config.PinnedPlaybookSnapshot, error) {
+	id := strings.TrimSpace(profileID)
+	if id == "" && strings.TrimSpace(projectID) != "" && h.db != nil {
+		id, _ = h.db.GetProjectDefaultAgentProfile(strings.TrimSpace(projectID))
+	}
+	if strings.TrimSpace(h.agentsMarkdownDir) == "" {
+		return id, nil, nil
+	}
+	if id != "" {
+		orch, err := multiagent.LookupAgentProfile(h.agentsMarkdownDir, id)
+		if err != nil {
+			return "", nil, err
+		}
+		if orch == nil {
+			return id, nil, nil
+		}
+		return orch.AgentName, orch.Snapshot(), nil
+	}
+	load, err := agents.LoadMarkdownAgentsDir(h.agentsMarkdownDir)
+	if err != nil || load == nil {
+		return "", nil, nil
+	}
+	if def := load.DefaultProfile(agents.ModeDeep); def != nil {
+		return "", def.Snapshot(), nil
+	}
+	return "", nil, nil
 }
 
 func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
@@ -162,6 +198,8 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 		CollectionID       string              `json:"collection_id"`
 		Role               string              `json:"role"`
 		Model              string              `json:"model"`
+		ModelProfile       string              `json:"model_profile"`
+		AgentProfile       string              `json:"agent_profile"`
 		Language           string              `json:"language"`
 		FallbackModels     []string            `json:"fallback_models"`
 		HITLPolicy         string              `json:"hitl_policy"`
@@ -238,28 +276,41 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 	if proxyMode == "inherit" {
 		proxyMode = ""
 	}
+	resolvedAgentProfile, pinnedSnap, pinErr := h.resolveAndPinPlaybookSnapshot(req.AgentProfile, req.ProjectID)
+	if pinErr != nil {
+		deepAssessmentError(c, pinErr)
+		return
+	}
+	pinnedSHA := ""
+	if pinnedSnap != nil {
+		pinnedSHA = pinnedSnap.SHA256
+	}
 	t := &deepassessment.Task{
-		ID:                 uuid.NewString(),
-		AutoResume:         autoResume,
-		DecomposeGoals:     decomposeGoals,
-		NoiseProfile:       strings.TrimSpace(req.NoiseProfile),
-		CapabilityPolicy:   strings.ToLower(strings.TrimSpace(req.CapabilityPolicy)),
-		FallbackModels:     req.FallbackModels,
-		NoYieldMinutes:     req.NoYieldMinutes,
-		NoYieldMinSeverity: strings.ToLower(strings.TrimSpace(req.NoYieldMinSeverity)),
-		ProxyMode:          proxyMode,
-		ProxyPolicy:        req.ProxyPolicy,
-		OwnerID:            session.UserID,
-		ExecutorID:         session.UserID,
-		Name:               req.Name,
-		Objective:          req.Objective,
-		Scope:              strings.TrimSpace(req.Scope),
-		Criteria:           strings.TrimSpace(req.Criteria),
-		ProjectID:          req.ProjectID,
-		CollectionID:       strings.TrimSpace(req.CollectionID),
-		Role:               req.Role,
-		Model:              req.Model,
-		Language:           language,
+		ID:                  uuid.NewString(),
+		AutoResume:          autoResume,
+		DecomposeGoals:      decomposeGoals,
+		NoiseProfile:        strings.TrimSpace(req.NoiseProfile),
+		CapabilityPolicy:    strings.ToLower(strings.TrimSpace(req.CapabilityPolicy)),
+		FallbackModels:      req.FallbackModels,
+		NoYieldMinutes:      req.NoYieldMinutes,
+		NoYieldMinSeverity:  strings.ToLower(strings.TrimSpace(req.NoYieldMinSeverity)),
+		ProxyMode:           proxyMode,
+		ProxyPolicy:         req.ProxyPolicy,
+		OwnerID:             session.UserID,
+		ExecutorID:          session.UserID,
+		Name:                req.Name,
+		Objective:           req.Objective,
+		Scope:               strings.TrimSpace(req.Scope),
+		Criteria:            strings.TrimSpace(req.Criteria),
+		ProjectID:           req.ProjectID,
+		CollectionID:        strings.TrimSpace(req.CollectionID),
+		Role:                req.Role,
+		Model:               req.Model,
+		ModelProfile:        strings.ToLower(strings.TrimSpace(req.ModelProfile)),
+		AgentProfile:        resolvedAgentProfile,
+		PinnedProfileSHA256: pinnedSHA,
+		PinnedProfile:       pinnedSnap,
+		Language:            language,
 		HITLPolicy:         req.HITLPolicy,
 		Concurrency:        req.Concurrency,
 		Status:             "draft",
@@ -494,6 +545,9 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		NewStep            *deepassessment.Step `json:"new_step"`
 		Concurrency        *int                 `json:"concurrency"`
 		Model              *string              `json:"model"`
+		ModelProfile       *string              `json:"model_profile"`
+		AgentProfile       *string              `json:"agent_profile"`
+		RefreshProfile     bool                 `json:"refresh_profile"`
 		Language           *string              `json:"language"`
 		FallbackModels     *[]string            `json:"fallback_models"`
 		NoiseProfile       *string              `json:"noise_profile"`
@@ -534,7 +588,7 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		deepAssessmentError(c, fmt.Errorf("请先恢复归档，再操作测评"))
 		return
 	}
-	automaticPending := deepassessment.Active(t.Status) || t.Status == "recovering" || t.Status == "waiting_retry" || t.Status == "waiting_progress"
+	automaticPending := deepassessment.Active(t.Status) || t.Status == "recovering" || t.Status == "waiting_retry" || t.Status == "waiting_progress" || t.Status == "waiting_window"
 	if (action == "guidance" || action == "intent-guidance" || action == "intent-resume" || action == "intent-unblock" || action == "intent-retire") && automaticPending && t.ExecutorID != session.UserID {
 		c.JSON(403, gin.H{"error": "请先暂停，再以当前账号继续任务后补充方向"})
 		return
@@ -609,6 +663,27 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 	case "archive", "restore":
 		err = h.deepAssessments.SetArchived(id, *req.Revision, action == "archive")
 	case "start":
+		if t.PinnedProfile == nil {
+			if resolvedProf, snap, pErr := h.resolveAndPinPlaybookSnapshot(t.AgentProfile, t.ProjectID); pErr != nil {
+				deepAssessmentError(c, pErr)
+				return
+			} else if snap != nil {
+				_ = h.deepAssessments.Store.Change(id, "", "", "", func(cur *deepassessment.Task) error {
+					if cur.PinnedProfile == nil {
+						if cur.AgentProfile == "" {
+							cur.AgentProfile = resolvedProf
+						}
+						cur.PinnedProfile = snap
+						cur.PinnedProfileSHA256 = snap.SHA256
+					}
+					return nil
+				})
+				if reloaded, rErr := h.deepAssessments.Store.Get(id); rErr == nil && reloaded != nil {
+					t = reloaded
+					*req.Revision = t.Revision
+				}
+			}
+		}
 		err = h.deepAssessments.Start(id, session.UserID, *req.Revision)
 	case "continue-stopped":
 		err = h.deepAssessments.ContinueStopped(id, session.UserID, *req.Revision)
@@ -617,12 +692,34 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		if req.AutoStart != nil {
 			autoStart = *req.AutoStart
 		}
+		var newPinned *config.PinnedPlaybookSnapshot
+		var clearPin bool
+		if req.AgentProfile != nil || req.RefreshProfile {
+			targetProf := t.AgentProfile
+			if req.AgentProfile != nil {
+				targetProf = strings.TrimSpace(*req.AgentProfile)
+			}
+			resolvedProf, snap, pErr := h.resolveAndPinPlaybookSnapshot(targetProf, t.ProjectID)
+			if pErr != nil {
+				deepAssessmentError(c, pErr)
+				return
+			}
+			req.AgentProfile = &resolvedProf
+			if snap != nil {
+				newPinned = snap
+			} else {
+				clearPin = true
+			}
+		}
 		err = h.deepAssessments.ReopenTask(id, session.UserID, *req.Revision, deepassessment.ReopenInput{
 			AppendObjective: req.AppendObjective,
 			AppendCriteria:  req.AppendCriteria,
 			Guidance:        req.Message,
 			NewStep:         req.NewStep,
 			AutoStart:       autoStart,
+			AgentProfile:    req.AgentProfile,
+			PinnedProfile:   newPinned,
+			ClearPin:        clearPin,
 		})
 	case "runtime-config":
 		if req.Model != nil && strings.TrimSpace(*req.Model) != "" {
@@ -636,6 +733,7 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		upd := deepassessment.RuntimeConfigUpdate{
 			Concurrency:        req.Concurrency,
 			Model:              req.Model,
+			ModelProfile:       req.ModelProfile,
 			Language:           req.Language,
 			NoiseProfile:       req.NoiseProfile,
 			CapabilityPolicy:   req.CapabilityPolicy,

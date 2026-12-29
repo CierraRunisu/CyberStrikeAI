@@ -12,6 +12,7 @@ import (
 	"cyberstrike-ai/internal/conversation/list"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/security"
+	"cyberstrike-ai/internal/termsession"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -585,6 +586,9 @@ func (h *ConversationHandler) DeleteConversation(c *gin.Context) {
 
 	if h.taskStopper != nil {
 		h.taskStopper.CancelRunningTaskForConversation(id)
+	}
+	if tm := termsession.Default(); tm != nil {
+		tm.CloseByConversation(id)
 	}
 
 	if err := h.db.DeleteConversation(id); err != nil {

@@ -176,8 +176,9 @@ func acceptanceGate(db acceptanceQueryer, t *Task) (AcceptanceGate, error) {
 	if err != nil {
 		return AcceptanceGate{}, err
 	}
-	hasGoals := goalVersion != ""
-	gate := AcceptanceGate{Legacy: t.AcceptanceMode != AcceptanceModePerItem && manualSaved == 0 && !hasGoals, Version: acceptanceVersion(t, matrix, goalVersion)}
+	objectiveFirst := t.EffectiveAcceptanceGateMode() == "objective_first"
+	hasGoals := goalVersion != "" && !objectiveFirst
+	gate := AcceptanceGate{Legacy: t.AcceptanceMode != AcceptanceModePerItem && manualSaved == 0 && !hasGoals, Version: acceptanceVersion(t, matrix, goalVersion, t.EffectiveAcceptanceGateMode())}
 	if gate.Legacy {
 		return gate, nil
 	}
@@ -196,7 +197,7 @@ func acceptanceGate(db acceptanceQueryer, t *Task) (AcceptanceGate, error) {
 			}
 		}
 	}
-	if len(missingGoals) > 0 {
+	if !objectiveFirst && len(missingGoals) > 0 {
 		gate.Blocking = true
 		if gate.Reason == "" {
 			gate.Reason = labels.missingCoverage + strings.Join(missingGoals, ", ")

@@ -505,19 +505,73 @@ func (c AgentTuningConfig) ToolSearchIncludeBuiltinsEffective() bool {
 	return c.ToolSearchIncludeBuiltins == nil || *c.ToolSearchIncludeBuiltins
 }
 
+// PlaybookPolicyConfig defines optional cross-entry governance defaults attached to an orchestrator playbook.
+type PlaybookPolicyConfig struct {
+	DefaultNoiseProfile string `yaml:"default_noise_profile,omitempty" json:"default_noise_profile,omitempty"` // "" | "off" | "quiet" | "balanced" | "aggressive"
+	AcceptanceGateMode  string `yaml:"acceptance_gate_mode,omitempty" json:"acceptance_gate_mode,omitempty"`   // ""/"full_coverage" | "objective_first"
+	DefaultModelProfile string `yaml:"default_model_profile,omitempty" json:"default_model_profile,omitempty"` // ""/"inherit" | "eco" | "max" | "test"
+	PlannerDirective    string `yaml:"planner_directive,omitempty" json:"planner_directive,omitempty"`
+}
+
+// PinnedPlaybookSnapshot records the immutable playbook state captured when a conversation or assessment starts.
+type PinnedPlaybookSnapshot struct {
+	AgentName     string                `json:"agent_name"`
+	DisplayName   string                `json:"display_name"`
+	Filename      string                `json:"filename,omitempty"`
+	Mode          string                `json:"mode"`
+	Instruction   string                `json:"instruction"`
+	MaxIterations int                   `json:"max_iterations,omitempty"`
+	SubAgents     []string              `json:"subagents,omitempty"`
+	Policy        *PlaybookPolicyConfig `json:"policy,omitempty"`
+	SHA256        string                `json:"sha256"`
+	PinnedAt      string                `json:"pinned_at,omitempty"`
+}
+
+// NormalizeModelTier returns "high", "mid", "low", or "" for invalid/unset values.
+func NormalizeModelTier(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "high":
+		return "high"
+	case "mid", "medium":
+		return "mid"
+	case "low":
+		return "low"
+	default:
+		return ""
+	}
+}
+
+// NormalizeModelProfile returns "inherit", "eco", "max", "test", or "" if invalid.
+func NormalizeModelProfile(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "inherit", "default":
+		return "inherit"
+	case "eco", "economy":
+		return "eco"
+	case "max":
+		return "max"
+	case "test":
+		return "test"
+	default:
+		return ""
+	}
+}
+
 // MultiAgentSubConfig 子代理（Agent ChatModelAgent）：deep 下由 task 调度；supervisor 下由 transfer 委派；plan_execute 不使用子代理列表。
 type MultiAgentSubConfig struct {
-	ID            string   `yaml:"id" json:"id"`
-	Name          string   `yaml:"name" json:"name"`
-	Description   string   `yaml:"description" json:"description"`
-	Instruction   string   `yaml:"instruction" json:"instruction"`
-	BindRole      string   `yaml:"bind_role,omitempty" json:"bind_role,omitempty"` // 可选：关联主配置 roles 中的角色名；未配 role_tools 时沿用该角色的 tools
-	RoleTools     []string `yaml:"role_tools" json:"role_tools"`                   // 与单 Agent 角色工具相同 key；空表示全部工具（bind_role 可补全 tools）
-	MaxIterations int      `yaml:"max_iterations" json:"max_iterations"`
-	Kind          string   `yaml:"kind,omitempty" json:"kind,omitempty"`           // 仅 Markdown：kind=orchestrator 表示主代理（编排配置）
-	Mode          string   `yaml:"mode,omitempty" json:"mode,omitempty"`           // 仅主代理：deep | plan_execute | supervisor
-	SubAgents     []string `yaml:"subagents,omitempty" json:"subagents,omitempty"` // 仅主代理：允许委派的子代理 ID；空表示全部
-	Default       bool     `yaml:"default,omitempty" json:"default,omitempty"`     // 仅主代理：该模式的默认主代理
+	ID             string                `yaml:"id" json:"id"`
+	Name           string                `yaml:"name" json:"name"`
+	Description    string                `yaml:"description" json:"description"`
+	Instruction    string                `yaml:"instruction" json:"instruction"`
+	BindRole       string                `yaml:"bind_role,omitempty" json:"bind_role,omitempty"` // 可选：关联主配置 roles 中的角色名；未配 role_tools 时沿用该角色的 tools
+	RoleTools      []string              `yaml:"role_tools" json:"role_tools"`                   // 与单 Agent 角色工具相同 key；空表示全部工具（bind_role 可补全 tools）
+	MaxIterations  int                   `yaml:"max_iterations" json:"max_iterations"`
+	ModelTier      string                `yaml:"model_tier,omitempty" json:"model_tier,omitempty"`           // 可选认知层级：high | mid | low
+	Kind           string                `yaml:"kind,omitempty" json:"kind,omitempty"`                       // 仅 Markdown：kind=orchestrator 表示主代理（编排配置）
+	Mode           string                `yaml:"mode,omitempty" json:"mode,omitempty"`                       // 仅主代理：deep | plan_execute | supervisor
+	SubAgents      []string              `yaml:"subagents,omitempty" json:"subagents,omitempty"`             // 仅主代理：允许委派的子代理 ID；空表示全部
+	Default        bool                  `yaml:"default,omitempty" json:"default,omitempty"`                 // 仅主代理：该模式的默认主代理
+	PlaybookPolicy *PlaybookPolicyConfig `yaml:"playbook_policy,omitempty" json:"playbook_policy,omitempty"` // 仅主代理：跨入口联动剧本策略
 }
 
 // MultiAgentPublic 返回给前端的精简信息（不含子代理指令全文）。
@@ -893,6 +947,8 @@ type AIChannelConfig struct {
 	APIKey              string                `yaml:"api_key" json:"api_key"`
 	BaseURL             string                `yaml:"base_url" json:"base_url"`
 	Model               string                `yaml:"model" json:"model"`
+	Tier                string                `yaml:"tier,omitempty" json:"tier,omitempty"`                   // 可选认知层级：high | mid | low
+	TierPriority        int                   `yaml:"tier_priority,omitempty" json:"tier_priority,omitempty"` // 同层级优先级（越小越优先，默认 100）
 	ImageInput          string                `yaml:"image_input,omitempty" json:"image_input,omitempty"`
 	MaxTotalTokens      int                   `yaml:"max_total_tokens,omitempty" json:"max_total_tokens,omitempty"`
 	MaxCompletionTokens int                   `yaml:"max_completion_tokens,omitempty" json:"max_completion_tokens,omitempty"`

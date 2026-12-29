@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/project"
 	"go.uber.org/zap"
 )
 
@@ -41,6 +42,9 @@ func ValidateProjectTargetScope(db *database.DB, projectID, rawTarget string) er
 	}
 	if proj.Status == database.ProjectStatusArchived {
 		return fmt.Errorf("项目 %s 已归档，无法下发新的 ASM 扫描任务", proj.Name)
+	}
+	if tw := project.EvaluateProjectTimeWindow(proj, time.Now().UTC()); tw != nil {
+		return tw
 	}
 	rawScope := strings.TrimSpace(proj.ScopeJSON)
 	if rawScope == "" {

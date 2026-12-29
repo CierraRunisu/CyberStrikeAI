@@ -21,7 +21,9 @@ import (
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/deepassessment"
 	"cyberstrike-ai/internal/mcp"
+	"cyberstrike-ai/internal/modeltier"
 	"cyberstrike-ai/internal/multiagent"
+	"cyberstrike-ai/internal/project"
 	"cyberstrike-ai/internal/promptguard"
 	"cyberstrike-ai/internal/security"
 	"cyberstrike-ai/internal/surfaceingest"
@@ -99,6 +101,25 @@ func (r *deepAssessmentRuntime) SyncAssets(t *deepassessment.Task) error {
 	return r.h.syncAssessmentAssets(assessmentActorFromPrincipal(p), t)
 }
 
+func (r *deepAssessmentRuntime) CheckTimeWindow(t *deepassessment.Task) *deepassessment.TimeWindowHold {
+	if r == nil || r.h == nil || r.h.db == nil || t == nil || strings.TrimSpace(t.ProjectID) == "" {
+		return nil
+	}
+	proj, err := r.h.db.GetProject(strings.TrimSpace(t.ProjectID))
+	if err != nil || proj == nil {
+		return nil
+	}
+	tw := project.EvaluateProjectTimeWindow(proj, time.Now().UTC())
+	if tw == nil {
+		return nil
+	}
+	return &deepassessment.TimeWindowHold{
+		Reason:         tw.Error(),
+		ResumeAt:       tw.ResumeAt,
+		NoFutureWindow: tw.NoFutureWindow,
+	}
+}
+
 // Compact context includes an index of every branch, recent observations, and
 // negative results. Full process details remain searchable by the worker.
 func deepAssessmentContext(t *deepassessment.Task) string {
@@ -140,6 +161,11 @@ func (r *deepAssessmentRuntime) generate(ctx context.Context, t *deepassessment.
 	workingContext, err := r.context(t)
 	if err != nil {
 		return err
+	}
+	if t != nil {
+		if dir := t.PlaybookPlannerDirective(); dir != "" {
+			instruction += "\n\n【当前固化场景剧本核心准则】\n" + dir
+		}
 	}
 	submitted := false
 	deadlockRejections := 0
@@ -506,7 +532,7 @@ func (r *deepAssessmentRuntime) AutoLinkAcceptance(ctx context.Context, t *deepa
 	}
 	evidence, evErr := r.reviewEvidence(t)
 	if evErr == nil && r.snapshot != nil {
-		if candidates, cfgErr := r.candidateConfigurations(t); cfgErr == nil && len(candidates) > 0 && (strings.TrimSpace(candidates[0].cfg.OpenAI.Model) != "" || strings.TrimSpace(candidates[0].cfg.OpenAI.BaseURL) != "") {
+		if candidates, cfgErr := r.candidateConfigurationsForTier(t, modeltier.TierLow); cfgErr == nil && len(candidates) > 0 && (strings.TrimSpace(candidates[0].cfg.OpenAI.Model) != "" || strings.TrimSpace(candidates[0].cfg.OpenAI.BaseURL) != "") {
 			var decision acceptanceAutoLinkDecision
 			llmErr := r.runAutoLinkControl(ctx, candidates, t, evidence, &decision)
 			if llmErr == nil {
@@ -769,7 +795,7 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 	if err != nil {
 		return out, err
 	}
-	candidates, err := r.candidateConfigurations(t)
+	candidates, err := r.candidateConfigurationsForTier(t, inferAssessmentStepTier(step))
 	if err != nil {
 		return out, err
 	}
@@ -886,6 +912,18 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 	h.activateHITLForConversation(conv.ID, hitlReq)
 	defer h.hitlManager.DeactivateConversation(conv.ID)
 	var segmentWrappingUp atomic.Bool
+	var windowPausedReason atomic.Value
+	checkWindowForTool := func(name string) error {
+		if !project.TimeWindowToolPolicy(name) {
+			return nil
+		}
+		if hold := r.CheckTimeWindow(t); hold != nil {
+			windowPausedReason.Store(hold.Reason)
+			segmentWrappingUp.Store(true)
+			return fmt.Errorf("%s；请勿继续发起探测，立即保存已观察事实并调用 assessment_result 提交 continue 等待下次窗口恢复", hold.Reason)
+		}
+		return nil
+	}
 	wrapupGuard := func(name string) error {
 		if !segmentWrappingUp.Load() || assessmentAllowedDuringWrapup(name) {
 			return nil
@@ -903,6 +941,9 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 		if err := wrapupGuard(name); err != nil {
 			return "", err
 		}
+		if err := checkWindowForTool(name); err != nil {
+			return "", err
+		}
 		if assessmentInternalTool(name) {
 			return "", nil
 		}
@@ -914,7 +955,7 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 			return "", v
 		}
 		switch name {
-		case "execute", "ls", "read_file", "write_file", "edit_file", "glob", "grep":
+		case "execute", "terminal_session", "ls", "read_file", "write_file", "edit_file", "glob", "grep":
 			if !current.HasPermission("agent:local-execute") {
 				return "", fmt.Errorf("agent:local-execute permission revoked")
 			}
@@ -989,6 +1030,9 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 				return fmt.Errorf("assessment stopped")
 			}
 			if err := wrapupGuard(call.Name); err != nil {
+				return err
+			}
+			if err := checkWindowForTool(call.Name); err != nil {
 				return err
 			}
 			if assessmentInternalTool(call.Name) {
@@ -1167,6 +1211,22 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 	}
 	if res != nil {
 		h.persistAgentAgentTraceForResume(conv.ID, res)
+	}
+	if reason, ok := windowPausedReason.Load().(string); ok && strings.TrimSpace(reason) != "" {
+		var windowViolation *project.TimeWindowViolation
+		if runErr == nil || errors.As(runErr, &windowViolation) || strings.Contains(runErr.Error(), "授权时间窗硬门禁拦截") {
+			count, _ := store.CallCount(t.ID, step.ID)
+			out.Progress = fmt.Sprint(count)
+			out.Status = "window_paused"
+			out.Summary = reason
+			finishStatus = "completed"
+			execIDs := []string(nil)
+			if res != nil {
+				execIDs = res.MCPExecutionIDs
+			}
+			_ = h.db.UpdateAssistantMessageFinalize(assistant.ID, out.Summary, execIDs, "")
+			return out, nil
+		}
 	}
 	if runErr != nil {
 		return out, assessmentRuntimeError(runErr)

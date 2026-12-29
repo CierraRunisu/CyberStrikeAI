@@ -53,6 +53,24 @@ func (h *AgentHandler) runBatchQueueWorker(queueID string) {
 		if batchQueueExecutionShouldStop(queue, exists) {
 			return
 		}
+		if projID := strings.TrimSpace(queue.ProjectID); projID != "" && h.db != nil {
+			if proj, pErr := h.db.GetProject(projID); pErr == nil && proj != nil {
+				if tw := project.EvaluateProjectTimeWindow(proj, time.Now().UTC()); tw != nil {
+					if tw.NoFutureWindow || tw.ResumeAt == nil {
+						h.batchTaskManager.SetLastRunError(queueID, tw.Error())
+						h.batchTaskManager.UpdateQueueStatus(queueID, BatchQueueStatusPaused)
+						return
+					}
+					h.batchTaskManager.SetLastRunError(queueID, tw.Error())
+					waitDur := min(time.Until(*tw.ResumeAt), 2*time.Second)
+					if waitDur <= 0 {
+						waitDur = batchQueueWorkerIdlePoll
+					}
+					time.Sleep(waitDur)
+					continue
+				}
+			}
+		}
 
 		task, ok := h.batchTaskManager.ClaimNextPendingTask(queueID)
 		if !ok {

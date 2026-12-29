@@ -95,12 +95,29 @@ export default function AgentsManagementPage() {
         try {
             const type = editorFixed || editorType;
             const orchestrator = type !== 'sub';
+            let playbookPolicy = undefined;
+            if (orchestrator) {
+                const pNoise = String(values.policy_noise_profile || '').trim();
+                const pGate = String(values.policy_acceptance_gate || '').trim();
+                const pModel = String(values.policy_model_profile || '').trim();
+                const pDirective = String(values.policy_planner_directive || '').trim();
+                if (pNoise || pGate || pModel || pDirective) {
+                    playbookPolicy = {
+                        default_noise_profile: pNoise || undefined,
+                        acceptance_gate_mode: pGate || undefined,
+                        default_model_profile: pModel || undefined,
+                        planner_directive: pDirective || undefined
+                    };
+                }
+            }
             const body = {
                 name: values.name.trim(),
                 description: values.description?.trim() || '',
                 instruction: values.instruction,
                 kind: orchestrator ? 'orchestrator' : 'sub',
                 mode: orchestrator ? type : '',
+                model_tier: String(values.model_tier || '').trim(),
+                playbook_policy: playbookPolicy,
                 subagents: orchestrator && type !== 'plan_execute' && Array.isArray(values.subagents) ? values.subagents : [],
                 default: orchestrator && !editorFixed ? Boolean(values.default) : false,
                 tools: orchestrator ? [] : String(values.tools || '').split(',').map(item => item.trim()).filter(Boolean)
@@ -144,6 +161,10 @@ export default function AgentsManagementPage() {
                         <Text strong>{value || record.id}</Text>
                         {record.is_orchestrator && <Tag size="small" color="purple">{t('agentsPage.catalog.orchestrator')}</Tag>}
                         {record.is_default && <Tag size="small" color="green">{t('agentsPage.catalog.defaultTag', null, '默认')}</Tag>}
+                        {record.model_tier && <Tag size="small" color="cyan">{record.model_tier.toUpperCase()}</Tag>}
+                        {record.playbook_policy?.acceptance_gate_mode && (
+                            <Tag size="small" color="indigo">{record.playbook_policy.acceptance_gate_mode}</Tag>
+                        )}
                         {record.error && (
                             <Tooltip content={record.error}>
                                 <Tag size="small" color="red">{t('agentsPage.catalog.notLoaded', null, '未加载')}</Tag>
@@ -249,11 +270,16 @@ export default function AgentsManagementPage() {
                         name: editor.name,
                         description: editor.description,
                         type: agentType(editor),
+                        model_tier: editor.model_tier || '',
+                        policy_noise_profile: editor.playbook_policy?.default_noise_profile || '',
+                        policy_acceptance_gate: editor.playbook_policy?.acceptance_gate_mode || '',
+                        policy_model_profile: editor.playbook_policy?.default_model_profile || '',
+                        policy_planner_directive: editor.playbook_policy?.planner_directive || '',
                         subagents: Array.isArray(editor.subagents) ? editor.subagents : [],
                         default: Boolean(editor.default),
                         tools: Array.isArray(editor.tools) ? editor.tools.join(', ') : '',
                         instruction: editor.instruction
-                    } : { type: 'sub', subagents: [], default: false }}
+                    } : { type: 'sub', model_tier: '', subagents: [], default: false }}
                 >
                     <Form.Input field="filename" disabled={editing} label={editing ? t('agentsPage.catalog.filename') : t('agentsPage.catalog.fileHint')} placeholder={t('agentsPage.catalog.example')} />
                     <Form.Input field="name" label={t('agentsPage.catalog.name')} rules={[{ required: true, whitespace: true, message: t('agentsPage.catalog.required') }]} />
@@ -292,6 +318,54 @@ export default function AgentsManagementPage() {
                             extraText={t('agentsPage.catalog.defaultHint', null, '对话未选择编排配置时使用默认编排器；该模式存在 orchestrator*.md 固定文件时以固定文件为准。')}
                         />
                     )}
+                    <Form.Select
+                        field="model_tier"
+                        label={t('agentsPage.catalog.modelTier')}
+                        optionList={[
+                            { value: '', label: t('settingsProbe.tierAuto') },
+                            { value: 'high', label: t('settingsProbe.tierHigh') },
+                            { value: 'mid', label: t('settingsProbe.tierMid') },
+                            { value: 'low', label: t('settingsProbe.tierLow') }
+                        ]}
+                    />
+                    {formType !== 'sub' && (
+                        <>
+                            <Form.Select
+                                field="policy_acceptance_gate"
+                                label={t('agentsPage.catalog.policyGate')}
+                                optionList={[
+                                    { value: '', label: t('common.default') },
+                                    { value: 'full_coverage', label: t('agentsPage.catalog.gateFullMatrix') },
+                                    { value: 'objective_first', label: t('agentsPage.catalog.gateObjectivePoc') }
+                                ]}
+                            />
+                            <Form.Select
+                                field="policy_noise_profile"
+                                label={t('agentsPage.catalog.policyNoise')}
+                                optionList={[
+                                    { value: '', label: t('common.default') },
+                                    { value: 'quiet', label: t('projects.noiseQuiet') },
+                                    { value: 'balanced', label: t('projects.noiseBalanced') },
+                                    { value: 'aggressive', label: t('projects.noiseAggressive') }
+                                ]}
+                            />
+                            <Form.Select
+                                field="policy_model_profile"
+                                label={t('agentsPage.catalog.policyModelProfile')}
+                                optionList={[
+                                    { value: '', label: t('deepAssessments.modelProfile.inherit') },
+                                    { value: 'eco', label: t('deepAssessments.modelProfile.eco') },
+                                    { value: 'max', label: t('deepAssessments.modelProfile.max') },
+                                    { value: 'test', label: t('deepAssessments.modelProfile.test') }
+                                ]}
+                            />
+                            <Form.TextArea
+                                field="policy_planner_directive"
+                                label={t('agentsPage.catalog.policyDirective')}
+                                rows={2}
+                            />
+                        </>
+                    )}
                     {formType === 'sub' && (
                         <Form.Input field="tools" label={t('agentsPage.catalog.toolsHint')} placeholder="toolName, mcp::tool" />
                     )}
@@ -314,6 +388,10 @@ export default function AgentsManagementPage() {
                                 ? { label: t('agentsPage.catalog.defaultTag', null, '默认'), value: (fixedMode(detail.filename) || detail.default) ? t('common.yes', null, '是') : t('common.no', null, '否') }
                                 : null,
                             { label: t('agentsPage.catalog.role'), value: detail.bind_role || '—' },
+                            { label: t('agentsPage.catalog.modelTier'), value: detail.model_tier ? detail.model_tier.toUpperCase() : '—' },
+                            detail.is_orchestrator && detail.playbook_policy
+                                ? { label: t('agentsPage.catalog.policyGate'), value: detail.playbook_policy.acceptance_gate_mode || '—' }
+                                : null,
                             { label: t('agentsPage.catalog.limit'), value: detail.max_iterations ?? '—' },
                             !detail.is_orchestrator
                                 ? { label: t('agentsPage.catalog.tools'), value: Array.isArray(detail.tools) && detail.tools.length ? detail.tools.join('、') : '—' }

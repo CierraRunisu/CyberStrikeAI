@@ -52,10 +52,18 @@ export const rateOptions = t => [
     { value: 'aggressive', label: t('deepAssessments.form.high') }
 ];
 
+export const modelProfileOptions = t => [
+    { value: 'inherit', label: t('deepAssessments.modelProfile.inherit') },
+    { value: 'eco', label: t('deepAssessments.modelProfile.eco') },
+    { value: 'max', label: t('deepAssessments.modelProfile.max') },
+    { value: 'test', label: t('deepAssessments.modelProfile.test') }
+];
+
 function runtimeFormValues(task) {
     return {
         concurrency: task.concurrency || 2,
         model: task.model || '',
+        model_profile: task.model_profile || 'inherit',
         fallback_models: task.fallback_models || [],
         capability_policy: task.capability_policy || 'shadow',
         noise_profile: task.noise_profile || '',
@@ -130,6 +138,7 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
                 revision: task.revision,
                 concurrency: Number(values.concurrency) || 2,
                 model: values.model || '',
+                model_profile: values.model_profile || 'inherit',
                 fallback_models: Array.isArray(values.fallback_models) ? values.fallback_models : [],
                 capability_policy: values.capability_policy || 'shadow',
                 noise_profile: values.noise_profile || '',
@@ -201,6 +210,12 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
                             label={t('deepAssessments.form.model')}
                             optionList={[{ value: '', label: t('common.default') }, ...models]}
                             renderSelectedItem={selectedModelChannelName}
+                            style={{ width: '100%' }}
+                        />
+                        <Form.Select
+                            field="model_profile"
+                            label={t('deepAssessments.modelProfile.label')}
+                            optionList={modelProfileOptions(t)}
                             style={{ width: '100%' }}
                         />
                         <Form.Select
@@ -297,6 +312,7 @@ export function ReopenAssessmentDrawer({ visible, task, onCancel, onSaved }) {
                 append_criteria: appendCrit,
                 message: guidance,
                 new_step: newStep,
+                refresh_profile: Boolean(values.refresh_profile),
                 auto_start: values.auto_start !== false
             });
             toastSuccess(t('deepAssessments.reopen.success', null, '已原地重开测评，保留原有图谱与证据'));
@@ -332,7 +348,7 @@ export function ReopenAssessmentDrawer({ visible, task, onCancel, onSaved }) {
             </Text>
             <Form
                 id={formId}
-                initValues={{ auto_start: true, step_priority: 50 }}
+                initValues={{ auto_start: true, refresh_profile: false, step_priority: 50 }}
                 labelPosition="top"
                 onSubmit={submit}
             >
@@ -365,6 +381,7 @@ export function ReopenAssessmentDrawer({ visible, task, onCancel, onSaved }) {
                     rows={2}
                     placeholder={t('deepAssessments.reopen.stepInstructionPlaceholder', null, '明确要验证的入口、输入、预期结果与回执要求')}
                 />
+                <Form.Switch field="refresh_profile" label={t('deepAssessments.reopen.refreshProfile')} />
                 <Form.Switch field="auto_start" label={t('deepAssessments.reopen.autoStart', null, '保存后立即启动执行')} />
             </Form>
         </Drawer>

@@ -68,12 +68,16 @@ func (h *MarkdownAgentsHandler) ListMarkdownAgents(c *gin.Context) {
 			"description":     sub.Description,
 			"is_orchestrator": fa.IsOrchestrator,
 			"kind":            sub.Kind,
+			"model_tier":      sub.ModelTier,
 		}
 		if fa.IsOrchestrator {
 			item["mode"] = sub.Mode
 			item["subagents"] = sub.SubAgents
 			item["default"] = sub.Default
 			item["is_default"] = fa.IsDefault
+			if sub.PlaybookPolicy != nil {
+				item["playbook_policy"] = sub.PlaybookPolicy
+			}
 		}
 		if fa.Error != "" {
 			item["error"] = fa.Error
@@ -116,43 +120,53 @@ func (h *MarkdownAgentsHandler) GetMarkdownAgent(c *gin.Context) {
 		"instruction":     sub.Instruction,
 		"bind_role":       sub.BindRole,
 		"max_iterations":  sub.MaxIterations,
+		"model_tier":      sub.ModelTier,
 		"kind":            sub.Kind,
 		"mode":            sub.Mode,
 		"subagents":       sub.SubAgents,
 		"default":         sub.Default,
+		"playbook_policy": sub.PlaybookPolicy,
 		"is_orchestrator": isOrch,
 	})
 }
 
 type markdownAgentBody struct {
-	Filename      string   `json:"filename"`
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Description   string   `json:"description"`
-	Tools         []string `json:"tools"`
-	Instruction   string   `json:"instruction"`
-	BindRole      string   `json:"bind_role"`
-	MaxIterations int      `json:"max_iterations"`
-	Kind          string   `json:"kind"`
-	Mode          string   `json:"mode"`
-	SubAgents     []string `json:"subagents"`
-	Default       bool     `json:"default"`
-	Raw           string   `json:"raw"`
+	Filename       string                       `json:"filename"`
+	ID             string                       `json:"id"`
+	Name           string                       `json:"name"`
+	Description    string                       `json:"description"`
+	Tools          []string                     `json:"tools"`
+	Instruction    string                       `json:"instruction"`
+	BindRole       string                       `json:"bind_role"`
+	MaxIterations  int                          `json:"max_iterations"`
+	ModelTier      *string                      `json:"model_tier,omitempty"`
+	Kind           string                       `json:"kind"`
+	Mode           string                       `json:"mode"`
+	SubAgents      []string                     `json:"subagents"`
+	Default        bool                         `json:"default"`
+	PlaybookPolicy *config.PlaybookPolicyConfig `json:"playbook_policy,omitempty"`
+	Raw            string                       `json:"raw"`
 }
 
 func (b markdownAgentBody) toConfig() config.MultiAgentSubConfig {
+	mt := ""
+	if b.ModelTier != nil {
+		mt = strings.TrimSpace(*b.ModelTier)
+	}
 	return config.MultiAgentSubConfig{
-		ID:            strings.TrimSpace(b.ID),
-		Name:          strings.TrimSpace(b.Name),
-		Description:   strings.TrimSpace(b.Description),
-		Instruction:   strings.TrimSpace(b.Instruction),
-		RoleTools:     b.Tools,
-		BindRole:      strings.TrimSpace(b.BindRole),
-		MaxIterations: b.MaxIterations,
-		Kind:          strings.TrimSpace(b.Kind),
-		Mode:          strings.TrimSpace(b.Mode),
-		SubAgents:     b.SubAgents,
-		Default:       b.Default,
+		ID:             strings.TrimSpace(b.ID),
+		Name:           strings.TrimSpace(b.Name),
+		Description:    strings.TrimSpace(b.Description),
+		Instruction:    strings.TrimSpace(b.Instruction),
+		RoleTools:      b.Tools,
+		BindRole:       strings.TrimSpace(b.BindRole),
+		MaxIterations:  b.MaxIterations,
+		ModelTier:      mt,
+		Kind:           strings.TrimSpace(b.Kind),
+		Mode:           strings.TrimSpace(b.Mode),
+		SubAgents:      b.SubAgents,
+		Default:        b.Default,
+		PlaybookPolicy: b.PlaybookPolicy,
 	}
 }
 
@@ -171,7 +185,7 @@ func normalizeOrchestratorBody(filename string, sub *config.MultiAgentSubConfig)
 		}
 	}
 	if !strings.EqualFold(sub.Kind, "orchestrator") {
-		sub.Mode, sub.SubAgents, sub.Default = "", nil, false
+		sub.Mode, sub.SubAgents, sub.Default, sub.PlaybookPolicy = "", nil, false, nil
 	}
 }
 
@@ -278,6 +292,18 @@ func (h *MarkdownAgentsHandler) UpdateMarkdownAgent(c *gin.Context) {
 		return
 	}
 	sub := body.toConfig()
+	if strings.TrimSpace(body.Raw) == "" {
+		if existingBytes, rErr := os.ReadFile(path); rErr == nil {
+			if existingSub, pErr := agents.ParseMarkdownAgentForEdit(filename, string(existingBytes)); pErr == nil {
+				if body.ModelTier == nil {
+					sub.ModelTier = existingSub.ModelTier
+				}
+				if body.PlaybookPolicy == nil {
+					sub.PlaybookPolicy = existingSub.PlaybookPolicy
+				}
+			}
+		}
+	}
 	normalizeOrchestratorBody(filename, &sub)
 	if sub.Name == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name 必填"})

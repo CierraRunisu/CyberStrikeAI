@@ -9,7 +9,8 @@ import (
 
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/deepassessment"
-	"cyberstrike-ai/internal/multiagent"
+	"cyberstrike-ai/internal/modeltier"
+	"cyberstrike-ai/internal/project"
 )
 
 var httpPaymentRequiredStatusPattern = regexp.MustCompile(`(?:^|[^a-z0-9])402(?:$|[^a-z0-9])`)
@@ -196,10 +197,48 @@ type assessmentCandidateConfig struct {
 	cfg     *config.Config
 }
 
-// candidateConfigurations builds the ordered [primary, ...task.FallbackModels, ...globalModelFailoverChannels]
-// configs for a task, skipping unavailable or duplicate physical channels. If t.Model
-// itself was removed from config, the first valid fallback channel is promoted cleanly.
+func (r *deepAssessmentRuntime) effectiveTaskModelProfile(t *deepassessment.Task) string {
+	if t == nil {
+		return modeltier.ProfileInherit
+	}
+	var projPref string
+	if r != nil && r.h != nil && r.h.db != nil && strings.TrimSpace(t.ProjectID) != "" {
+		if proj, err := r.h.db.GetProject(strings.TrimSpace(t.ProjectID)); err == nil && proj != nil {
+			projPref = project.ParseProjectScope(proj.ScopeJSON).DefaultModelProfile
+		}
+	}
+	return modeltier.EffectiveModelProfile(t.ModelProfile, t.PlaybookDefaultModelProfile(), projPref)
+}
+
+func inferAssessmentStepTier(step deepassessment.Step) string {
+	if step.Priority > 0 && step.Priority <= 25 {
+		return modeltier.TierHigh
+	}
+	combined := strings.ToLower(step.Title + " " + step.Instruction)
+	for _, kw := range []string{"复核", "复现", "review", "verify", "reproduce", "利用", "exploit", "rce", "注入", "越权"} {
+		if strings.Contains(combined, kw) {
+			if strings.Contains(combined, "复核") || strings.Contains(combined, "review") {
+				return modeltier.TierHigh
+			}
+			return modeltier.TierMid
+		}
+	}
+	for _, kw := range []string{"侦察", "枚举", "测绘", "指纹", "端口", "子域", "目录", "recon", "enumerat", "discover", "fingerprint", "subdomain"} {
+		if strings.Contains(combined, kw) {
+			return modeltier.TierLow
+		}
+	}
+	return modeltier.TierMid
+}
+
+// candidateConfigurations builds the ordered configs for high-reasoning control phases (Plan / Review / Decompose / Consolidate).
 func (r *deepAssessmentRuntime) candidateConfigurations(t *deepassessment.Task) ([]assessmentCandidateConfig, error) {
+	return r.candidateConfigurationsForTier(t, modeltier.TierHigh)
+}
+
+// candidateConfigurationsForTier builds the ordered [tier/primary, ...task.FallbackModels, ...globalModelFailoverChannels]
+// configs for a specific cognitive tier, skipping unavailable or duplicate physical channels.
+func (r *deepAssessmentRuntime) candidateConfigurationsForTier(t *deepassessment.Task, requestedTier string) ([]assessmentCandidateConfig, error) {
 	base, err := r.snapshot()
 	if err != nil {
 		return nil, err
@@ -207,90 +246,39 @@ func (r *deepAssessmentRuntime) candidateConfigurations(t *deepassessment.Task) 
 	if base == nil {
 		return nil, fmt.Errorf("配置不可用")
 	}
-	if t.Role != "" {
+	if t != nil && t.Role != "" {
 		role, ok := base.Roles[t.Role]
 		if !ok || !role.Enabled {
 			return nil, fmt.Errorf("角色不可用")
 		}
 	}
 
-	var out []assessmentCandidateConfig
-	seenIDs := map[string]bool{}
-	var seenPhysical []config.OpenAIConfig
-
-	appendCandidate := func(channelID string, oa config.OpenAIConfig) {
-		idKey := strings.ToLower(strings.TrimSpace(channelID))
-		if idKey != "" && seenIDs[idKey] {
-			return
-		}
-		for _, prev := range seenPhysical {
-			if multiagent.SamePhysicalAIChannel(oa, prev) {
-				return
-			}
-		}
-		if idKey != "" {
-			seenIDs[idKey] = true
-		}
-		seenPhysical = append(seenPhysical, oa)
+	var explicitModel string
+	var taskFallbacks []string
+	if t != nil {
+		explicitModel = strings.TrimSpace(t.Model)
+		taskFallbacks = t.FallbackModels
+	}
+	resolved, err := modeltier.ResolveCandidates(base, modeltier.ResolveOptions{
+		Profile:           r.effectiveTaskModelProfile(t),
+		RequestedTier:     requestedTier,
+		ExplicitChannelID: explicitModel,
+		TaskFallbacks:     taskFallbacks,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]assessmentCandidateConfig, 0, len(resolved))
+	for _, c := range resolved {
 		cp := *base
-		cp.OpenAI = oa
-		out = append(out, assessmentCandidateConfig{channel: channelID, cfg: &cp})
-	}
-
-	primaryReq := strings.TrimSpace(t.Model)
-	if primaryReq != "" {
-		if oa, resolvedID, ok := base.ResolveAIChannel(primaryReq); ok {
-			appendCandidate(resolvedID, oa)
-			seenIDs[strings.ToLower(primaryReq)] = true
+		cp.OpenAI = c.OpenAI
+		if len(resolved) > 1 {
+			cp.MultiAgent.Runtime.ModelFailoverChannels = nil
 		}
-	} else {
-		if oa, resolvedID, ok := base.ResolveAIChannel(""); ok {
-			appendCandidate(resolvedID, oa)
-		}
-	}
-
-	for _, rawFB := range t.FallbackModels {
-		fb := strings.TrimSpace(rawFB)
-		if fb == "" || seenIDs[strings.ToLower(fb)] {
-			continue
-		}
-		oa, resolvedID, ok := base.ResolveAIChannel(fb)
-		if !ok {
-			continue
-		}
-		appendCandidate(resolvedID, oa)
-		seenIDs[strings.ToLower(fb)] = true
-	}
-
-	globalCap := base.MultiAgent.Runtime.ModelFailoverMaxRetries
-	globalAdded := 0
-	for _, rawGlobal := range base.MultiAgent.Runtime.ModelFailoverChannels {
-		if globalCap > 0 && globalAdded >= globalCap {
-			break
-		}
-		fb := strings.TrimSpace(rawGlobal)
-		if fb == "" || seenIDs[strings.ToLower(fb)] {
-			continue
-		}
-		oa, resolvedID, ok := base.ResolveAIChannel(fb)
-		if !ok {
-			continue
-		}
-		before := len(out)
-		appendCandidate(resolvedID, oa)
-		seenIDs[strings.ToLower(fb)] = true
-		if len(out) > before {
-			globalAdded++
-		}
-	}
-
-	if len(out) == 0 {
-		return nil, fmt.Errorf("模型渠道不可用")
-	}
-	if len(out) > 1 {
-		for i := range out {
-			out[i].cfg.MultiAgent.Runtime.ModelFailoverChannels = nil
-		}
+		out = append(out, assessmentCandidateConfig{
+			channel: c.ChannelID,
+			cfg:     &cp,
+		})
 	}
 	return out, nil
 }

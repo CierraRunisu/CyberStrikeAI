@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"cyberstrike-ai/internal/audit"
+	"cyberstrike-ai/internal/database"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -22,9 +24,23 @@ const (
 	terminalTimeout       = 30 * time.Minute
 )
 
-// TerminalHandler 处理系统设置中的终端命令执行
+// TerminalHandler 处理系统设置终端及 Agent 持久化交互 PTY 会话的实时旁观与人工接管
 type TerminalHandler struct {
 	logger *zap.Logger
+	db     *database.DB
+	audit  *audit.Service
+}
+
+func (h *TerminalHandler) SetDB(db *database.DB) {
+	if h != nil {
+		h.db = db
+	}
+}
+
+func (h *TerminalHandler) SetAudit(a *audit.Service) {
+	if h != nil {
+		h.audit = a
+	}
 }
 
 // maskTerminalCommand 对可能包含敏感信息的终端命令做脱敏，避免在日志中直接记录密码等内容

@@ -155,6 +155,15 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 			h.logger.Warn("更新对话编排配置失败", zap.String("conversationId", conversationID), zap.String("agentProfile", *profilePersist), zap.Error(err))
 		}
 	}
+	if req.ModelProfile != nil {
+		mp := config.NormalizeModelProfile(*req.ModelProfile)
+		if mp == "inherit" {
+			mp = ""
+		}
+		if err := h.db.SetConversationModelProfile(conversationID, mp); err != nil {
+			h.logger.Warn("更新对话模型分层策略失败", zap.String("conversationId", conversationID), zap.String("modelProfile", mp), zap.Error(err))
+		}
+	}
 
 	agentHistoryMessages, err := h.loadHistoryFromAgentTrace(conversationID)
 	if err != nil {

@@ -73,6 +73,17 @@ func (r *piRun) piLocalCatalog(ctx context.Context) ([]agentruntime.Tool, map[st
 			{Name: "glob", Description: "Find files recursively by glob; supports filename patterns and path patterns with ** and subdirectory wildcards", Parameters: piToolSchema(map[string]any{"path": str, "pattern": str}, "path", "pattern")},
 			{Name: "grep", Description: "Search UTF-8 files recursively with a regular expression; skips binary files and truncates long lines", Parameters: piToolSchema(map[string]any{"path": str, "pattern": str, "include": str}, "path", "pattern")},
 			{Name: "execute", Description: "Execute a shell command in the host task context with bounded output and process-tree cancellation", Parameters: piToolSchema(map[string]any{"command": str, "cwd": str}, "command")},
+			{Name: "terminal_session", Description: "Drive a persistent interactive PTY terminal session (for REPL tools such as msfconsole, gdb, r2, evil-winrm, ssh, db clients, or multi-step stateful shells). Actions: open, send, poll, signal, list, close.", Parameters: piToolSchema(map[string]any{
+				"action":      map[string]any{"type": "string", "enum": []string{"open", "send", "poll", "signal", "list", "close"}},
+				"session_id":  str,
+				"command":     str,
+				"input":       str,
+				"cwd":         str,
+				"signal":      map[string]any{"type": "string", "enum": []string{"SIGINT", "EOF", "SIGTERM", "SIGKILL"}},
+				"press_enter": map[string]any{"type": "boolean"},
+				"wait_ms":     map[string]any{"type": "integer", "minimum": 150, "maximum": 60000},
+				"offset":      map[string]any{"type": "integer", "minimum": 0},
+			}, "action")},
 		} {
 			tools = append(tools, t)
 			names[t.Name] = true
@@ -206,6 +217,8 @@ func (r *piRun) executePiLocal(ctx context.Context, call agentruntime.ToolCall) 
 	}
 	result := agentruntime.ToolResult{}
 	switch call.Name {
+	case "terminal_session":
+		return r.executePiTerminalSession(ctx, call, root)
 	case "execute":
 		if arg("command") == "" {
 			return result, fmt.Errorf("command is required")

@@ -79,6 +79,8 @@ function channelValues(channel) {
         context_window: channel.context_window > 0 ? String(channel.context_window) : '',
         max_total_tokens: channel.max_total_tokens || 0,
         max_completion_tokens: channel.max_completion_tokens || 0,
+        tier: channel.tier || '',
+        tier_priority: channel.tier_priority || 0,
         headers: channelHeaderRows(channel.headers)
     };
 }
@@ -382,6 +384,9 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
         if (draft.headers) changes.headers = headers;
         for (const [key] of TOKEN_LIMITS) {
             if (Object.hasOwn(changes, key)) changes[key] = numberValue(form[key]);
+        }
+        if (Object.hasOwn(changes, 'tier_priority')) {
+            changes.tier_priority = numberValue(form.tier_priority);
         }
 
         const updateWindow = creating || Object.keys(draft).some(key => key !== 'headers');
@@ -851,6 +856,31 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                         style={{ width: '100%' }}
                     />
                 </div>
+                <label className="settings-field">
+                    <Text type="tertiary" size="small">{t('settingsProbe.cognitiveTier')}</Text>
+                    <Select
+                        value={form.tier || ''}
+                        onChange={value => update('tier', value)}
+                        disabled={locked}
+                        optionList={[
+                            { value: '', label: t('settingsProbe.tierAuto') },
+                            { value: 'high', label: t('settingsProbe.tierHigh') },
+                            { value: 'mid', label: t('settingsProbe.tierMid') },
+                            { value: 'low', label: t('settingsProbe.tierLow') }
+                        ]}
+                        style={{ width: '100%' }}
+                    />
+                </label>
+                <label className="settings-field">
+                    <Text type="tertiary" size="small">{t('settingsProbe.tierPriority')}</Text>
+                    <Input
+                        value={String(form.tier_priority ?? 0)}
+                        onChange={value => update('tier_priority', value)}
+                        inputMode="numeric"
+                        readOnly={locked}
+                        placeholder="0"
+                    />
+                </label>
                 {TOKEN_LIMITS.map(([field, key, fallback]) => {
                     const isWindow = field === 'context_window';
                     const showDefault = isWindow && useDefaultWindow;

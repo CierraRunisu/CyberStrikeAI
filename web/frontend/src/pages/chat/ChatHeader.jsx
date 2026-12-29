@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, SideSheet, Space, Tag, Typography } from '@douyinfe/semi-ui';
-import { IconArticle, IconDownload, IconFolder, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
+import { IconArticle, IconDownload, IconFolder, IconMenu, IconRefresh, IconTerminal } from '@douyinfe/semi-icons';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import { useConversationDownload } from './conversation-markdown';
@@ -17,7 +17,8 @@ const MODE_TAG = {
 
 export default function ChatHeader({
     conversation, mode, hitlCount, conversationId, narrow, onToggleSidebar, onRefresh, projectName,
-    canWrite = false, canWriteProject = false, archivePending, onToggleArchive, onOpenLedger
+    canWrite = false, canWriteProject = false, archivePending, onToggleArchive, onOpenLedger,
+    terminalCount = 0, takeoverCount = 0, onOpenTerminals
 }) {
     const t = useT();
     const { hasPermission } = useAuth();
@@ -81,6 +82,18 @@ export default function ChatHeader({
                         {conversation.archived
                             ? t('chat.restoreConversation', null, '恢复对话')
                             : t('chat.archiveConversation', null, '归档对话')}
+                    </Button>
+                )}
+                {conversationId && onOpenTerminals && (
+                    <Button
+                        theme={takeoverCount > 0 ? 'solid' : 'borderless'}
+                        type={takeoverCount > 0 ? 'warning' : 'tertiary'}
+                        icon={<IconTerminal aria-hidden="true" />}
+                        onClick={onOpenTerminals}
+                    >
+                        {terminalCount > 0
+                            ? t('agentTerminal.headerCountBtn', { count: terminalCount })
+                            : t('agentTerminal.headerBtn')}
                     </Button>
                 )}
                 {conversationId && hasPermission('monitor:read') && (

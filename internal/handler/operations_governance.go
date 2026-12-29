@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/egressgw"
 	"cyberstrike-ai/internal/evidence"
 	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/project"
 	"cyberstrike-ai/internal/sandbox"
 	"cyberstrike-ai/internal/security"
+	"cyberstrike-ai/internal/termsession"
 	"github.com/gin-gonic/gin"
 )
 
@@ -34,6 +37,7 @@ func (h *OperationsHandler) resolveNoiseProfile(ctx context.Context) string {
 	}
 
 	// 1. Prefer active deep-assessment task noise_profile when the conversation belongs to a deep assessment.
+	var taskPlaybookNoise string
 	if convID != "" {
 		var payload string
 		err := h.DB.QueryRowContext(ctx, `
@@ -44,12 +48,21 @@ func (h *OperationsHandler) resolveNoiseProfile(ctx context.Context) string {
 			LIMIT 1`, convID).Scan(&payload)
 		if err == nil && strings.TrimSpace(payload) != "" {
 			var parsed struct {
-				NoiseProfile string `json:"noise_profile"`
-				ProjectID    string `json:"project_id"`
+				NoiseProfile  string                         `json:"noise_profile"`
+				ProjectID     string                         `json:"project_id"`
+				PinnedProfile *config.PinnedPlaybookSnapshot `json:"pinned_profile"`
 			}
 			if json.Unmarshal([]byte(payload), &parsed) == nil {
-				if p := strings.ToLower(strings.TrimSpace(parsed.NoiseProfile)); p != "" && p != "off" && project.ValidNoiseProfile(p) {
-					return p
+				if p := strings.ToLower(strings.TrimSpace(parsed.NoiseProfile)); p != "" {
+					if p == "off" {
+						return ""
+					}
+					if project.ValidNoiseProfile(p) {
+						return p
+					}
+				}
+				if parsed.PinnedProfile != nil && parsed.PinnedProfile.Policy != nil {
+					taskPlaybookNoise = strings.ToLower(strings.TrimSpace(parsed.PinnedProfile.Policy.DefaultNoiseProfile))
 				}
 				if projID == "" {
 					projID = strings.TrimSpace(parsed.ProjectID)
@@ -66,7 +79,25 @@ func (h *OperationsHandler) resolveNoiseProfile(ctx context.Context) string {
 	// 2. Fallback to the bound project's scope_json noise_profile.
 	if projID != "" {
 		if proj, err := h.DB.GetProject(projID); err == nil && proj != nil {
-			return project.ProjectNoiseProfile(proj.ScopeJSON)
+			if pn := project.ProjectNoiseProfile(proj.ScopeJSON); pn != "" {
+				return pn
+			}
+		}
+	}
+
+	// 3. Fallback to the conversation's or assessment's pinned playbook default_noise_profile.
+	if taskPlaybookNoise != "" && taskPlaybookNoise != "off" && project.ValidNoiseProfile(taskPlaybookNoise) {
+		return taskPlaybookNoise
+	}
+	if convID != "" {
+		if _, snapJSON, err := h.DB.GetConversationPinnedProfile(convID); err == nil && strings.TrimSpace(snapJSON) != "" {
+			var snap config.PinnedPlaybookSnapshot
+			if json.Unmarshal([]byte(snapJSON), &snap) == nil && snap.Policy != nil {
+				p := strings.ToLower(strings.TrimSpace(snap.Policy.DefaultNoiseProfile))
+				if p != "" && p != "off" && project.ValidNoiseProfile(p) {
+					return p
+				}
+			}
 		}
 	}
 	return ""
@@ -238,6 +269,16 @@ func (h *OperationsHandler) Health(c *gin.Context) {
 		},
 	}
 
+	egwStats := egressgw.GatewayStats{}
+	if h.Egress != nil {
+		egwStats = h.Egress.Stats()
+	} else if defEgw := egressgw.Default(); defEgw != nil {
+		egwStats = defEgw.Stats()
+	}
+	if opsCfg.Sandbox.Network == "egress_enforced" {
+		sbStatus["host_bypass_note"] = "容器挂载 --internal 纯内网（物理断公网直连），一切容器出站流量强制经由 Go 宿主受控 Egress 网关（校验会话 Token + TargetScopeGuard + 授权时间窗 + 防 DNS 重绑定 + IMDS 黑名单 + NoiseGovernor）；独立外部 MCP 服务仍在容器外"
+	}
+
 	c.JSON(200, gin.H{
 		"checked_at": time.Now().UTC().Format(time.RFC3339),
 		"switches": gin.H{
@@ -248,6 +289,7 @@ func (h *OperationsHandler) Health(c *gin.Context) {
 			"script_review":            opsCfg.ScriptReview,
 			"allow_private_http":       opsCfg.AllowPrivateHTTP,
 			"sandbox_enabled":          opsCfg.Sandbox.Enabled,
+			"sandbox_egress_enforced":  opsCfg.Sandbox.Enabled && opsCfg.Sandbox.Network == "egress_enforced",
 			"prompt_guard_tool_result": promptGuardEnabled,
 		},
 		"backup_posture": gin.H{
@@ -257,6 +299,8 @@ func (h *OperationsHandler) Health(c *gin.Context) {
 			"local_secret_key_present":  localKeyErr == nil,
 		},
 		"sandbox":            sbStatus,
+		"egress_gateway":     egwStats,
+		"pty_sessions":       termsession.Default().Stats(),
 		"noise_governor":     govSnap,
 		"external_mcp_trust": extTrust,
 		"entry_matrix":       matrix,
@@ -460,6 +504,24 @@ func (h *OperationsHandler) ReviewTimeline(c *gin.Context) {
 		}
 	}
 
+	// 5. Active / recent persistent PTY sessions for this conversation
+	activePTYSessions := 0
+	for _, ps := range termsession.Default().List(convID) {
+		if ps.State != termsession.StateExited {
+			activePTYSessions++
+		}
+		events = append(events, reviewEvent{
+			ID:        "pty:" + ps.ID,
+			Category:  "pty_session",
+			Timestamp: ps.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			Title:     "PTY " + ps.ID + " · " + ps.Title,
+			Status:    ps.State,
+			Summary:   ps.CWD,
+			Detail:    map[string]any{"session_id": ps.ID, "state": ps.State, "sandboxed": ps.Sandboxed, "takeover_by": ps.TakeoverBy, "last_prompt": ps.LastPrompt},
+		})
+	}
+	summary["active_pty_sessions"] = activePTYSessions
+
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].Timestamp > events[j].Timestamp
 	})
@@ -467,7 +529,7 @@ func (h *OperationsHandler) ReviewTimeline(c *gin.Context) {
 		events = events[:limit]
 	}
 	summary["total_events"] = len(events)
-	summary["all_stopped"] = summary["running_tools"].(int) == 0 && summary["hitl_pending"].(int) == 0
+	summary["all_stopped"] = summary["running_tools"].(int) == 0 && summary["hitl_pending"].(int) == 0 && activePTYSessions == 0
 
 	c.JSON(200, gin.H{
 		"conversation_id": convID,

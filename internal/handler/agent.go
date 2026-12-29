@@ -450,6 +450,8 @@ type ChatRequest struct {
 	// AgentProfile 仅多代理：编排配置（主代理 ID）。省略时沿用对话已保存的选择；空字符串表示恢复项目默认/模式默认。
 	// 选中后其编排模式覆盖 Orchestration，且只能委派该编排配置白名单中的子代理。
 	AgentProfile *string `json:"agentProfile,omitempty"`
+	// ModelProfile 认知分层路由策略（inherit | eco | max | test）；省略时沿用对话/剧本/项目默认。
+	ModelProfile *string `json:"modelProfile,omitempty"`
 }
 
 func (h *AgentHandler) configForAIChannel(channelID string) (*config.Config, string, error) {

@@ -15,6 +15,8 @@ const { Text, Paragraph } = Typography;
 const TIMELINE_TYPE = {
     blocked: 'error',
     waiting_input: 'warning',
+    waiting_window: 'warning',
+    window_resumed: 'success',
     completed: 'success',
     stop_requested: 'warning',
     stopped_no_yield: 'warning',
@@ -162,6 +164,12 @@ export default function OverviewTab({
                     <Text type="tertiary">{t('deepAssessments.concurrency', null, '并行步骤')}：{task.concurrency || '—'}</Text>
                     <Text type="tertiary">{t('deepAssessments.overviewTab.humanApproval', null, '人工审批')}：{task.hitl_policy || t('deepAssessments.default', null, '系统默认')}</Text>
                     {task.noise_profile ? <Text type="tertiary">{t('projects.noiseProfile', null, '噪音档位')}：{task.noise_profile}</Text> : null}
+                    {task.model_profile ? <Text type="tertiary">{`${t('deepAssessments.modelProfile.label')}: ${t(`deepAssessments.modelProfile.${task.model_profile}`)}`}</Text> : null}
+                    {task.pinned_playbook?.sha256 ? (
+                        <Tag size="small" color="purple">
+                            {`${task.pinned_playbook.name || task.agent_profile || 'playbook'} · SHA ${String(task.pinned_playbook.sha256).slice(0, 10)}`}
+                        </Tag>
+                    ) : null}
                     <Text type="tertiary">{t('deepAssessments.overviewTab.lastUpdated', null, '最近更新')}：{formatDateTime(task.updated_at)}</Text>
                 </div>
                 {Array.isArray(task.guidance) && task.guidance.length ? (
