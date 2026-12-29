@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29 · v1.9.1 统一授权时间窗、编排剧本快照、认知模型分层、交互式 PTY 人工接管、沙箱出站网关与五级飞轮阶梯
+
+- **统一 RoE 授权时间窗治理与自动挂起续跑**：项目 `scope_json` 新增 `authorized_windows` 与 `blackout_windows`（支持带显式 UTC 偏移的 RFC3339 绝对区间及带 IANA 时区的周期跨夜时间窗，配置非法默认拒绝执行），全链路拦截非授权时段的主动目标执行同时保留只读查询与清理动作；深度测评引擎支持封网期/窗外自动挂起并在下一开放时间窗精确自动唤醒续跑。
+- **场景化编排剧本（Playbook Profiles）与 SHA-256 策略快照**：内置新增 `bug-bounty-hunter`（SRC / 赏金高危攻坚）、`stealth-red-team`（OPSEC 低噪红队演练）与 `whitebox-patch-audit`（白盒审计与补丁验证）三套 Deep 编排剧本；支持 `playbook_policy`（默认噪声档位、验收门禁模式 `objective_first` / `full_coverage`、默认模型档位与规划器策略指令）及不可变 SHA-256 剧本快照固化，覆盖对话、项目默认、智能体管理与深度测评工作台。
+- **认知分层模型路由（Model Tiering）与档位联动**：新增 `internal/modeltier` 原生认知分层路由（`high` / `mid` / `low` 三层认知能力与 `inherit` / `eco` / `max` / `test` 四套模型策略档位），按主代理/规划复核/渗透攻坚与侦察枚举角色自动匹配模型层级并衔接多 Key 黏性容灾切换链，打通项目设置、对话配置、批量队列与深度测评运行时热切换。
+- **Agent 持久交互式 PTY 终端会话与 Web 操作员无缝接管**：新增 `internal/termsession`、`terminal_session` 工具（`open` / `send` / `poll` / `signal` / `list` / `close`，兼容宿主机与隔离沙箱容器）及聊天工作台 `AgentTerminalDrawer` 实时终端抽屉；支持操作员一键人工接管（排他写锁防止并发命令冲突）并在交还控制权时自动向 Agent 注入脱敏增量输出与可核验交接回执。
+- **任务沙箱受控出站网关（Controlled Egress Gateway）**：新增宿主机内嵌受控出站代理 `internal/egressgw`（支持 HTTP、HTTPS `CONNECT` 与 `SOCKS5`/`SOCKS5h` 及容器 `network: egress_enforced` 模式），强制执行每会话 256-bit 临时令牌鉴权、项目目标范围与授权时间窗门禁、DNS 解析后 IP 绑定防重绑定、云 IMDS/环回私网阻断、`NoiseGovernor` 限速及加密 HTTP 证据入库，并在运维健康巡检页实时透出拦截遥测指标。
+- **数据飞轮五级能力阶梯、`csai-bench` 基准、存量自动回填与工作台交互修复**：新增基于真实测评证据的五级能力阶梯评估（`T5` 资产发现 → `T1` 跨会话独立裁决闭环 + 10 维能力标签）、防泄露动态 Canary 令牌与独立 `cmd/csai-bench` 评测驱动；升级实例启动时自动零 Token 幂等沉积历史存量数据并在飞轮工作台提供手动同步入口（可选 LLM 提炼）；同步刷新双语 README 与工作台实机截图，修复长会话侧栏与输入框视口保持、分栏停靠滚动保留、原地升级后旧前端 chunk/CSS 预加载失败自动单次重载及飞轮并排表格表头竖排折行问题。
+
 ## 2026-12-29 · v1.9.0 三环数据飞轮、项目知识库联动、交互式终端/C2 升级、完整对话导出及 LunaFox ASM 接入
 
 - **三环数据飞轮（Data Flywheel）与知识/技能演进闭环**：新增覆盖 Loop A（从经审定漏洞、深度测评与对话中按回执门禁提炼正/负向经验，沉淀为 6 层脱敏知识卡增量向量索引与带版本回滚及贝叶斯检索效用评分的 Agent Skills `SKILL.md`）、Loop C（零 PII 目标技术栈/WAF 指纹识别、工具实测结果遥测，以及覆盖普通对话、多代理、Pi 工具指引与深度测评规划器的 `CSAI_DATA` 战术路由）和 Loop B（Pi `session.jsonl` 优胜分支轨迹归并、OpenAI/ShareGPT SFT 与三源 DPO JSONL 导出及零联网 Mock 离线回放基准）的三环数据飞轮；同步新增 `flywheel:read` / `flywheel:write` RBAC 权限、4 标签页 Semi Design 工作台、上下文触发入口与四语种国际化词条。
