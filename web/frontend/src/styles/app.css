@@ -171,6 +171,8 @@ body[theme-mode="dark"] .semi-button-primary.semi-button-solid:not(.semi-button-
 
 .cs-table-wrap { width: 100%; min-width: 0; }
 .cs-table-scroll { overflow-x: auto; }
+.cs-table-wrap .semi-table { min-width: 100%; }
+.cs-table-wrap .semi-table:not(.semi-table-fixed) .semi-table-thead > tr > th { white-space: nowrap; }
 .cs-table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .cs-table-toolbar-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .cs-table-wrap .semi-table-thead > tr > th { font-size: 12px; font-weight: 500; color: var(--semi-color-text-2); background: var(--semi-color-fill-0); border-bottom-color: var(--semi-color-border); }

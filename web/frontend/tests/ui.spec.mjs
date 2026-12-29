@@ -2159,6 +2159,77 @@ test('shared JsonViewer: real settings response expands and collapses', async ({
     expect(mockApi.writes()).toEqual([]);
 });
 
+test.describe('data-flywheel layout', () => {
+    test.use({ appPermissions: UI_PERMISSIONS });
+
+    test('data-flywheel: side-by-side overview tables keep single-line headers and readable title column', async ({ page, mockApi }, testInfo) => {
+        mockApi.respond('GET', '/api/flywheel/overview', () => ({
+            json: {
+                overall_precision_rate: 1,
+                confirmed_findings: 20,
+                false_positive_findings: 0,
+                draft_candidates: 0,
+                published_candidates: 0,
+                boosted_items: 0,
+                needs_review_items: 0,
+                active_fingerprints: 0,
+                tracked_tool_outcomes: 0,
+                eval_case_count: 0,
+                trends: [
+                    { period: '2026-W45', confirmed_count: 3, false_positive_count: 0, precision_rate: 1, avg_tokens_per_finding: 10425328 },
+                    { period: '2026-W46', confirmed_count: 14, false_positive_count: 0, precision_rate: 1, avg_tokens_per_finding: 1217418 }
+                ],
+                top_items: [],
+                review_items: []
+            }
+        }));
+
+        const main = await visit(page, 'data-flywheel');
+        await readsCompleted(mockApi, PAGE_READS['data-flywheel']);
+        const twoCol = main.locator('.flywheel-two-col').first();
+        const cards = twoCol.locator('.cs-section-card');
+        await expect(cards).toHaveCount(2);
+
+        const [leftCard, rightCard] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()]);
+        expect(leftCard.y).toBeCloseTo(rightCard.y, 0);
+        expect(rightCard.x).toBeGreaterThan(leftCard.x + leftCard.width);
+
+        for (let i = 0; i < 2; i += 1) {
+            const card = cards.nth(i);
+            const titleHeader = card.getByRole('columnheader', { name: label('flywheel.colTitle', '条目名称'), exact: true });
+            await expect(titleHeader).toBeVisible();
+            const titleBox = await titleHeader.boundingBox();
+            expect(titleBox.width, 'title column must not collapse horizontally').toBeGreaterThanOrEqual(150);
+
+            const headers = card.locator('.semi-table-thead th');
+            await expect(headers).toHaveCount(6);
+            for (let h = 0; h < 6; h += 1) {
+                const box = await headers.nth(h).boundingBox();
+                expect(box.height, 'table header must stay on a single horizontal line').toBeLessThanOrEqual(42);
+            }
+        }
+
+        await assertNoOverflow(page);
+        await twoCol.scrollIntoViewIfNeeded();
+        await screenshot(page, testInfo, 'data-flywheel-overview-empty');
+
+        await page.setViewportSize({ width: 1920, height: 1000 });
+        for (let i = 0; i < 2; i += 1) {
+            const metrics = await cards.nth(i).locator('.cs-table-scroll').evaluate(node => {
+                const table = node.querySelector('.semi-table');
+                return {
+                    containerWidth: node.clientWidth,
+                    scrollWidth: node.scrollWidth,
+                    tableWidth: table ? table.getBoundingClientRect().width : 0
+                };
+            });
+            expect(metrics.tableWidth).toBeGreaterThanOrEqual(metrics.containerWidth - 1);
+            expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.containerWidth + 1);
+        }
+        await assertNoOverflow(page);
+    });
+});
+
 test.describe('mobile @mobile', () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -2187,7 +2258,7 @@ test.describe('mobile @mobile', () => {
         await nav.locator('button.semi-sidesheet-close').click();
     });
 
-    for (const id of ['dashboard', 'deep-assessments', 'projects', 'vulnerabilities']) {
+    for (const id of ['dashboard', 'deep-assessments', 'projects', 'vulnerabilities', 'data-flywheel']) {
         test(`${id}: workspace stays within 390px`, async ({ page, mockApi }) => {
             await visit(page, id);
             await readsCompleted(mockApi, PAGE_READS[id]);
