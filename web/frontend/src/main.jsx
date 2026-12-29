@@ -1,7 +1,9 @@
 import '@douyinfe/semi-ui/react19-adapter';
 import { installDomMutationSafety } from './lib/dom-safety';
+import { installChunkPreloadRecovery } from './lib/chunk-reload';
 
 installDomMutationSafety();
+installChunkPreloadRecovery();
 
 import React from 'react';
 import { createRoot } from 'react-dom/client';

@@ -4,6 +4,7 @@ import { Button, Spin, Typography } from '@douyinfe/semi-ui';
 import AppLayout from './layout/AppLayout';
 import LoginPage from './layout/LoginPage';
 import { useAuth } from './lib/auth';
+import { isStaleChunkError, reloadOnceForStaleChunk } from './lib/chunk-reload';
 import { useT } from './lib/i18n';
 import { findPage } from './lib/nav';
 import { PAGES } from './pages/registry';
@@ -20,6 +21,12 @@ class PageErrorBoundary extends Component {
         return { error };
     }
 
+    componentDidCatch(error) {
+        if (isStaleChunkError(error)) {
+            reloadOnceForStaleChunk();
+        }
+    }
+
     componentDidUpdate(prevProps) {
         if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
             this.setState({ error: null });
@@ -33,7 +40,17 @@ class PageErrorBoundary extends Component {
                 <div className="cs-page-loading" style={{ flexDirection: 'column', gap: 12 }}>
                     <Text strong>{t('common.renderFailed', null, '页面渲染出现异常')}</Text>
                     <Text type="tertiary">{String(this.state.error?.message || '')}</Text>
-                    <Button theme="solid" type="primary" onClick={() => this.setState({ error: null })}>
+                    <Button
+                        theme="solid"
+                        type="primary"
+                        onClick={() => {
+                            if (isStaleChunkError(this.state.error)) {
+                                window.location.reload();
+                                return;
+                            }
+                            this.setState({ error: null });
+                        }}
+                    >
                         {t('common.retry', null, '重新加载视图')}
                     </Button>
                 </div>
