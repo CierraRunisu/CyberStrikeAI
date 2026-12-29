@@ -2213,6 +2213,29 @@ test.describe('data-flywheel layout', () => {
         await twoCol.scrollIntoViewIfNeeded();
         await screenshot(page, testInfo, 'data-flywheel-overview-empty');
 
+        // Historical pending banner & zero-token default backfill flow
+        mockApi.respond('POST', '/api/flywheel/backfill', () => ({
+            json: {
+                exposures_backfilled: 6,
+                tool_outcomes_backfilled: 18,
+                findings_attributed: 20,
+                candidates_created: 12,
+                candidates_refined: 0,
+                used_llm: false
+            }
+        }));
+        const activateBtn = button(main, label('flywheel.backfillNowBtn', '立即激活存量沉淀'));
+        await expect(activateBtn).toBeVisible();
+        await activateBtn.click();
+        const drawer = page.getByRole('dialog', { name: label('flywheel.backfillDrawerTitle', '同步历史存量至数据飞轮') });
+        await expect(drawer).toBeVisible();
+        await assertDrawerFits(page, drawer);
+        await button(drawer, label('flywheel.startBackfill', '开始同步沉淀')).click();
+        await expect(drawer).toHaveCount(0);
+        expect(mockApi.calls('POST', '/api/flywheel/backfill').map(call => call.body)).toEqual([
+            { use_llm: false, ai_channel_id: '' }
+        ]);
+
         await page.setViewportSize({ width: 1920, height: 1000 });
         for (let i = 0; i < 2; i += 1) {
             const metrics = await cards.nth(i).locator('.cs-table-scroll').evaluate(node => {

@@ -176,6 +176,58 @@ func (s *Service) ObserveToolExecution(executionID, projectID, conversationID, a
 	if projectID == "" && conversationID != "" {
 		projectID, _ = s.db.GetConversationProjectID(conversationID)
 	}
+	if (projectID == "" || assessmentID == "") && strings.TrimSpace(executionID) != "" {
+		var taskID, taskProj string
+		if err := s.db.QueryRow(`SELECT c.task_id, COALESCE(da.project_id,'')
+			FROM deep_assessment_calls c
+			JOIN deep_assessments da ON da.id = c.task_id
+			WHERE c.execution_id = ? LIMIT 1`, strings.TrimSpace(executionID)).Scan(&taskID, &taskProj); err == nil {
+			if assessmentID == "" {
+				assessmentID = taskID
+			}
+			if projectID == "" {
+				projectID = taskProj
+			}
+		}
+	}
+	if (projectID == "" || assessmentID == "") && strings.TrimSpace(conversationID) != "" {
+		var taskID, taskProj string
+		if err := s.db.QueryRow(`SELECT ds.task_id, COALESCE(da.project_id,'')
+			FROM deep_assessment_sessions ds
+			JOIN deep_assessments da ON da.id = ds.task_id
+			WHERE ds.conversation_id = ? LIMIT 1`, strings.TrimSpace(conversationID)).Scan(&taskID, &taskProj); err == nil {
+			if assessmentID == "" {
+				assessmentID = taskID
+			}
+			if projectID == "" {
+				projectID = taskProj
+			}
+		}
+	}
+
+	skillTool := "skill"
+	if s.cfgGetter != nil {
+		if cfg := s.cfgGetter(); cfg != nil && strings.TrimSpace(cfg.MultiAgent.Skills.SkillToolName) != "" {
+			skillTool = strings.TrimSpace(cfg.MultiAgent.Skills.SkillToolName)
+		}
+	}
+	if strings.EqualFold(toolName, "read_file") || strings.EqualFold(toolName, "skill") || strings.EqualFold(toolName, skillTool) {
+		var rawArgs string
+		if strings.TrimSpace(executionID) != "" {
+			_ = s.db.QueryRow(`SELECT arguments FROM tool_executions WHERE id = ?`, strings.TrimSpace(executionID)).Scan(&rawArgs)
+		}
+		skillsDir := ""
+		if s.skillsRoot != nil {
+			skillsDir = strings.TrimSpace(s.skillsRoot())
+		}
+		if skillName := extractSkillNameFromToolInvocation(toolName, rawArgs, skillTool, skillsDir); skillName != "" {
+			if strings.EqualFold(strings.TrimSpace(status), "completed") {
+				_ = s.db.RecordFlywheelExposure("skill", skillName, skillName, projectID, conversationID, assessmentID)
+			}
+			return
+		}
+	}
+
 	fps := s.InferProjectTechFingerprints(projectID)
 	if len(fps) == 0 {
 		fps = []string{"surface:general"}

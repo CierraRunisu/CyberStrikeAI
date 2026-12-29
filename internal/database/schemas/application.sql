@@ -1716,3 +1716,9 @@ CREATE TABLE IF NOT EXISTS flywheel_eval_runs (
     completed_at DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_flywheel_eval_runs_created ON flywheel_eval_runs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS flywheel_sync_state (
+    sync_key TEXT PRIMARY KEY,
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

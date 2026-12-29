@@ -84,6 +84,7 @@ type App struct {
 	auditSvc            *audit.Service
 	flywheelSvc         *flywheel.Service
 	flywheelHandler     *handler.FlywheelHandler
+	flywheelBootstrapWG sync.WaitGroup
 	pluginHub           *pluginhub.Manager
 	instanceUnlock      func()
 }
@@ -634,6 +635,11 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	alertCtx, alertCancel := context.WithCancel(context.Background())
 	app.alertCancel = alertCancel
 	go robotHandler.RunVulnerabilityAlertWorker(alertCtx)
+	app.flywheelBootstrapWG.Add(1)
+	go func() {
+		defer app.flywheelBootstrapWG.Done()
+		flywheelSvc.EnsureInitialBackfill(alertCtx)
+	}()
 
 	asmWorkerCtx, asmWorkerCancel := context.WithCancel(context.Background())
 	app.asmResultSyncCancel = asmWorkerCancel
@@ -1091,6 +1097,7 @@ func (a *App) shutdown() {
 		a.alertCancel()
 		a.alertCancel = nil
 	}
+	a.flywheelBootstrapWG.Wait()
 	if a.asmResultSyncCancel != nil {
 		a.asmResultSyncCancel()
 		a.asmResultSyncCancel = nil
@@ -1556,6 +1563,7 @@ func setupRoutes(
 			flywheelRoutes := protected.Group("/flywheel")
 			{
 				flywheelRoutes.GET("/overview", app.flywheelHandler.GetOverview)
+				flywheelRoutes.POST("/backfill", app.flywheelHandler.Backfill)
 				flywheelRoutes.POST("/distill", app.flywheelHandler.Distill)
 				flywheelRoutes.GET("/candidates", app.flywheelHandler.ListCandidates)
 				flywheelRoutes.GET("/candidates/:id", app.flywheelHandler.GetCandidate)

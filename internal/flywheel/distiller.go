@@ -38,6 +38,7 @@ type DistillRequest struct {
 // Service coordinates all three Data Flywheel closed loops.
 type Service struct {
 	kbMu       sync.RWMutex
+	backfillMu sync.Mutex
 	db         *database.DB
 	cfgGetter  func() *config.Config
 	kbManager  *knowledge.Manager
@@ -240,7 +241,16 @@ type distilledDraftLLM struct {
 	TechTags   []string `json:"tech_tags,omitempty"`
 }
 
+type distillExecOptions struct {
+	disableLLM          bool
+	allowLegacyVerified bool
+}
+
 func (s *Service) distillFromVulnerability(ctx context.Context, req DistillRequest) (*database.FlywheelCandidate, error) {
+	return s.distillFromVulnerabilityWithOpts(ctx, req, distillExecOptions{})
+}
+
+func (s *Service) distillFromVulnerabilityWithOpts(ctx context.Context, req DistillRequest, opts distillExecOptions) (*database.FlywheelCandidate, error) {
 	v, err := s.db.GetVulnerability(strings.TrimSpace(req.VulnerabilityID))
 	if err != nil || v == nil {
 		return nil, fmt.Errorf("未找到漏洞记录: %s", req.VulnerabilityID)
@@ -251,16 +261,23 @@ func (s *Service) distillFromVulnerability(ctx context.Context, req DistillReque
 
 	quality, _ := s.db.GetVulnerabilityQuality(v.ID)
 	hasReceipts, toolNames, receiptSnippets := s.collectFindingReceipts(v)
-	if (v.Status == "confirmed" || v.Status == "fixed") && !hasReceipts {
+	legacyVerifiedPositive := opts.allowLegacyVerified && (strings.TrimSpace(v.ReproSteps) != "" || strings.TrimSpace(v.Evidence) != "" || quality != nil)
+	legacyVerifiedNegative := opts.allowLegacyVerified && (strings.TrimSpace(v.Evidence) != "" || strings.TrimSpace(v.Description) != "" || strings.TrimSpace(v.ReproSteps) != "")
+	if (v.Status == "confirmed" || v.Status == "fixed") && !hasReceipts && !legacyVerifiedPositive {
 		return nil, fmt.Errorf("正向经验门禁拦截：该确认漏洞未关联任何已完成工具回执，禁止无回执结论进入飞轮")
 	}
-	if v.Status == "false_positive" && quality == nil && !hasReceipts {
+	if v.Status == "false_positive" && quality == nil && !hasReceipts && !legacyVerifiedNegative {
 		return nil, fmt.Errorf("负向经验门禁拦截：该误报缺少五维反证（vulnerability_quality）且无工具验证记录")
 	}
 
 	projectID := strings.TrimSpace(v.ProjectID)
 	if projectID == "" && v.ConversationID != "" {
 		projectID, _ = s.db.GetConversationProjectID(v.ConversationID)
+	}
+	var assessmentID string
+	_ = s.db.QueryRow(`SELECT assessment_id FROM vulnerability_assessment_sources WHERE vulnerability_id = ? LIMIT 1`, v.ID).Scan(&assessmentID)
+	if projectID == "" && assessmentID != "" {
+		_ = s.db.QueryRow(`SELECT COALESCE(project_id,'') FROM deep_assessments WHERE id = ?`, assessmentID).Scan(&projectID)
 	}
 	scope := LoadProjectRedactionScope(s.db, projectID, v.Target)
 	techTags := s.InferProjectTechFingerprints(projectID)
@@ -281,15 +298,16 @@ func (s *Service) distillFromVulnerability(ctx context.Context, req DistillReque
 		targetKind = database.FlywheelTargetKnowledge
 		if quality != nil && quality.ControlReachable && quality.MechanismInvalid {
 			confidence = 0.92
+		} else if !hasReceipts && quality == nil {
+			confidence = 0.74
 		} else {
 			confidence = 0.78
 		}
+	} else if !hasReceipts {
+		confidence = 0.78
 	} else if quality != nil && quality.Reachability != "" {
 		confidence = 0.93
 	}
-
-	var assessmentID string
-	_ = s.db.QueryRow(`SELECT assessment_id FROM vulnerability_assessment_sources WHERE vulnerability_id = ? LIMIT 1`, v.ID).Scan(&assessmentID)
 
 	// Pre-sanitize raw evidence BEFORE sending anything to an LLM channel.
 	rawMaterial := buildRawVulnerabilityMaterial(v, quality, toolNames, receiptSnippets, techTags)
@@ -297,8 +315,13 @@ func (s *Service) distillFromVulnerability(ctx context.Context, req DistillReque
 
 	category := normalizeKnowledgeCategory(v.Type)
 	taxonomyMap := lookupTaxonomyTags(v.Type, category)
-	effectiveCh := s.resolveEffectiveAIChannel(req.AIChannelID, assessmentID)
-	draft := s.generateOrFallbackDraft(ctx, effectiveCh, targetKind, polarity, category, v.Type, toolNames, techTags, preSanitized, v, quality)
+	var draft distilledDraftLLM
+	if opts.disableLLM {
+		draft = buildDeterministicFallbackDraftWithScope(targetKind, polarity, category, v.Type, toolNames, techTags, preSanitized, v, quality, scope)
+	} else {
+		effectiveCh := s.resolveEffectiveAIChannel(req.AIChannelID, assessmentID)
+		draft = s.generateOrFallbackDraftWithScope(ctx, effectiveCh, targetKind, polarity, category, v.Type, toolNames, techTags, preSanitized, v, quality, scope)
+	}
 
 	// Mandatory post-LLM deterministic redaction gate & Agent Skills spec validation.
 	finalContent, report := SanitizeArtifact(draft.Content, scope)
@@ -359,6 +382,10 @@ func (s *Service) distillFromVulnerability(ctx context.Context, req DistillReque
 }
 
 func (s *Service) distillFromAssessment(ctx context.Context, req DistillRequest) (*database.FlywheelCandidate, error) {
+	return s.distillFromAssessmentWithOpts(ctx, req, distillExecOptions{})
+}
+
+func (s *Service) distillFromAssessmentWithOpts(ctx context.Context, req DistillRequest, opts distillExecOptions) (*database.FlywheelCandidate, error) {
 	taskID := strings.TrimSpace(req.AssessmentID)
 	var title, projectID, ownerID string
 	err := s.db.QueryRow(`SELECT COALESCE(name,''), COALESCE(project_id,''), COALESCE(owner_user_id,'') FROM deep_assessments WHERE id = ?`, taskID).
@@ -415,8 +442,13 @@ func (s *Service) distillFromAssessment(ctx context.Context, req DistillRequest)
 	}
 
 	category := "综合渗透方法论"
-	effectiveCh := s.resolveEffectiveAIChannel(req.AIChannelID, taskID)
-	draft := s.generateOrFallbackDraft(ctx, effectiveCh, targetKind, "positive", category, "assessment_chain", toolNames, techTags, preSanitized, nil, nil)
+	var draft distilledDraftLLM
+	if opts.disableLLM {
+		draft = buildDeterministicFallbackDraftWithScope(targetKind, "positive", category, "assessment_chain", toolNames, techTags, preSanitized, nil, nil, scope)
+	} else {
+		effectiveCh := s.resolveEffectiveAIChannel(req.AIChannelID, taskID)
+		draft = s.generateOrFallbackDraftWithScope(ctx, effectiveCh, targetKind, "positive", category, "assessment_chain", toolNames, techTags, preSanitized, nil, nil, scope)
+	}
 	finalContent, report := SanitizeArtifact(draft.Content, scope)
 	finalTitle, titleRep := SanitizeArtifact(draft.Title, scope)
 	finalSummary, sumRep := SanitizeArtifact(draft.Summary, scope)
@@ -576,9 +608,49 @@ func (s *Service) collectFindingReceipts(v *database.Vulnerability) (hasReceipts
 	}
 	for _, rid := range v.EvidenceReceiptIDs {
 		var tn, args, res string
-		if err := s.db.QueryRow(`SELECT tool, arguments, COALESCE(result,'') FROM deep_assessment_calls WHERE id = ? AND status = 'completed'`, rid).
+		if err := s.db.QueryRow(`SELECT tool, arguments, COALESCE(result,'') FROM deep_assessment_calls WHERE (id = ? OR execution_id = ?) AND status = 'completed' LIMIT 1`, rid, rid).
 			Scan(&tn, &args, &res); err == nil {
 			addTool(tn, args, res)
+		}
+	}
+	if !hasReceipts {
+		revRows, revErr := s.db.Query(`SELECT evidence_json FROM deep_assessment_finding_reviews WHERE vulnerability_id = ? ORDER BY created_at DESC LIMIT 5`, v.ID)
+		if revErr == nil {
+			var revRefs []string
+			for revRows.Next() {
+				var rawEv string
+				if revRows.Scan(&rawEv) == nil {
+					var ids []string
+					if json.Unmarshal([]byte(rawEv), &ids) == nil {
+						revRefs = append(revRefs, ids...)
+					}
+				}
+			}
+			revRows.Close()
+			for _, rid := range revRefs {
+				var tn, args, res string
+				if err := s.db.QueryRow(`SELECT tool, arguments, COALESCE(result,'') FROM deep_assessment_calls WHERE (id = ? OR execution_id = ?) AND status = 'completed' LIMIT 1`, rid, rid).
+					Scan(&tn, &args, &res); err == nil && !isBookkeepingTool(tn) {
+					addTool(tn, args, res)
+				}
+			}
+		}
+	}
+	if !hasReceipts {
+		var assessmentID string
+		_ = s.db.QueryRow(`SELECT assessment_id FROM vulnerability_assessment_sources WHERE vulnerability_id = ? LIMIT 1`, v.ID).Scan(&assessmentID)
+		if assessmentID != "" {
+			daRows, daErr := s.db.Query(`SELECT tool, arguments, COALESCE(result,'') FROM deep_assessment_calls
+				WHERE task_id = ? AND status = 'completed' ORDER BY updated_at DESC LIMIT 12`, assessmentID)
+			if daErr == nil {
+				for daRows.Next() {
+					var tn, args, res string
+					if daRows.Scan(&tn, &args, &res) == nil && !isBookkeepingTool(tn) {
+						addTool(tn, args, res)
+					}
+				}
+				daRows.Close()
+			}
 		}
 	}
 	if !hasReceipts {
@@ -647,6 +719,18 @@ func (s *Service) generateOrFallbackDraft(
 	v *database.Vulnerability,
 	q *database.VulnerabilityQuality,
 ) distilledDraftLLM {
+	return s.generateOrFallbackDraftWithScope(ctx, aiChannelID, targetKind, polarity, category, vulnType, toolNames, techTags, sanitizedInput, v, q, RedactionScope{})
+}
+
+func (s *Service) generateOrFallbackDraftWithScope(
+	ctx context.Context,
+	aiChannelID, targetKind, polarity, category, vulnType string,
+	toolNames, techTags []string,
+	sanitizedInput string,
+	v *database.Vulnerability,
+	q *database.VulnerabilityQuality,
+	scope RedactionScope,
+) distilledDraftLLM {
 	if s.generator != nil {
 		sys := `你是安全智能体平台的数据飞轮知识蒸馏器。请把已脱敏的安全验证记录提炼为**跨项目通用、无任何具体客户/域名/凭据特征**的标准化安全方法论 JSON。
 严格只输出一个 JSON 对象，字段如下：
@@ -670,7 +754,7 @@ func (s *Service) generateOrFallbackDraft(
 			s.logger.Debug("飞轮模型单步蒸馏不可用，自动降级为确定性结构化模板", zap.Error(err))
 		}
 	}
-	return buildDeterministicFallbackDraft(targetKind, polarity, category, vulnType, toolNames, techTags, sanitizedInput, v, q)
+	return buildDeterministicFallbackDraftWithScope(targetKind, polarity, category, vulnType, toolNames, techTags, sanitizedInput, v, q, scope)
 }
 
 func parseDistilledJSON(raw string) (distilledDraftLLM, bool) {
@@ -691,6 +775,26 @@ func parseDistilledJSON(raw string) (distilledDraftLLM, bool) {
 	return out, true
 }
 
+var reSanitizedTitlePlaceholders = regexp.MustCompile(`(?i)(?:https?://)?target(?:-\d+)?\.example\.com(?::\d+)?|198\.51\.100\.\d+|<TARGET_SYSTEM>|<REDACTED_[A-Z0-9_]+>`)
+
+func deriveCleanMethodologySubtitle(rawTitle, label string, scope RedactionScope) string {
+	if strings.TrimSpace(rawTitle) == "" {
+		return ""
+	}
+	clean, _ := SanitizeArtifact(rawTitle, scope)
+	clean = reSanitizedTitlePlaceholders.ReplaceAllString(clean, " ")
+	clean = strings.TrimSpace(clean)
+	clean = strings.Trim(clean, "-_·:|/\\()（）[]【】 ")
+	clean = strings.Join(strings.Fields(clean), " ")
+	if utf8.RuneCountInString(clean) < 4 {
+		return ""
+	}
+	if strings.EqualFold(clean, label) || strings.EqualFold(clean, "confirmed "+label) {
+		return ""
+	}
+	return clipRunes(clean, 42)
+}
+
 func buildDeterministicFallbackDraft(
 	targetKind, polarity, category, vulnType string,
 	toolNames, techTags []string,
@@ -698,11 +802,32 @@ func buildDeterministicFallbackDraft(
 	v *database.Vulnerability,
 	q *database.VulnerabilityQuality,
 ) distilledDraftLLM {
+	return buildDeterministicFallbackDraftWithScope(targetKind, polarity, category, vulnType, toolNames, techTags, sanitizedMaterial, v, q, RedactionScope{})
+}
+
+func buildDeterministicFallbackDraftWithScope(
+	targetKind, polarity, category, vulnType string,
+	toolNames, techTags []string,
+	sanitizedMaterial string,
+	v *database.Vulnerability,
+	q *database.VulnerabilityQuality,
+	scope RedactionScope,
+) distilledDraftLLM {
 	label := firstNonEmpty(category, vulnType, "通用安全验证")
+	subtitle := ""
+	if v != nil {
+		subtitle = deriveCleanMethodologySubtitle(v.Title, label, scope)
+	}
 	title := label + " 实战验证与取证方法"
+	if subtitle != "" {
+		title = label + " · " + subtitle
+	}
 	summary := fmt.Sprintf("基于真实工具回执沉淀的 %s 验证步骤与对照组核验规范。", label)
 	if polarity == "negative" {
 		title = label + " 常见误报识别与五维反证排除"
+		if subtitle != "" {
+			title = label + " · " + subtitle + "（误报排除）"
+		}
 		summary = fmt.Sprintf("识别 %s 假阳性特征，结合正常对照组可达性与机理失效验证避免重复误报。", label)
 	}
 
@@ -720,16 +845,30 @@ func buildDeterministicFallbackDraft(
 	md.WriteString("## 适用场景与指纹\n")
 	md.WriteString("- **技术栈/环境特征**：" + tagLine + "\n")
 	md.WriteString("- **风险分类**：" + label + "\n")
-	md.WriteString("- **推荐工具链**：`" + toolLine + "`\n\n")
+	md.WriteString("- **推荐工具链**：`" + toolLine + "`\n")
+	if v != nil && strings.TrimSpace(v.Preconditions) != "" {
+		pre, _ := SanitizeArtifact(v.Preconditions, scope)
+		if strings.TrimSpace(pre) != "" {
+			md.WriteString("- **前置条件**：" + clipRunes(pre, 240) + "\n")
+		}
+	}
+	md.WriteString("\n")
 
 	md.WriteString("## 验证步骤\n")
 	if v != nil && strings.TrimSpace(v.ReproSteps) != "" {
-		steps, _ := SanitizeArtifact(v.ReproSteps, RedactionScope{})
+		steps, _ := SanitizeArtifact(v.ReproSteps, scope)
 		md.WriteString(steps + "\n\n")
 	} else {
 		md.WriteString("1. 先发送无害基准请求确认目标端点与正常对照组响应特征（状态码、Content-Type、响应长度）。\n")
 		md.WriteString("2. 按最小副作用原则构造只读验证载荷，采集完整请求/响应回执。\n")
 		md.WriteString("3. 对比控制组与实验组差异，确保结论由真实机理触发而非统一错误页或网关拦截页引起。\n\n")
+	}
+	if v != nil && strings.TrimSpace(v.Evidence) != "" {
+		ev, _ := SanitizeArtifact(v.Evidence, scope)
+		if strings.TrimSpace(ev) != "" {
+			md.WriteString("### 关键判定特征\n")
+			md.WriteString(clipRunes(ev, 600) + "\n\n")
+		}
 	}
 
 	md.WriteString("## 误报排除与五维对照\n")
@@ -758,17 +897,22 @@ func buildDeterministicFallbackDraft(
 
 	md.WriteString("## 修复建议\n")
 	if v != nil && strings.TrimSpace(v.Recommendation) != "" {
-		rec, _ := SanitizeArtifact(v.Recommendation, RedactionScope{})
+		rec, _ := SanitizeArtifact(v.Recommendation, scope)
 		md.WriteString(rec + "\n")
 	} else {
 		md.WriteString("- 实施严格的参数化处理与服务端权限校验，最小化错误回显中的敏感堆栈信息。\n")
 		md.WriteString("- 修复后使用一键复测核验五维对照组，确认原攻击机理彻底失效且正常业务不受影响。\n")
 	}
 
+	slugSeed := label + "-" + polarity
+	if v != nil && strings.TrimSpace(v.ID) != "" {
+		shortSum := sha256.Sum256([]byte(v.ID))
+		slugSeed += "-" + hex.EncodeToString(shortSum[:3])
+	}
 	return distilledDraftLLM{
 		TargetKind: targetKind,
 		Category:   category,
-		Slug:       normalizeSkillSlug("", label+"-"+polarity, "security-check"),
+		Slug:       normalizeSkillSlug("", slugSeed, "security-check"),
 		Title:      title,
 		Summary:    summary,
 		Content:    strings.TrimSpace(md.String()),

@@ -9217,6 +9217,16 @@
     "distilledToast": "Sanitized flywheel draft created; review and publish it in Data Flywheel.",
     "distillAction": "Distill to Flywheel",
     "evalCaseSavedToast": "Saved as zero-network offline benchmark case",
-    "saveEvalCaseAction": "Save as Eval Case"
+    "saveEvalCaseAction": "Save as Eval Case",
+    "backfillBtn": "Sync Historical Data",
+    "backfillNowBtn": "Activate Historical Sync",
+    "backfillPendingBanner": "Existing adjudicated findings have not been deposited into the Data Flywheel yet. Sync now to backfill candidate drafts, tactical tool routing profiles, and knowledge/skill utility attributions.",
+    "backfillDrawerTitle": "Sync Historical Data to Flywheel",
+    "startBackfill": "Start Sync",
+    "backfillDesc": "Idempotently scans historical confirmed/false-positive findings, conversation and deep-assessment tool receipts, knowledge retrieval logs, and skill/lesson exposures to populate the candidate pool, tactical routing matrix, and utility leaderboards. Published or reviewed items are never overwritten.",
+    "backfillUseLLM": "Refine candidate drafts with AI model (optional)",
+    "backfillZeroTokenHint": "Disabled by default: generates drafts instantly via zero-token structured templates and deterministic redaction without spending model credits.",
+    "backfillLLMHint": "Calls the selected AI channel to refine new historical findings and unreviewed drafts; duration scales with finding count.",
+    "backfillSuccess": "Historical sync completed: +{{created}} drafts · {{refined}} refined · +{{outcomes}} routing samples · {{attributed}} findings attributed"
   }
 }

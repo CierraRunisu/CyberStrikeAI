@@ -103,6 +103,7 @@ func TestFlywheelHandlerEndToEndAndRBAC(t *testing.T) {
 		api := r.Group("/api/flywheel")
 		{
 			api.GET("/overview", fh.GetOverview)
+			api.POST("/backfill", fh.Backfill)
 			api.POST("/distill", fh.Distill)
 			api.GET("/candidates", fh.ListCandidates)
 			api.POST("/candidates/:id/publish", fh.PublishCandidate)
@@ -126,12 +127,35 @@ func TestFlywheelHandlerEndToEndAndRBAC(t *testing.T) {
 	adminRouter := makeRouter(adminSession)
 	opRouter := makeRouter(unassignedOpSession)
 
-	// 1. Unassigned operator cannot distill PrivateCorp's vulnerability (403).
+	// 1. Unassigned operator cannot distill PrivateCorp's vulnerability (403), and scoped backfill deposits 0 unauthorized items.
+	wOpBackfill := httptest.NewRecorder()
+	opRouter.ServeHTTP(wOpBackfill, httptest.NewRequest(http.MethodPost, "/api/flywheel/backfill", strings.NewReader(`{"use_llm":false}`)))
+	if wOpBackfill.Code != http.StatusOK {
+		t.Fatalf("expected 200 on scoped operator backfill, got %d: %s", wOpBackfill.Code, wOpBackfill.Body.String())
+	}
+	var opBfRes flywheel.BackfillResult
+	_ = json.Unmarshal(wOpBackfill.Body.Bytes(), &opBfRes)
+	if opBfRes.CandidatesCreated != 0 {
+		t.Fatalf("expected 0 candidates created by unassigned operator backfill, got %+v", opBfRes)
+	}
+
 	bodyBytes, _ := json.Marshal(map[string]any{"vulnerability_id": vuln.ID})
 	wDeny := httptest.NewRecorder()
 	opRouter.ServeHTTP(wDeny, httptest.NewRequest(http.MethodPost, "/api/flywheel/distill", bytes.NewReader(bodyBytes)))
 	if wDeny.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for unassigned operator distilling PrivateCorp finding, got %d: %s", wDeny.Code, wDeny.Body.String())
+	}
+
+	// 1b. Admin backfill deposits historical finding and tool outcome idempotently.
+	wAdminBackfill := httptest.NewRecorder()
+	adminRouter.ServeHTTP(wAdminBackfill, httptest.NewRequest(http.MethodPost, "/api/flywheel/backfill", strings.NewReader(`{"use_llm":false}`)))
+	if wAdminBackfill.Code != http.StatusOK {
+		t.Fatalf("expected 200 on admin backfill, got %d: %s", wAdminBackfill.Code, wAdminBackfill.Body.String())
+	}
+	var adminBfRes flywheel.BackfillResult
+	_ = json.Unmarshal(wAdminBackfill.Body.Bytes(), &adminBfRes)
+	if adminBfRes.CandidatesCreated != 1 || adminBfRes.ToolOutcomesBackfilled == 0 {
+		t.Fatalf("expected 1 candidate and >0 tool outcomes from admin backfill, got %+v", adminBfRes)
 	}
 
 	// 2. Admin distills candidate -> 200 and zero sensitive hostname leakage.

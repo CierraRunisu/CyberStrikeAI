@@ -53,6 +53,46 @@ func (h *FlywheelHandler) GetOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, stats)
 }
 
+func (h *FlywheelHandler) Backfill(c *gin.Context) {
+	session, ok := security.CurrentSession(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
+		return
+	}
+	var req struct {
+		UseLLM      bool   `json:"use_llm"`
+		AIChannelID string `json:"ai_channel_id"`
+	}
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	res, err := h.svc.BackfillHistorical(c.Request.Context(), flywheel.BackfillOptions{
+		UseLLM:      req.UseLLM,
+		AIChannelID: strings.TrimSpace(req.AIChannelID),
+		ActorUserID: session.UserID,
+		UserScope:   session.Scope,
+		Trigger:     "manual",
+	})
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if h.audit != nil && res != nil {
+		h.audit.RecordOK(c, "flywheel", "backfill_history", "同步历史存量数据至数据飞轮", "flywheel", "backfill", map[string]any{
+			"used_llm":                 res.UsedLLM,
+			"exposures_backfilled":     res.ExposuresBackfilled,
+			"tool_outcomes_backfilled": res.ToolOutcomesBackfilled,
+			"findings_attributed":      res.FindingsAttributed,
+			"candidates_created":       res.CandidatesCreated,
+			"candidates_refined":       res.CandidatesRefined,
+		})
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 func (h *FlywheelHandler) Distill(c *gin.Context) {
 	var req flywheel.DistillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

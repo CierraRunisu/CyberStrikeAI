@@ -363,3 +363,181 @@ func TestModelSwitchingResolution(t *testing.T) {
 		t.Fatalf("expected live switch to ch-b, got %q", lastChannel)
 	}
 }
+
+func TestEnsureInitialBackfillAndOptionalLLMRefinement(t *testing.T) {
+	_, db, kbMgr, skillsDir := newTestFlywheelEnv(t)
+	ctx := context.Background()
+
+	// Seed a real knowledge item and a historical retrieval log before flywheel existed.
+	kbItem, err := kbMgr.CreateItem("IDOR Playbook", "Access Control", "Check horizontal object IDs with dual accounts.")
+	if err != nil {
+		t.Fatalf("CreateItem: %v", err)
+	}
+
+	proj, err := db.CreateProject(&database.Project{
+		Name:      "LegacyUpgradeCorp",
+		ScopeJSON: `{"targets":["*.legacycorp.internal"]}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = db.Exec(`INSERT INTO assets(id,dedup_key,project_id,host,protocol,port,server,tags_json,first_seen_at,last_seen_at,created_at,updated_at)
+		VALUES('as-leg','dk-leg',?,'erp.legacycorp.internal','https',443,'cloudflare-nginx','["Spring"]',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, proj.ID)
+
+	conv, err := db.CreateConversation("Legacy Hunt", database.ConversationCreateMeta{ProjectID: proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = kbMgr.LogRetrieval(conv.ID, "msg-1", "idor order export", "Access Control", []string{kbItem.ID})
+
+	skillFile := filepath.Join(skillsDir, "web-exploit-master", "SKILL.md")
+	_ = os.MkdirAll(filepath.Dir(skillFile), 0o755)
+	_ = os.WriteFile(skillFile, []byte("# skill"), 0o644)
+
+	// Historical tool runs (no live observer wired during pre-upgrade history).
+	_, _ = db.Exec(`INSERT INTO tool_executions(id,tool_name,arguments,status,result,start_time,duration_ms,conversation_id) VALUES
+		('leg-skill','read_file',?,'completed','# skill',CURRENT_TIMESTAMP,15,?),
+		('leg-httpx','httpx','{"url":"https://erp.legacycorp.internal/api/orders/1002"}','completed','HTTP/1.1 200 OK {"owner":"other"}',CURRENT_TIMESTAMP,95,?),
+		('leg-ffuf','ffuf','{"url":"https://erp.legacycorp.internal/FUZZ"}','completed','403 Forbidden cloudflare WAF blocked',CURRENT_TIMESTAMP,640,?)`,
+		`{"path":"`+filepath.ToSlash(skillFile)+`"}`, conv.ID, conv.ID, conv.ID)
+
+	// 1) Historical confirmed vulnerability backed by conversation tool receipts.
+	v1, err := db.CreateVulnerability(&database.Vulnerability{
+		ProjectID:      proj.ID,
+		ConversationID: conv.ID,
+		Title:          "erp.legacycorp.internal 订单导出接口水平越权",
+		Type:           "Access Control",
+		Severity:       "high",
+		Status:         "confirmed",
+		Target:         "https://erp.legacycorp.internal/api/orders/1002",
+		ReproSteps:     "低权限账号请求 https://erp.legacycorp.internal/api/orders/1002 返回他人订单",
+		Evidence:       "HTTP 200 返回非本人订单 JSON",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) Legacy confirmed vulnerability whose old tool_executions were rotated out, but has verified repro/evidence.
+	v2, err := db.CreateVulnerability(&database.Vulnerability{
+		ProjectID:  proj.ID,
+		Title:      "erp.legacycorp.internal 报表接口未授权下载",
+		Type:       "Access Control",
+		Severity:   "medium",
+		Status:     "confirmed",
+		Target:     "https://erp.legacycorp.internal/api/report/export",
+		ReproSteps: "匿名请求 /api/report/export 直接返回业务报表流",
+		Evidence:   "Content-Disposition attachment 200 OK",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 3) Historical completed Deep Assessment with observed fact + deep_assessment_calls receipt.
+	_, _ = db.Exec(`INSERT INTO deep_assessments(id,owner_user_id,project_id,name,status,payload,updated_at)
+		VALUES('da-leg','admin',?,'Legacy DA','completed','{}',CURRENT_TIMESTAMP)`, proj.ID)
+	_, _ = db.Exec(`INSERT INTO deep_assessment_calls(id,task_id,step_id,tool,arguments,status,result,updated_at)
+		VALUES('dac-leg-1','da-leg','s1','nuclei','{"target":"https://erp.legacycorp.internal"}','completed','matched actuator-env',CURRENT_TIMESTAMP)`)
+	_, _ = db.Exec(`INSERT INTO deep_assessment_facts(id,task_id,step_id,confidence,summary,body,evidence_json,assets_json,sources_json,created_at)
+		VALUES('daf-leg-1','da-leg','s1','observed','Actuator exposed','Spring actuator env readable','["dac-leg-1"]','[]','[]',CURRENT_TIMESTAMP)`)
+
+	llmCalls := 0
+	cfg := &config.Config{
+		SkillsDir: skillsDir,
+		Knowledge: config.KnowledgeConfig{Enabled: true, BasePath: t.TempDir()},
+	}
+	svc := NewService(
+		db,
+		func() *config.Config { return cfg },
+		kbMgr,
+		nil,
+		func() string { return skillsDir },
+		func(ctx context.Context, aiChannelID, systemPrompt, userPrompt string) (string, error) {
+			llmCalls++
+			return `{"target_kind":"knowledge","category":"Access Control","slug":"fw-llm-refined","title":"AI 精炼越权核验方法","summary":"双账号对照与响应体归属字段校验","content":"## 适用场景与指纹\nSpring Web\n## 验证步骤\n1. 双账号对照\n## 误报排除与五维对照\n排除公开资源\n## 工具命令模板\nhttpx\n## 修复建议\n服务端校验归属"}`, nil
+		},
+		zap.NewNop(),
+	)
+
+	// Startup automatic backfill: must spend 0 LLM tokens and populate all 3 flywheel loops!
+	svc.EnsureInitialBackfill(ctx)
+	if llmCalls != 0 {
+		t.Fatalf("expected 0 LLM calls during automatic startup backfill, got %d", llmCalls)
+	}
+
+	ov, err := db.GetFlywheelOverviewStats()
+	if err != nil {
+		t.Fatalf("GetFlywheelOverviewStats: %v", err)
+	}
+	if !ov.InitialBackfillCompleted || ov.LastBackfillAt == nil {
+		t.Fatalf("expected InitialBackfillCompleted=true, got %+v", ov)
+	}
+	if ov.DraftCandidates != 3 {
+		t.Fatalf("expected 3 backfilled draft candidates (v1, v2, da-leg), got %d", ov.DraftCandidates)
+	}
+	if ov.TrackedToolOutcomes == 0 {
+		t.Fatalf("expected historical tool outcomes backfilled, got 0")
+	}
+	if len(ov.TopItems) < 2 {
+		t.Fatalf("expected backfilled knowledge + skill in TopItems, got %+v", ov.TopItems)
+	}
+
+	cands, total, err := db.ListFlywheelCandidates(database.FlywheelCandidateFilter{}, "admin", database.RBACScopeAll)
+	if err != nil || total != 3 {
+		t.Fatalf("expected 3 candidates, got total=%d err=%v", total, err)
+	}
+	for _, c := range cands {
+		if !c.RedactionPassed || strings.Contains(strings.ToLower(c.SanitizedContent), "legacycorp.internal") || strings.Contains(strings.ToLower(c.Title), "legacycorp.internal") {
+			t.Fatalf("backfilled candidate leaked sensitive target: title=%q content=%s", c.Title, c.SanitizedContent)
+		}
+	}
+
+	// Verify Deep Assessment observed fact receipt was upgraded to productive.
+	var daProductive int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM flywheel_tool_outcomes WHERE execution_id='dac:dac-leg-1' AND outcome='productive'`).Scan(&daProductive)
+	if daProductive == 0 {
+		t.Fatalf("expected deep_assessment_calls receipt upgraded to productive")
+	}
+
+	// Calling EnsureInitialBackfill again on subsequent restarts is a fast no-op.
+	svc.EnsureInitialBackfill(ctx)
+	_, totalAfterRestart, _ := db.ListFlywheelCandidates(database.FlywheelCandidateFilter{}, "admin", database.RBACScopeAll)
+	if totalAfterRestart != 3 {
+		t.Fatalf("expected idempotent 3 candidates after second EnsureInitialBackfill, got %d", totalAfterRestart)
+	}
+
+	// Publish v2's draft, then run manual BackfillHistorical with UseLLM=true:
+	// unreviewed drafts (v1 & da-leg) get refined via LLM, while published v2 is untouched!
+	var v2CandID, v1CandID string
+	for _, c := range cands {
+		if c.SourceVulnerabilityID == v2.ID {
+			v2CandID = c.ID
+		}
+		if c.SourceVulnerabilityID == v1.ID {
+			v1CandID = c.ID
+		}
+	}
+	if _, err := svc.PublishCandidate(ctx, v2CandID, "admin", "publish legacy"); err != nil {
+		t.Fatalf("PublishCandidate v2: %v", err)
+	}
+
+	manualRes, err := svc.BackfillHistorical(ctx, BackfillOptions{
+		UseLLM:      true,
+		ActorUserID: "admin",
+		UserScope:   database.RBACScopeAll,
+		Trigger:     "manual",
+	})
+	if err != nil {
+		t.Fatalf("BackfillHistorical UseLLM: %v", err)
+	}
+	if llmCalls != 2 || manualRes.CandidatesRefined != 2 || manualRes.CandidatesCreated != 0 {
+		t.Fatalf("expected 2 unreviewed drafts refined via LLM and 0 newly created, got llmCalls=%d res=%+v", llmCalls, manualRes)
+	}
+	refinedV1, _ := db.GetFlywheelCandidate(v1CandID)
+	if refinedV1 == nil || refinedV1.Title != "AI 精炼越权核验方法" {
+		t.Fatalf("expected v1 draft refined by LLM, got %+v", refinedV1)
+	}
+	publishedV2, _ := db.GetFlywheelCandidate(v2CandID)
+	if publishedV2 == nil || publishedV2.Status != database.FlywheelStatusPublished {
+		t.Fatalf("expected published v2 candidate preserved, got %+v", publishedV2)
+	}
+}

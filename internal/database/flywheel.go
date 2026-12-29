@@ -221,8 +221,10 @@ type FlywheelOverviewStats struct {
 	DatasetExportCount   int                  `json:"dataset_export_count"`
 	ConfirmedFindings    int                  `json:"confirmed_findings"`
 	FalsePosFindings     int                  `json:"false_positive_findings"`
-	OverallPrecisionRate float64              `json:"overall_precision_rate"`
-	TopItems             []FlywheelItemMetric `json:"top_items"`
+	OverallPrecisionRate     float64              `json:"overall_precision_rate"`
+	InitialBackfillCompleted bool                 `json:"initial_backfill_completed"`
+	LastBackfillAt           *time.Time           `json:"last_backfill_at,omitempty"`
+	TopItems                 []FlywheelItemMetric `json:"top_items"`
 	ReviewItems          []FlywheelItemMetric `json:"review_items"`
 	Trends               []FlywheelTrendPoint `json:"trends"`
 }
@@ -624,11 +626,11 @@ func (db *DB) RecordFlywheelExposure(itemKind, itemID, title, projectID, convers
 		return nil
 	}
 	now := time.Now().UTC()
-	if conversationID != "" || assessmentID != "" {
+	if projectID != "" || conversationID != "" || assessmentID != "" {
 		var exists int
 		_ = db.QueryRow(`SELECT COUNT(*) FROM flywheel_attributions
-			WHERE item_kind=? AND item_id=? AND conversation_id=? AND assessment_id=? AND outcome='exposed'`,
-			itemKind, itemID, strings.TrimSpace(conversationID), strings.TrimSpace(assessmentID)).Scan(&exists)
+			WHERE item_kind=? AND item_id=? AND project_id=? AND conversation_id=? AND assessment_id=? AND outcome='exposed'`,
+			itemKind, itemID, strings.TrimSpace(projectID), strings.TrimSpace(conversationID), strings.TrimSpace(assessmentID)).Scan(&exists)
 		if exists > 0 {
 			return nil
 		}
@@ -893,7 +895,7 @@ func (db *DB) RecordFlywheelToolOutcome(executionID, projectID, conversationID, 
 	return err
 }
 
-// MarkExecutionProductive upgrades recorded tool telemetry for executionIDs cited by verified facts or findings.
+// MarkExecutionProductive upgrades recorded tool telemetry for executionIDs (or deep_assessment_calls receipt IDs) cited by verified facts or findings.
 func (db *DB) MarkExecutionProductive(executionIDs ...string) error {
 	if db == nil || len(executionIDs) == 0 {
 		return nil
@@ -903,8 +905,13 @@ func (db *DB) MarkExecutionProductive(executionIDs ...string) error {
 		if id == "" {
 			continue
 		}
-		if _, err := db.Exec(`UPDATE flywheel_tool_outcomes SET outcome=? WHERE execution_id=? AND outcome=?`,
-			FlywheelToolProductive, id, FlywheelToolBenignEmpty); err != nil {
+		if _, err := db.Exec(`UPDATE flywheel_tool_outcomes SET outcome=?
+			WHERE outcome=? AND (
+				execution_id=?
+				OR execution_id='dac:'||?
+				OR execution_id IN (SELECT execution_id FROM deep_assessment_calls WHERE id=? AND execution_id<>'')
+			)`,
+			FlywheelToolProductive, FlywheelToolBenignEmpty, id, id, id); err != nil {
 			return err
 		}
 	}
@@ -1258,6 +1265,10 @@ func (db *DB) GetFlywheelOverviewStats() (*FlywheelOverviewStats, error) {
 	_ = db.QueryRow(`SELECT COUNT(*) FROM flywheel_eval_cases`).Scan(&st.EvalCaseCount)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM flywheel_eval_runs`).Scan(&st.EvalRunCount)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM flywheel_datasets`).Scan(&st.DatasetExportCount)
+	if _, doneAt, ok, err := db.GetFlywheelSyncState("initial_backfill_v1"); err == nil && ok {
+		st.InitialBackfillCompleted = true
+		st.LastBackfillAt = doneAt
+	}
 
 	_ = db.QueryRow(`SELECT
 		COALESCE(SUM(CASE WHEN status IN ('confirmed','fixed') THEN 1 ELSE 0 END), 0),
@@ -1366,4 +1377,37 @@ func (db *DB) ToolRoutingGuidelines(minCalls int) map[string]string {
 		}
 	}
 	return out
+}
+
+// GetFlywheelSyncState reads a persisted flywheel sync/backfill checkpoint by key.
+func (db *DB) GetFlywheelSyncState(syncKey string) (string, *time.Time, bool, error) {
+	if db == nil || strings.TrimSpace(syncKey) == "" {
+		return "", nil, false, nil
+	}
+	var summary, completedRaw string
+	err := db.QueryRow(`SELECT summary_json, completed_at FROM flywheel_sync_state WHERE sync_key = ?`, strings.TrimSpace(syncKey)).
+		Scan(&summary, &completedRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
+	}
+	t := parseDBTime(completedRaw)
+	return summary, &t, true, nil
+}
+
+// SaveFlywheelSyncState records or updates a persisted flywheel sync/backfill checkpoint.
+func (db *DB) SaveFlywheelSyncState(syncKey, summaryJSON string) error {
+	if db == nil || strings.TrimSpace(syncKey) == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	_, err := db.Exec(`INSERT INTO flywheel_sync_state (sync_key, summary_json, completed_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(sync_key) DO UPDATE SET
+			summary_json = excluded.summary_json,
+			completed_at = excluded.completed_at`,
+		strings.TrimSpace(syncKey), normalizeJSONOrDefault(summaryJSON, "{}"), now)
+	return err
 }

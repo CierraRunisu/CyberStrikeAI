@@ -9217,6 +9217,16 @@
     "distilledToast": "已生成脱敏飞轮候选草稿，请前往「数据飞轮」审核发布",
     "distillAction": "提炼入飞轮",
     "evalCaseSavedToast": "已沉淀为零网络离线回归评测用例",
-    "saveEvalCaseAction": "沉淀评测用例"
+    "saveEvalCaseAction": "沉淀评测用例",
+    "backfillBtn": "同步历史存量",
+    "backfillNowBtn": "立即激活存量沉淀",
+    "backfillPendingBanner": "检测到存量已裁决漏洞尚未沉淀至数据飞轮，可一键回填历史漏洞经验、工具战术路由画像与知识/Skill 效用归因。",
+    "backfillDrawerTitle": "同步历史存量至数据飞轮",
+    "startBackfill": "开始同步沉淀",
+    "backfillDesc": "幂等扫描历史已确认/已判误报漏洞、对话与深度测评工具执行回执、知识检索日志及 Skill/项目经验曝光记录，自动补齐候选经验池、工具战术路由画像与效用归因榜。已发布或已人工审阅的条目不会被覆盖。",
+    "backfillUseLLM": "使用 AI 模型精炼候选经验草稿（可选）",
+    "backfillZeroTokenHint": "默认关闭：采用零 Token 结构化模板 + 确定性脱敏门禁秒级生成候选草稿，不额外消耗模型额度。",
+    "backfillLLMHint": "开启后将调用下方 AI 通道对新增历史漏洞及未人工审阅的草稿进行方法论精炼，耗时随存量漏洞数增加。",
+    "backfillSuccess": "历史存量同步完成：新增草稿 {{created}} · 精炼 {{refined}} · 路由样本 +{{outcomes}} · 漏洞归因 {{attributed}}"
   }
 }
