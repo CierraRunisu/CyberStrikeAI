@@ -91,6 +91,8 @@ var PermissionCatalog = map[string]string{
 	"monitor:read":         "View execution monitor",
 	"monitor:write":        "Cancel monitor executions",
 	"monitor:delete":       "Delete monitor executions",
+	"flywheel:read":        "View data flywheel metrics, tactical routing profiles, candidates, and evaluation runs",
+	"flywheel:write":       "Distill flywheel candidates, submit feedback, export sanitized datasets, and run offline evaluations",
 }
 
 func HashPassword(password string) (string, error) {

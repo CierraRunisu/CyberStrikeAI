@@ -56,8 +56,88 @@ type Config struct {
 	AgentsDir    string                `yaml:"agents_dir,omitempty" json:"agents_dir,omitempty"` // 多代理子 Agent Markdown 定义目录（*.md，YAML front matter）
 	MultiAgent   MultiAgentConfig      `yaml:"multi_agent,omitempty" json:"multi_agent,omitempty"`
 	Project      ProjectConfig         `yaml:"project,omitempty" json:"project,omitempty"`
+	Flywheel     FlywheelConfig        `yaml:"flywheel,omitempty" json:"flywheel,omitempty"`
 	Vision       VisionConfig          `yaml:"vision,omitempty" json:"vision,omitempty"`
 	Update       UpdateConfig          `yaml:"update,omitempty" json:"update,omitempty"`
+}
+
+// FlywheelTacticalRoutingConfig 控制工具与战术路由飞轮画像及提示预算。
+type FlywheelTacticalRoutingConfig struct {
+	Enabled        *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	MinSampleCalls int   `yaml:"min_sample_calls,omitempty" json:"min_sample_calls,omitempty"`
+	MaxPromptRunes int   `yaml:"max_prompt_runes,omitempty" json:"max_prompt_runes,omitempty"`
+}
+
+// EnabledEffective 默认开启战术路由画像采集与注入。
+func (c FlywheelTacticalRoutingConfig) EnabledEffective() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// MinSampleCallsEffective 返回单个技术栈指纹下生成路由建议的最小样本阈值（默认 5）。
+func (c FlywheelTacticalRoutingConfig) MinSampleCallsEffective() int {
+	if c.MinSampleCalls <= 0 {
+		return 5
+	}
+	return c.MinSampleCalls
+}
+
+// MaxPromptRunesEffective 返回注入 CSAI_DATA 战术路由提示的最大字符数（默认 900）。
+func (c FlywheelTacticalRoutingConfig) MaxPromptRunesEffective() int {
+	if c.MaxPromptRunes <= 0 {
+		return 900
+	}
+	if c.MaxPromptRunes > 4000 {
+		return 4000
+	}
+	return c.MaxPromptRunes
+}
+
+// FlywheelConfig 数据飞轮（知识/Skill 自进化、工具战术路由、轨迹蒸馏与离线评测）配置。
+type FlywheelConfig struct {
+	Enabled                   *bool                         `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	AutoDraftOnVerdict        *bool                         `yaml:"auto_draft_on_verdict,omitempty" json:"auto_draft_on_verdict,omitempty"`
+	AutoPublishHighConfidence bool                          `yaml:"auto_publish_high_confidence,omitempty" json:"auto_publish_high_confidence,omitempty"`
+	AIChannelID               string                        `yaml:"ai_channel_id,omitempty" json:"ai_channel_id,omitempty"`
+	KnowledgeBoostWeight      *float64                      `yaml:"knowledge_boost_weight,omitempty" json:"knowledge_boost_weight,omitempty"`
+	TacticalRouting           FlywheelTacticalRoutingConfig `yaml:"tactical_routing,omitempty" json:"tactical_routing,omitempty"`
+	DatasetDir                string                        `yaml:"dataset_dir,omitempty" json:"dataset_dir,omitempty"`
+}
+
+// EnabledEffective 默认启用数据飞轮采集、归因与草稿能力。
+func (c FlywheelConfig) EnabledEffective() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// AutoDraftOnVerdictEffective 默认在确认漏洞/五维反证误报/深度测评验收完成时生成待审脱敏草稿。
+func (c FlywheelConfig) AutoDraftOnVerdictEffective() bool {
+	return c.EnabledEffective() && (c.AutoDraftOnVerdict == nil || *c.AutoDraftOnVerdict)
+}
+
+// KnowledgeBoostWeightEffective 返回知识检索后处理的效用分最大加权/降权幅度（默认 0.15，上限 0.35）。
+func (c FlywheelConfig) KnowledgeBoostWeightEffective() float64 {
+	if !c.EnabledEffective() {
+		return 0
+	}
+	if c.KnowledgeBoostWeight == nil {
+		return 0.15
+	}
+	w := *c.KnowledgeBoostWeight
+	if w < 0 {
+		return 0
+	}
+	if w > 0.35 {
+		return 0.35
+	}
+	return w
+}
+
+// DatasetDirEffective 返回脱敏数据集与离线评测工作目录（默认 data/flywheel）。
+func (c FlywheelConfig) DatasetDirEffective() string {
+	d := strings.TrimSpace(c.DatasetDir)
+	if d == "" {
+		return "data/flywheel"
+	}
+	return d
 }
 
 // UpdateConfig 一键更新的更新源（可选）：仓库地址、更新通道、目标分支与更新代理。

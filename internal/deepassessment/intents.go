@@ -187,6 +187,13 @@ func (s *Store) insertFact(task string, f *Fact) (*Task, error) {
 		}
 		return &t, nil
 	}
+	if f.Confidence == "observed" && len(f.Evidence) > 0 {
+		_, _ = tx.Exec(`UPDATE flywheel_tool_outcomes SET outcome='productive'
+			WHERE outcome='benign_empty' AND execution_id IN (
+				SELECT execution_id FROM deep_assessment_calls
+				WHERE task_id=? AND execution_id!='' AND id IN (SELECT value FROM json_each(?))
+			)`, task, string(evidence))
+	}
 	source, _ := json.Marshal(map[string]any{"evidence": f.Evidence, "asset_ids": f.AssetIDs, "source_ids": f.Sources, "confidence": f.Confidence})
 	if err = graphNode(tx, task, Node{ID: f.ID, StepID: f.StepID, Kind: "fact", State: f.Confidence, Title: f.Summary, Body: f.Body, Source: source, Round: t.Rounds}); err != nil {
 		return nil, err

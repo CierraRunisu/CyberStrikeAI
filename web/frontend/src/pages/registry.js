@@ -23,6 +23,7 @@ export const PAGES = {
     'c2-events': lazy(() => import('./c2-events')),
     'c2-profiles': lazy(() => import('./c2-profiles')),
     'chat-files': lazy(() => import('./chat-files')),
+    'data-flywheel': lazy(() => import('./data-flywheel')),
     'plugin-hub': lazy(() => import('./plugin-hub')),
     'evidence': lazy(() => import('./evidence')),
     'mcp-monitor': lazy(() => import('./mcp-monitor')),

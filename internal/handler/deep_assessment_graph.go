@@ -295,6 +295,11 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 			if lp, lpErr := r.h.db.BuildProjectLessonsPrompt(t.ProjectID, ""); lpErr == nil {
 				projectLessons = lp
 			}
+			if r.h.flywheel != nil {
+				if routing := r.h.flywheel.PlannerRoutingSnapshot(t.ProjectID); len(routing) > 0 {
+					situation["tactical_routing"] = routing
+				}
+			}
 			if p.HasPermission("knowledge:read") {
 				projectKnowledge = r.h.buildProjectKnowledgePrompt(context.Background(), t.ProjectID)
 			}

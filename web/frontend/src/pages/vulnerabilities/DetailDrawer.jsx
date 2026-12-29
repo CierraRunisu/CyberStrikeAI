@@ -1,5 +1,6 @@
 /** 漏洞详情抽屉：概览 / 复现与证据 / 关联 / 下载报告（GET /:id/context 提供上下文）。 */
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import { useNavigate } from 'react-router-dom';
 import { Button, Collapse, Radio, RadioGroup, SideSheet, Space, Spin, Tabs, Tag, Timeline, Typography } from '@douyinfe/semi-ui';
@@ -31,6 +32,8 @@ function Section({ title, extra, children }) {
 function RelatedFacts({ vulnerability }) {
     const t = useT();
     const navigate = useNavigate();
+    const { hasPermission } = useAuth();
+    const canFlywheelWrite = hasPermission('flywheel:write');
     const [facts, setFacts] = useState([]);
     useEffect(() => {
         if (!vulnerability?.project_id || !vulnerability?.id) {
@@ -86,10 +89,13 @@ export default function DetailDrawer({
     canWrite, canDelete, t, projectNames
 }) {
     const navigate = useNavigate();
+    const { hasPermission } = useAuth();
+    const canFlywheelWrite = hasPermission('flywheel:write');
     const [tab, setTab] = useState('overview');
     const [format, setFormat] = useState('docx');
     const [downloading, setDownloading] = useState(false);
     const [retestOpen, setRetestOpen] = useState(false);
+    const [flywheelBusy, setFlywheelBusy] = useState('');
 
     const context = useResource(
         () => api.get(`/vulnerabilities/${encodeURIComponent(vulnId)}/context`),
@@ -113,6 +119,34 @@ export default function DetailDrawer({
     const openConversation = conversationId => {
         if (!conversationId) return;
         navigate(`/chat?conversation=${encodeURIComponent(conversationId)}`);
+    };
+
+    const canFlywheel = Boolean(vuln && ['confirmed', 'fixed', 'false_positive'].includes(vuln.status));
+
+    const handleDistillFlywheel = async () => {
+        if (!vuln || flywheelBusy) return;
+        setFlywheelBusy('distill');
+        try {
+            await api.post('/flywheel/distill', { vulnerability_id: vuln.id });
+            toastSuccess(t('flywheel.distilledToast', null, '已生成脱敏飞轮候选草稿，请前往「数据飞轮」审核发布'));
+        } catch (err) {
+            toastError(err);
+        } finally {
+            setFlywheelBusy('');
+        }
+    };
+
+    const handleSaveEvalCase = async () => {
+        if (!vuln || flywheelBusy) return;
+        setFlywheelBusy('eval');
+        try {
+            await api.post('/flywheel/eval/cases', { vulnerability_id: vuln.id });
+            toastSuccess(t('flywheel.evalCaseSavedToast', null, '已沉淀为零网络离线回归评测用例'));
+        } catch (err) {
+            toastError(err);
+        } finally {
+            setFlywheelBusy('');
+        }
     };
 
     const handleDownload = async () => {
@@ -211,6 +245,24 @@ export default function DetailDrawer({
                             onClick={() => setRetestOpen(true)}
                         >
                             {t('vulnerabilityRetest.button', null, '复测')}
+                        </Button>
+                    )}
+                    {canFlywheelWrite && canFlywheel && (
+                        <Button
+                            loading={flywheelBusy === 'distill'}
+                            disabled={Boolean(flywheelBusy)}
+                            onClick={handleDistillFlywheel}
+                        >
+                            {t('flywheel.distillAction', null, '提炼入飞轮')}
+                        </Button>
+                    )}
+                    {canFlywheelWrite && canFlywheel && (
+                        <Button
+                            loading={flywheelBusy === 'eval'}
+                            disabled={Boolean(flywheelBusy)}
+                            onClick={handleSaveEvalCase}
+                        >
+                            {t('flywheel.saveEvalCaseAction', null, '沉淀评测用例')}
                         </Button>
                     )}
                     {canWrite && (

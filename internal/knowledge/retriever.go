@@ -15,6 +15,15 @@ import (
 	"go.uber.org/zap"
 )
 
+// UtilityAdjustment carries empirical flywheel utility score and deprecation flag for one knowledge item.
+type UtilityAdjustment struct {
+	UtilityScore float64
+	Deprecated   bool
+}
+
+// UtilityScoreFunc returns empirical utility adjustments keyed by knowledge item ID and the active boost weight.
+type UtilityScoreFunc func(itemIDs []string) (scores map[string]UtilityAdjustment, boostWeight float64)
+
 // Retriever 检索器：SQLite 存向量 + Agent 嵌入，**纯向量检索**（余弦相似度、TopK、阈值），
 // 实现语义与 [DocumentRetriever] 适配层 [VectorRetriever] 一致。
 type Retriever struct {
@@ -23,12 +32,94 @@ type Retriever struct {
 	config   *RetrievalConfig
 	logger   *zap.Logger
 
-	rerankMu sync.RWMutex
-	reranker DocumentReranker
+	rerankMu      sync.RWMutex
+	reranker      DocumentReranker
+	utilityScorer UtilityScoreFunc
 
 	pipeline     DocumentRetriever
 	wireOpenAI   *config.OpenAIConfig
 	agentRuntime config.AgentRuntimeConfig
+}
+
+// SetUtilityScorer registers an optional flywheel utility boost/demotion scorer.
+func (r *Retriever) SetUtilityScorer(fn UtilityScoreFunc) {
+	if r == nil {
+		return
+	}
+	r.rerankMu.Lock()
+	r.utilityScorer = fn
+	r.rerankMu.Unlock()
+}
+
+func (r *Retriever) applyDocumentUtilityBoost(docs []*Document) []*Document {
+	if r == nil || len(docs) < 2 {
+		return docs
+	}
+	r.rerankMu.RLock()
+	scorer := r.utilityScorer
+	r.rerankMu.RUnlock()
+	if scorer == nil {
+		return docs
+	}
+	seen := map[string]bool{}
+	var itemIDs []string
+	for _, d := range docs {
+		if d == nil {
+			continue
+		}
+		id := MetaLookupString(d.MetaData, metaKBItemID)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			itemIDs = append(itemIDs, id)
+		}
+	}
+	if len(itemIDs) == 0 {
+		return docs
+	}
+	adjMap, weight := scorer(itemIDs)
+	if len(adjMap) == 0 || weight <= 0 {
+		return docs
+	}
+
+	type rankedDoc struct {
+		doc   *Document
+		score float64
+	}
+	ranked := make([]rankedDoc, len(docs))
+	for i, d := range docs {
+		base := d.Score()
+		if base <= 0 {
+			// Preserve rank decay when upstream reranker did not attach explicit scores.
+			base = 1.0 / float64(10+i)
+		}
+		mult := 1.0
+		if d != nil {
+			if adj, ok := adjMap[MetaLookupString(d.MetaData, metaKBItemID)]; ok {
+				if adj.Deprecated {
+					mult = 1.0 - math.Min(0.65, weight*2.5)
+				} else {
+					u := adj.UtilityScore
+					if u <= 0 {
+						u = 0.5
+					}
+					mult = 1.0 + weight*2.0*(u-0.5)
+				}
+			}
+		}
+		adjScore := base * mult
+		if d != nil && d.Score() > 0 {
+			d.WithScore(adjScore)
+		}
+		ranked[i] = rankedDoc{doc: d, score: adjScore}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].score > ranked[j].score
+	})
+	out := make([]*Document, len(ranked))
+	for i, rd := range ranked {
+		out[i] = rd.doc
+	}
+	return out
 }
 
 // RetrievalConfig 检索配置

@@ -112,6 +112,28 @@ UPDATE c2_tasks SET conversation_id=NULL WHERE conversation_id IN (SELECT id FRO
 DELETE FROM c2_payload_artifacts WHERE listener_id IN (SELECT id FROM project_delete_scope WHERE kind='c2_listener');
 DELETE FROM c2_listeners WHERE id IN (SELECT id FROM project_delete_scope WHERE kind='c2_listener');
 DELETE FROM knowledge_retrieval_logs WHERE conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation');
+DELETE FROM flywheel_candidates WHERE status != 'published' AND (
+ source_project_id IN (SELECT id FROM project_delete_scope WHERE kind='project')
+ OR source_conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation')
+ OR source_vulnerability_id IN (SELECT id FROM project_delete_scope WHERE kind='vulnerability')
+ OR source_assessment_id IN (SELECT id FROM project_delete_scope WHERE kind='deep_assessment'));
+UPDATE flywheel_candidates SET source_project_id='', source_conversation_id='', source_vulnerability_id='', source_assessment_id=''
+ WHERE source_project_id IN (SELECT id FROM project_delete_scope WHERE kind='project')
+ OR source_conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation')
+ OR source_vulnerability_id IN (SELECT id FROM project_delete_scope WHERE kind='vulnerability')
+ OR source_assessment_id IN (SELECT id FROM project_delete_scope WHERE kind='deep_assessment');
+DELETE FROM flywheel_attributions WHERE project_id IN (SELECT id FROM project_delete_scope WHERE kind='project')
+ OR conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation')
+ OR vulnerability_id IN (SELECT id FROM project_delete_scope WHERE kind='vulnerability')
+ OR assessment_id IN (SELECT id FROM project_delete_scope WHERE kind='deep_assessment');
+UPDATE flywheel_tool_outcomes SET project_id='', conversation_id='', assessment_id='', execution_id=''
+ WHERE project_id IN (SELECT id FROM project_delete_scope WHERE kind='project')
+ OR conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation')
+ OR assessment_id IN (SELECT id FROM project_delete_scope WHERE kind='deep_assessment');
+UPDATE flywheel_eval_cases SET source_project_id='', source_conversation_id='', source_vulnerability_id=''
+ WHERE source_project_id IN (SELECT id FROM project_delete_scope WHERE kind='project')
+ OR source_conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation')
+ OR source_vulnerability_id IN (SELECT id FROM project_delete_scope WHERE kind='vulnerability');
 DELETE FROM agent_async_runs WHERE conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation');
 DELETE FROM hitl_conversation_configs WHERE conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation');
 DELETE FROM hitl_interrupts WHERE conversation_id IN (SELECT id FROM project_delete_scope WHERE kind='conversation');

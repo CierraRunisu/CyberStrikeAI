@@ -23,6 +23,7 @@ import (
 	"cyberstrike-ai/internal/c2"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/flywheel"
 	"cyberstrike-ai/internal/handler"
 	"cyberstrike-ai/internal/hitl"
 	"cyberstrike-ai/internal/knowledge"
@@ -81,6 +82,8 @@ type App struct {
 	c2Handler           *handler.C2Handler        // C2 REST（与 Manager 生命周期同步）
 	storageHandler      *handler.StorageHandler   // 运行空间占用统计与垃圾清理
 	auditSvc            *audit.Service
+	flywheelSvc         *flywheel.Service
+	flywheelHandler     *handler.FlywheelHandler
 	pluginHub           *pluginhub.Manager
 	instanceUnlock      func()
 }
@@ -551,6 +554,46 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	db.SetVulnerabilityCreatedHook(robotHandler.NotifyNewVulnerability)
 	openAPIHandler := handler.NewOpenAPIHandler(db, log.Logger, conversationHandler, agentHandler)
 
+	liveConfigGetter := func() *config.Config {
+		if snap, snapErr := configHandler.RuntimeConfigSnapshot(); snapErr == nil && snap != nil {
+			return snap
+		}
+		return cfg
+	}
+	skillsRootResolver := func() string {
+		cur := liveConfigGetter()
+		sDir := cur.SkillsDir
+		if strings.TrimSpace(sDir) == "" {
+			sDir = "skills"
+		}
+		if !filepath.IsAbs(sDir) {
+			sDir = filepath.Join(configDir, sDir)
+		}
+		return sDir
+	}
+	flywheelSvc := flywheel.NewService(
+		db,
+		liveConfigGetter,
+		knowledgeManager,
+		knowledgeIndexer,
+		skillsRootResolver,
+		agentHandler.GenerateFlywheelText,
+		log.Logger,
+	)
+	agentHandler.SetFlywheel(flywheelSvc)
+	wireFlywheelKnowledgeHooks(db, liveConfigGetter, knowledgeManager, knowledgeRetriever)
+	db.SetToolExecutionObserver(func(executionID, conversationID, assessmentID, toolName, status, resultText, errText string, durationMS int64) {
+		flywheelSvc.ObserveToolExecution(executionID, "", conversationID, assessmentID, toolName, status, resultText, errText, durationMS)
+	})
+	db.SetVulnerabilityVerdictHook(func(findingID string) {
+		go func(fid string) {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			flywheelSvc.OnVulnerabilityVerdictChanged(bgCtx, fid)
+		}(findingID)
+	})
+	flywheelHandler := handler.NewFlywheelHandler(flywheelSvc, db, auditSvc, log.Logger)
+
 	// 创建 App 实例（部分字段稍后填充）
 	pluginHub, err := pluginhub.New(db, cfg.Plugins, configDir, log.Logger)
 	if err != nil {
@@ -582,6 +625,8 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		c2Handler:          c2Handler,
 		storageHandler:     storageHandler,
 		auditSvc:           auditSvc,
+		flywheelSvc:        flywheelSvc,
+		flywheelHandler:    flywheelHandler,
 		instanceUnlock:     instanceUnlock,
 	}
 	// 飞书/钉钉长连接（无需公网），启用时在后台启动；后续前端应用配置时会通过 RestartRobotConnections 重启
@@ -1505,6 +1550,33 @@ func setupRoutes(
 		// 攻击链可视化
 		protected.GET("/attack-chain/:conversationId", attackChainHandler.GetAttackChain)
 		protected.POST("/attack-chain/:conversationId/regenerate", attackChainHandler.RegenerateAttackChain)
+
+		// 数据飞轮（知识/Skill 自进化、工具战术路由、轨迹数据集与离线回归评测）
+		if app != nil && app.flywheelHandler != nil {
+			flywheelRoutes := protected.Group("/flywheel")
+			{
+				flywheelRoutes.GET("/overview", app.flywheelHandler.GetOverview)
+				flywheelRoutes.POST("/distill", app.flywheelHandler.Distill)
+				flywheelRoutes.GET("/candidates", app.flywheelHandler.ListCandidates)
+				flywheelRoutes.GET("/candidates/:id", app.flywheelHandler.GetCandidate)
+				flywheelRoutes.PUT("/candidates/:id", app.flywheelHandler.UpdateCandidate)
+				flywheelRoutes.POST("/candidates/:id/publish", app.flywheelHandler.PublishCandidate)
+				flywheelRoutes.POST("/candidates/:id/reject", app.flywheelHandler.RejectCandidate)
+				flywheelRoutes.POST("/revisions/:id/rollback", app.flywheelHandler.RollbackRevision)
+				flywheelRoutes.POST("/items/feedback", app.flywheelHandler.SubmitItemFeedback)
+				flywheelRoutes.GET("/routing/profiles", app.flywheelHandler.ListRoutingProfiles)
+				flywheelRoutes.PUT("/routing/profiles", app.flywheelHandler.UpdateRoutingProfile)
+				flywheelRoutes.GET("/datasets", app.flywheelHandler.ListDatasets)
+				flywheelRoutes.POST("/datasets/preview", app.flywheelHandler.PreviewDataset)
+				flywheelRoutes.POST("/datasets/export", app.flywheelHandler.ExportDataset)
+				flywheelRoutes.GET("/eval/cases", app.flywheelHandler.ListEvalCases)
+				flywheelRoutes.POST("/eval/cases", app.flywheelHandler.CreateEvalCase)
+				flywheelRoutes.DELETE("/eval/cases/:id", app.flywheelHandler.DeleteEvalCase)
+				flywheelRoutes.GET("/eval/runs", app.flywheelHandler.ListEvalRuns)
+				flywheelRoutes.GET("/eval/runs/:id", app.flywheelHandler.GetEvalRun)
+				flywheelRoutes.POST("/eval/runs", app.flywheelHandler.RunEvaluation)
+			}
+		}
 
 		// 知识库管理（始终注册路由，通过 App 实例动态获取 handler）
 		knowledgeRoutes := protected.Group("/knowledge")
@@ -2533,6 +2605,10 @@ func initializeKnowledge(
 		app.knowledgeRetriever = knowledgeRetriever
 		app.knowledgeIndexer = knowledgeIndexer
 		app.knowledgeHandler = knowledgeHandler
+		if app.flywheelSvc != nil {
+			app.flywheelSvc.SetKnowledgeBackend(knowledgeManager, knowledgeIndexer)
+			wireFlywheelKnowledgeHooks(db, func() *config.Config { return app.config }, knowledgeManager, knowledgeRetriever)
+		}
 		// 如果使用独立数据库，更新 knowledgeDB
 		if knowledgeDBPath != "" {
 			app.knowledgeDB = knowledgeDBConn
@@ -2612,6 +2688,59 @@ func initializeKnowledge(
 	}()
 
 	return knowledgeHandler, nil
+}
+
+func wireFlywheelKnowledgeHooks(
+	db *database.DB,
+	cfgGetter func() *config.Config,
+	kbMgr *knowledge.Manager,
+	kbRet *knowledge.Retriever,
+) {
+	if db == nil {
+		return
+	}
+	if kbMgr != nil {
+		kbMgr.SetRetrievalObserver(func(conversationID string, retrievedItems []string) {
+			if cfgGetter != nil {
+				if cfg := cfgGetter(); cfg != nil && !cfg.Flywheel.EnabledEffective() {
+					return
+				}
+			}
+			projectID, _ := db.GetConversationProjectID(conversationID)
+			for _, itemID := range retrievedItems {
+				title := ""
+				if it, err := kbMgr.GetItem(itemID); err == nil && it != nil {
+					title = it.Title
+				}
+				_ = db.RecordFlywheelExposure("knowledge", itemID, title, projectID, conversationID, "")
+			}
+		})
+	}
+	if kbRet != nil {
+		kbRet.SetUtilityScorer(func(itemIDs []string) (map[string]knowledge.UtilityAdjustment, float64) {
+			weight := 0.15
+			if cfgGetter != nil {
+				if cfg := cfgGetter(); cfg != nil {
+					weight = cfg.Flywheel.KnowledgeBoostWeightEffective()
+				}
+			}
+			if weight <= 0 {
+				return nil, 0
+			}
+			metrics := db.KnowledgeUtilityScores(itemIDs)
+			if len(metrics) == 0 {
+				return nil, 0
+			}
+			adj := make(map[string]knowledge.UtilityAdjustment, len(metrics))
+			for id, m := range metrics {
+				adj[id] = knowledge.UtilityAdjustment{
+					UtilityScore: m.UtilityScore,
+					Deprecated:   m.HealthStatus == database.FlywheelHealthDeprecated,
+				}
+			}
+			return adj, weight
+		})
+	}
 }
 
 // corsMiddleware allows same-origin requests, valid Chromium extension

@@ -636,6 +636,21 @@ project:
   default_inject_deprecated: false
 
 # ============================================
+# 数据飞轮（知识/Skill 自进化、工具战术路由、轨迹蒸馏与离线评测）
+# ============================================
+flywheel:
+  enabled: true                        # 启用飞轮信号采集、成果归因与脱敏蒸馏草稿
+  auto_draft_on_verdict: true          # 漏洞 confirmed / false_positive（带五维反证）或深度测评结项时后台生成待审草稿
+  auto_publish_high_confidence: false  # 默认关闭自动入全局库，经人工核对脱敏报告后再发布至知识库 / skills
+  ai_channel_id: ""                    # 留空复用默认 AI 通道，也可指定独立蒸馏模型通道 ID
+  knowledge_boost_weight: 0.15         # 知识检索后处理的实战效用分最大提权/降权幅度（0 = 仅统计不改排序）
+  tactical_routing:
+    enabled: true                      # 按脱敏技术栈/WAF 指纹聚合工具产出率并注入 CSAI_DATA 战术提示
+    min_sample_calls: 5                # 单指纹下工具调用达到该样本数后才生成路由建议
+    max_prompt_runes: 900              # 战术路由提示字符预算上限
+  dataset_dir: "data/flywheel"         # 导出 SFT/DPO 脱敏数据集与离线评测回放目录
+
+# ============================================
 # 一键更新（可选）
 # ============================================
 # 更新源：一个仓库地址，更新跟随该仓库自己的默认分支；不配置时就是官方仓库

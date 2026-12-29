@@ -1148,6 +1148,11 @@ func (db *DB) DeleteConversation(id string) error {
 		db.logger.Warn("删除知识检索日志失败", zap.String("conversationId", id), zap.Error(err))
 		// 不返回错误，继续删除对话
 	}
+	_, _ = db.Exec(`DELETE FROM flywheel_candidates WHERE status != 'published' AND source_conversation_id = ? AND source_project_id = '' AND source_vulnerability_id = ''`, id)
+	_, _ = db.Exec(`UPDATE flywheel_candidates SET source_conversation_id = '' WHERE source_conversation_id = ?`, id)
+	_, _ = db.Exec(`DELETE FROM flywheel_attributions WHERE conversation_id = ?`, id)
+	_, _ = db.Exec(`UPDATE flywheel_tool_outcomes SET conversation_id = '', execution_id = '' WHERE conversation_id = ?`, id)
+	_, _ = db.Exec(`UPDATE flywheel_eval_cases SET source_conversation_id = '' WHERE source_conversation_id = ?`, id)
 
 	projectID, _ := db.GetConversationProjectID(id)
 

@@ -85,6 +85,68 @@ func (h *AgentHandler) SummarizeConversationLedger(ctx context.Context, conversa
 	return project.ParseLedgerDraftJSON(raw)
 }
 
+// GenerateFlywheelText runs a bounded single-shot completion via Pi Runtime for Data Flywheel distillation and offline evaluation.
+func (h *AgentHandler) GenerateFlywheelText(ctx context.Context, aiChannelID, systemPrompt, userPrompt string) (string, error) {
+	if h == nil || h.config == nil {
+		return "", fmt.Errorf("服务器模型配置尚未就绪")
+	}
+	var baseCfg *config.Config
+	if h.deepAssessmentRuntime != nil && h.deepAssessmentRuntime.snapshot != nil {
+		if snap, snapErr := h.deepAssessmentRuntime.snapshot(); snapErr == nil && snap != nil {
+			baseCfg = snap
+		}
+	}
+	var cfgSnapshot *config.Config
+	if baseCfg != nil {
+		oa, resolvedID, ok := baseCfg.ResolveAIChannel(strings.TrimSpace(aiChannelID))
+		if !ok {
+			return "", fmt.Errorf("AI 通道不存在: %s", resolvedID)
+		}
+		cp := *baseCfg
+		cp.OpenAI = oa
+		cfgSnapshot = &cp
+	} else {
+		var err error
+		cfgSnapshot, _, err = h.configForAIChannel(strings.TrimSpace(aiChannelID))
+		if err != nil {
+			return "", err
+		}
+	}
+	model := cfgSnapshot.OpenAI
+	model.Reasoning.Mode = "off"
+
+	var fallbacks []config.OpenAIConfig
+	for _, rawID := range cfgSnapshot.MultiAgent.Runtime.ModelFailoverChannels {
+		fbID := strings.TrimSpace(rawID)
+		if fbID == "" {
+			continue
+		}
+		if fbCfg, _, ok := cfgSnapshot.ResolveAIChannel(fbID); ok {
+			fbCfg.Reasoning.Mode = "off"
+			fallbacks = append(fallbacks, fbCfg)
+		}
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	callCtx = openai.WithSessionID(callCtx, "flywheel/single-shot")
+
+	maxTokens := 3072
+	if eff := model.MaxCompletionTokensEffective(); eff > 0 && eff < maxTokens {
+		maxTokens = eff
+	}
+
+	return multiagent.CompleteTextWithRuntime(callCtx, cfgSnapshot.AgentRuntime, model, multiagent.SingleShot{
+		SystemPrompt:     systemPrompt,
+		Message:          userPrompt,
+		MaxTokens:        maxTokens,
+		ExtraFields:      map[string]any{"temperature": 0},
+		FallbackChannels: fallbacks,
+		RetryMax:         cfgSnapshot.MultiAgent.Runtime.ModelRetryMaxRetries,
+		RetryMaxDelaySec: cfgSnapshot.MultiAgent.Runtime.ModelRetryMaxBackoffSec,
+	})
+}
+
 type setConversationArchivedRequest struct {
 	Archived *bool `json:"archived"`
 }

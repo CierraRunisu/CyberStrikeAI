@@ -74,6 +74,53 @@ type DB struct {
 	closeOnce                sync.Once
 	closeErr                 error
 	vulnerabilityCreatedHook func(*Vulnerability)
+	flywheelMu               sync.RWMutex
+	vulnerabilityVerdictHook func(findingID string)
+	toolExecutionObserver    func(executionID, conversationID, assessmentID, toolName, status, resultText, errText string, durationMS int64)
+}
+
+// SetVulnerabilityVerdictHook registers a non-blocking flywheel callback invoked after a finding verdict commits.
+func (db *DB) SetVulnerabilityVerdictHook(fn func(findingID string)) {
+	if db == nil {
+		return
+	}
+	db.flywheelMu.Lock()
+	db.vulnerabilityVerdictHook = fn
+	db.flywheelMu.Unlock()
+}
+
+// SetToolExecutionObserver registers a flywheel telemetry observer invoked when terminal tool executions persist.
+func (db *DB) SetToolExecutionObserver(fn func(executionID, conversationID, assessmentID, toolName, status, resultText, errText string, durationMS int64)) {
+	if db == nil {
+		return
+	}
+	db.flywheelMu.Lock()
+	db.toolExecutionObserver = fn
+	db.flywheelMu.Unlock()
+}
+
+func (db *DB) notifyVulnerabilityVerdict(findingID string) {
+	if db == nil || strings.TrimSpace(findingID) == "" {
+		return
+	}
+	db.flywheelMu.RLock()
+	fn := db.vulnerabilityVerdictHook
+	db.flywheelMu.RUnlock()
+	if fn != nil {
+		fn(strings.TrimSpace(findingID))
+	}
+}
+
+func (db *DB) notifyToolExecution(executionID, conversationID, assessmentID, toolName, status, resultText, errText string, durationMS int64) {
+	if db == nil || strings.TrimSpace(toolName) == "" {
+		return
+	}
+	db.flywheelMu.RLock()
+	fn := db.toolExecutionObserver
+	db.flywheelMu.RUnlock()
+	if fn != nil {
+		fn(executionID, conversationID, assessmentID, toolName, status, resultText, errText, durationMS)
+	}
 }
 
 // startPassiveCheckpointLoop 启动后台 PASSIVE checkpoint 循环。

@@ -232,7 +232,7 @@ test('switching languages updates labels without resetting a filter or rewriting
 const shellPages = [
     'dashboard', 'chat', 'deep-assessments', 'projects', 'platform-rbac', 'chat-files', 'knowledge-management',
     'knowledge-retrieval-logs', 'skills-monitor', 'skills-management', 'agents-management',
-    'roles-management', 'settings', 'api-docs', 'tool-guard', 'hitl', 'evidence', 'plugin-hub',
+    'roles-management', 'settings', 'api-docs', 'tool-guard', 'hitl', 'evidence', 'data-flywheel', 'plugin-hub',
     'mcp-management', 'mcp-monitor', 'asset-library', 'asset-overview', 'info-collect', 'asm-scan',
     'vulnerabilities', 'tasks', 'workflows', 'webshell',
     'c2-events', 'c2-listeners', 'c2-payloads', 'c2-profiles', 'c2-sessions', 'c2-tasks'

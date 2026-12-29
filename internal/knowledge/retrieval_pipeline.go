@@ -64,6 +64,8 @@ func (p *knowledgePipelineRetriever) Retrieve(ctx context.Context, query string,
 		}
 	}
 
+	out = p.base.applyDocumentUtilityBoost(out)
+
 	tokenModel := ""
 	if p.base.embedder != nil {
 		tokenModel = p.base.embedder.EmbeddingModelName()

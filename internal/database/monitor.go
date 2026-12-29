@@ -82,6 +82,20 @@ func (db *DB) SaveToolExecution(exec *mcp.ToolExecution) error {
 		return err
 	}
 
+	st := strings.ToLower(strings.TrimSpace(exec.Status))
+	if st == "completed" || st == "failed" || st == "error" || st == "timeout" {
+		db.notifyToolExecution(
+			exec.ID,
+			strings.TrimSpace(exec.ConversationID),
+			"",
+			exec.ToolName,
+			st,
+			resultJSON.String,
+			exec.Error,
+			durationMs.Int64,
+		)
+	}
+
 	return nil
 }
 

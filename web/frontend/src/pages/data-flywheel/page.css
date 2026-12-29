@@ -1,0 +1,104 @@
+.flywheel-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.flywheel-two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+@media (max-width: 1100px) {
+    .flywheel-two-col {
+        grid-template-columns: 1fr;
+    }
+}
+
+.flywheel-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.flywheel-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.flywheel-field-full {
+    grid-column: 1 / -1;
+}
+
+.flywheel-field-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--semi-color-text-1);
+}
+
+.flywheel-sample-pre {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--semi-color-fill-0);
+    border: 1px solid var(--semi-color-border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 240px;
+    overflow: auto;
+}
+
+.flywheel-redaction-box {
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--semi-color-fill-0);
+    border: 1px solid var(--semi-color-border);
+    margin-bottom: 14px;
+}
+
+.flywheel-preview-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 14px;
+}
+
+@media (max-width: 900px) {
+    .flywheel-preview-split {
+        grid-template-columns: 1fr;
+    }
+}
+
+.flywheel-preview-pane {
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--semi-color-fill-0);
+    border: 1px solid var(--semi-color-border);
+    max-height: 460px;
+    overflow: auto;
+}
+
+.flywheel-trend-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.flywheel-bar-track {
+    width: 96px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--semi-color-fill-1);
+    overflow: hidden;
+}
+
+.flywheel-bar-fill {
+    height: 100%;
+    border-radius: 4px;
+    background: var(--semi-color-success);
+}

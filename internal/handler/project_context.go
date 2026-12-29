@@ -89,7 +89,7 @@ func (h *AgentHandler) projectBlackboardBlock(conversationID string, ctx ...cont
 		return strings.Join(sections, "\n\n")
 	}
 
-	var derived, lessons, projectKnowledge string
+	var derived, lessons, projectKnowledge, tacticalRouting string
 	if h.config.Project.Enabled {
 		var derivedErr error
 		derived, derivedErr = project.BuildProjectDerivedLedgerBlock(h.db, projectID, h.config.Project, conversationID)
@@ -106,10 +106,13 @@ func (h *AgentHandler) projectBlackboardBlock(conversationID string, ctx ...cont
 			lessons = strings.TrimSpace(lessons)
 		}
 	}
+	if h.flywheel != nil {
+		tacticalRouting = strings.TrimSpace(h.flywheel.BuildTacticalRoutingPrompt(projectID, conversationID, ""))
+	}
 	if h.canReadProjectKnowledge(reqCtx, projectID, conversationID) {
 		projectKnowledge = h.buildProjectKnowledgePrompt(reqCtx, projectID)
 	}
-	if derived == "" && lessons == "" && projectKnowledge == "" {
+	if derived == "" && lessons == "" && projectKnowledge == "" && tacticalRouting == "" {
 		return strings.Join(sections, "\n\n")
 	}
 
@@ -121,6 +124,9 @@ func (h *AgentHandler) projectBlackboardBlock(conversationID string, ctx ...cont
 	}
 	if lessons != "" {
 		framed = append(framed, env.Wrap("project_lessons", lessons))
+	}
+	if tacticalRouting != "" {
+		framed = append(framed, env.Wrap("flywheel_tactical_routing", tacticalRouting))
 	}
 	if projectKnowledge != "" {
 		framed = append(framed, env.Wrap("project_knowledge", projectKnowledge))

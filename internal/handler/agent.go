@@ -22,6 +22,7 @@ import (
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
+	"cyberstrike-ai/internal/flywheel"
 	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/mcp/builtin"
 	"cyberstrike-ai/internal/multiagent"
@@ -206,6 +207,7 @@ type AgentHandler struct {
 	hitlStrategySaver        HitlAuditStrategySaver
 	hitlDefaultReviewerSaver HitlDefaultReviewerSaver
 	audit                    *audit.Service
+	flywheel                 *flywheel.Service
 
 	acceptanceAutoLinkMu   sync.Mutex
 	acceptanceAutoLinkLast map[string]time.Time
@@ -214,6 +216,14 @@ type AgentHandler struct {
 // SetAudit wires platform audit logging.
 func (h *AgentHandler) SetAudit(s *audit.Service) {
 	h.audit = s
+}
+
+// SetFlywheel attaches the shared Data Flywheel service across all agent execution entry points.
+func (h *AgentHandler) SetFlywheel(s *flywheel.Service) {
+	if h == nil {
+		return
+	}
+	h.flywheel = s
 }
 
 // TaskManager 返回 Agent 任务管理器（供 MCP 监控页终止 Agent execute 等）。
@@ -1512,6 +1522,9 @@ func (h *AgentHandler) createProgressCallback(runCtx context.Context, cancelRun 
 					now := time.Now()
 					if err := h.db.UpdateSkillStats(skillName, 1, successCalls, failedCalls, &now); err != nil {
 						h.logger.Warn("更新Skills调用统计失败", zap.Error(err), zap.String("skill", skillName))
+					}
+					if success {
+						_ = h.db.RecordFlywheelExposure("skill", skillName, skillName, h.conversationProjectID(conversationID), conversationID, "")
 					}
 				}
 			}

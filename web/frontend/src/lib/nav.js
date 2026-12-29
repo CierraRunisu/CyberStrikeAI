@@ -3,7 +3,7 @@
  */
 import {
     IconApps, IconArticle, IconBolt, IconBook, IconBranch, IconBriefcase, IconCheckList,
-    IconComment, IconFlag, IconFolder, IconHome, IconLock, IconPuzzle,
+    IconComment, IconFlag, IconFolder, IconHome, IconLock, IconPuzzle, IconRefresh,
     IconServer, IconSetting, IconShield, IconTerminal, IconUser, IconUserGroup
 } from '@douyinfe/semi-icons';
 
@@ -46,6 +46,7 @@ export const NAV_TREE = [
         ]
     },
     { id: 'chat-files', i18n: 'nav.chatFiles', fallback: '文件管理', icon: IconFolder },
+    { id: 'data-flywheel', i18n: 'nav.dataFlywheel', fallback: '数据飞轮', icon: IconRefresh, permission: 'flywheel:read' },
     { id: 'plugin-hub', i18n: 'nav.pluginHub', fallback: '能力平台', icon: IconApps, permission: 'plugins:read' },
     {
         id: 'mcp', i18n: 'nav.mcp', fallback: 'MCP', icon: IconServer,
@@ -89,7 +90,7 @@ export const NAV_TREE = [
 export const NAV_SECTIONS = [
     { id: 'workspace', i18n: 'navGroups.workbench', fallback: '工作台', pages: ['dashboard', 'chat', 'deep-assessments', 'security'] },
     { id: 'operations', i18n: 'navGroups.operations', fallback: '安全作业', pages: ['projects', 'assets', 'vulnerabilities', 'tasks', 'workflows', 'webshell', 'c2', 'chat-files'] },
-    { id: 'capabilities', i18n: 'navGroups.capabilities', fallback: '能力中心', pages: ['plugin-hub', 'mcp', 'knowledge', 'skills', 'agents', 'roles'] },
+    { id: 'capabilities', i18n: 'navGroups.capabilities', fallback: '能力中心', pages: ['data-flywheel', 'plugin-hub', 'mcp', 'knowledge', 'skills', 'agents', 'roles'] },
     { id: 'platform', i18n: 'navGroups.administration', fallback: '平台管理', pages: ['platform-rbac', 'settings', 'api-docs'] }
 ];
 

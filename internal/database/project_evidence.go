@@ -140,6 +140,8 @@ func replaceProjectFactEvidence(tx *sql.Tx, factID, projectID string, assetIDs, 
 			if _, err = tx.Exec(`INSERT INTO project_fact_receipts(fact_id,execution_id) VALUES(?,?)`, factID, id); err != nil {
 				return err
 			}
+			_, _ = tx.Exec(`UPDATE flywheel_tool_outcomes SET outcome=? WHERE execution_id=? AND outcome=?`,
+				FlywheelToolProductive, id, FlywheelToolBenignEmpty)
 		}
 	}
 	return nil

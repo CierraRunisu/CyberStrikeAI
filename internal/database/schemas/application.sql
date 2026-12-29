@@ -428,6 +428,10 @@ CREATE TABLE project_lessons (
     action TEXT NOT NULL,
     vulnerability_type TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
+    tactical_detail TEXT NOT NULL DEFAULT '',
+    tech_fingerprint TEXT NOT NULL DEFAULT '',
+    helpful_hits INTEGER NOT NULL DEFAULT 0,
+    misleading_hits INTEGER NOT NULL DEFAULT 0,
     dedupe_key TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'retired' CHECK(status IN ('active','retired')),
     support INTEGER NOT NULL DEFAULT 0 CHECK(support >= 0),
@@ -1547,3 +1551,168 @@ CREATE TABLE IF NOT EXISTS asm_screenshots (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_asm_screenshots_source ON asm_screenshots(task_id, source_url);
 CREATE INDEX IF NOT EXISTS idx_asm_screenshots_task ON asm_screenshots(task_id);
+
+CREATE TABLE IF NOT EXISTS flywheel_candidates (
+    id TEXT PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_project_id TEXT NOT NULL DEFAULT '',
+    source_vulnerability_id TEXT NOT NULL DEFAULT '',
+    source_conversation_id TEXT NOT NULL DEFAULT '',
+    source_assessment_id TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('knowledge','skill','lesson_upgrade')),
+    target_id TEXT NOT NULL DEFAULT '',
+    verdict_polarity TEXT NOT NULL DEFAULT 'positive' CHECK(verdict_polarity IN ('positive','negative','caution')),
+    category TEXT NOT NULL DEFAULT '',
+    slug TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    sanitized_content TEXT NOT NULL,
+    redaction_passed INTEGER NOT NULL DEFAULT 0,
+    redaction_report_json TEXT NOT NULL DEFAULT '{}',
+    taxonomy_json TEXT NOT NULL DEFAULT '{}',
+    tech_tags_json TEXT NOT NULL DEFAULT '[]',
+    confidence_score REAL NOT NULL DEFAULT 0,
+    dedupe_hash TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','rejected','rolled_back')),
+    reviewer_user_id TEXT NOT NULL DEFAULT '',
+    review_note TEXT NOT NULL DEFAULT '',
+    published_revision_id TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_candidates_status ON flywheel_candidates(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_flywheel_candidates_project ON flywheel_candidates(source_project_id, status);
+CREATE INDEX IF NOT EXISTS idx_flywheel_candidates_dedupe ON flywheel_candidates(dedupe_hash);
+
+CREATE TABLE IF NOT EXISTS flywheel_revisions (
+    id TEXT PRIMARY KEY,
+    candidate_id TEXT NOT NULL DEFAULT '',
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('knowledge','skill')),
+    target_id TEXT NOT NULL,
+    target_path TEXT NOT NULL DEFAULT '',
+    existed_before INTEGER NOT NULL DEFAULT 0,
+    previous_title TEXT NOT NULL DEFAULT '',
+    previous_category TEXT NOT NULL DEFAULT '',
+    previous_content TEXT NOT NULL DEFAULT '',
+    published_content TEXT NOT NULL DEFAULT '',
+    published_sha256 TEXT NOT NULL DEFAULT '',
+    rolled_back INTEGER NOT NULL DEFAULT 0,
+    actor_user_id TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    rolled_back_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_revisions_target ON flywheel_revisions(target_kind, target_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS flywheel_attributions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_kind TEXT NOT NULL CHECK(item_kind IN ('knowledge','skill','lesson','routing')),
+    item_id TEXT NOT NULL,
+    project_id TEXT NOT NULL DEFAULT '',
+    conversation_id TEXT NOT NULL DEFAULT '',
+    assessment_id TEXT NOT NULL DEFAULT '',
+    vulnerability_id TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT 'exposed' CHECK(outcome IN ('exposed','confirmed','false_positive','upvote','downvote')),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_attributions_item ON flywheel_attributions(item_kind, item_id, outcome);
+CREATE INDEX IF NOT EXISTS idx_flywheel_attributions_conv ON flywheel_attributions(conversation_id, item_kind);
+CREATE INDEX IF NOT EXISTS idx_flywheel_attributions_project ON flywheel_attributions(project_id);
+
+CREATE TABLE IF NOT EXISTS flywheel_item_metrics (
+    item_kind TEXT NOT NULL CHECK(item_kind IN ('knowledge','skill','lesson','routing')),
+    item_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    exposures INTEGER NOT NULL DEFAULT 0,
+    confirmed_outcomes INTEGER NOT NULL DEFAULT 0,
+    fp_outcomes INTEGER NOT NULL DEFAULT 0,
+    manual_upvotes INTEGER NOT NULL DEFAULT 0,
+    manual_downvotes INTEGER NOT NULL DEFAULT 0,
+    utility_score REAL NOT NULL DEFAULT 0.5,
+    health_status TEXT NOT NULL DEFAULT 'healthy' CHECK(health_status IN ('healthy','boosted','needs_review','deprecated')),
+    manual_override TEXT NOT NULL DEFAULT '',
+    last_outcome_at DATETIME,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (item_kind, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_item_metrics_score ON flywheel_item_metrics(item_kind, health_status, utility_score DESC);
+
+CREATE TABLE IF NOT EXISTS flywheel_tool_outcomes (
+    id TEXT PRIMARY KEY,
+    execution_id TEXT NOT NULL DEFAULT '',
+    project_id TEXT NOT NULL DEFAULT '',
+    conversation_id TEXT NOT NULL DEFAULT '',
+    assessment_id TEXT NOT NULL DEFAULT '',
+    tech_fingerprint TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK(outcome IN ('productive','benign_empty','waf_blocked','timeout','exec_error')),
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_tool_outcomes_fp ON flywheel_tool_outcomes(tech_fingerprint, tool_name, outcome);
+CREATE INDEX IF NOT EXISTS idx_flywheel_tool_outcomes_exec ON flywheel_tool_outcomes(execution_id);
+
+CREATE TABLE IF NOT EXISTS flywheel_routing_overrides (
+    tech_fingerprint TEXT NOT NULL,
+    tool_name TEXT NOT NULL DEFAULT '',
+    disabled INTEGER NOT NULL DEFAULT 0,
+    custom_hint TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tech_fingerprint, tool_name)
+);
+
+CREATE TABLE IF NOT EXISTS flywheel_datasets (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('sft','dpo')),
+    format TEXT NOT NULL DEFAULT 'openai_jsonl',
+    record_count INTEGER NOT NULL DEFAULT 0,
+    redacted_tokens INTEGER NOT NULL DEFAULT 0,
+    filter_json TEXT NOT NULL DEFAULT '{}',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS flywheel_eval_cases (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    source_project_id TEXT NOT NULL DEFAULT '',
+    source_vulnerability_id TEXT NOT NULL DEFAULT '',
+    source_conversation_id TEXT NOT NULL DEFAULT '',
+    vulnerability_type TEXT NOT NULL DEFAULT '',
+    expected_verdict TEXT NOT NULL CHECK(expected_verdict IN ('confirmed','false_positive')),
+    tech_tags_json TEXT NOT NULL DEFAULT '[]',
+    prompt_text TEXT NOT NULL,
+    fixtures_json TEXT NOT NULL DEFAULT '[]',
+    redaction_report_json TEXT NOT NULL DEFAULT '{}',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_eval_cases_verdict ON flywheel_eval_cases(expected_verdict, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS flywheel_eval_runs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    ai_channel_id TEXT NOT NULL DEFAULT '',
+    model_label TEXT NOT NULL DEFAULT '',
+    flywheel_enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','failed')),
+    case_count INTEGER NOT NULL DEFAULT 0,
+    tp_count INTEGER NOT NULL DEFAULT 0,
+    tn_count INTEGER NOT NULL DEFAULT 0,
+    fp_count INTEGER NOT NULL DEFAULT 0,
+    fn_count INTEGER NOT NULL DEFAULT 0,
+    recall_rate REAL NOT NULL DEFAULT 0,
+    fp_rejection_rate REAL NOT NULL DEFAULT 0,
+    avg_turns REAL NOT NULL DEFAULT 0,
+    avg_tokens REAL NOT NULL DEFAULT 0,
+    total_duration_ms INTEGER NOT NULL DEFAULT 0,
+    details_json TEXT NOT NULL DEFAULT '[]',
+    error_message TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_flywheel_eval_runs_created ON flywheel_eval_runs(created_at DESC);

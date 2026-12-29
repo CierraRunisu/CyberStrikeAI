@@ -334,6 +334,15 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 		extraNames[t.Name] = true
 		tools = append(tools, t)
 	}
+	if r.db != nil && r.cfg != nil && r.cfg.Flywheel.EnabledEffective() && r.cfg.Flywheel.TacticalRouting.EnabledEffective() {
+		if guidelines := r.db.ToolRoutingGuidelines(r.cfg.Flywheel.TacticalRouting.MinSampleCallsEffective()); len(guidelines) > 0 {
+			for i := range tools {
+				if g := guidelines[tools[i].Name]; g != "" {
+					tools[i].PromptGuidelines = append(tools[i].PromptGuidelines, g)
+				}
+			}
+		}
+	}
 	oa := r.cfg.OpenAI
 	root := r.cfg.AgentSessionDir()
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(r.agentID+"\x00"+r.sessionKey)))

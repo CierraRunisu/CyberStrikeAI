@@ -5,6 +5,8 @@ import {
 } from '@douyinfe/semi-ui';
 import { IconDelete, IconPlus, IconRefresh } from '@douyinfe/semi-icons';
 import { archiveConversation, previewLedger, commitLedger, ledgerCounts } from './requests';
+import { api } from '../../lib/http';
+import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import { activeProjectOptions } from '../../lib/project-options';
 import { Drawer, toastError, toastSuccess, toastWarning } from '../../components/ui';
@@ -43,6 +45,8 @@ export default function ArchiveLedgerDrawer({
     onCompleted
 }) {
     const t = useT();
+    const { hasPermission } = useAuth();
+    const canFlywheelWrite = hasPermission('flywheel:write');
     const convId = conversation?.id || '';
     const boundProjectId = conversation?.projectId || conversation?.project_id || '';
     const alreadyArchived = Boolean(conversation?.archived);
@@ -51,6 +55,7 @@ export default function ArchiveLedgerDrawer({
     const [digest, setDigest] = useState('');
     const [rows, setRows] = useState([]);
     const [archiveAfter, setArchiveAfter] = useState(!alreadyArchived);
+    const [distillFlywheel, setDistillFlywheel] = useState(false);
     const [extracting, setExtracting] = useState(false);
     const [saving, setSaving] = useState(false);
     const [previewError, setPreviewError] = useState('');
@@ -175,6 +180,16 @@ export default function ArchiveLedgerDrawer({
                 items: payloadItems,
                 archive: shouldArchive
             });
+            if (distillFlywheel) {
+                try {
+                    await api.post('/flywheel/distill', {
+                        conversation_id: convId,
+                        ai_channel_id: aiChannelId || undefined
+                    });
+                } catch (fwErr) {
+                    toastWarning(errText(fwErr, t('flywheel.distillSkippedHint', null, '飞轮跨项目草稿未生成（会话可能尚无已完成工具回执）')));
+                }
+            }
             const { created, updated } = ledgerCounts(res);
             if (shouldArchive && !alreadyArchived) {
                 toastSuccess(t('projects.ledgerCommitArchiveSuccess', { created, updated },
@@ -366,16 +381,24 @@ export default function ArchiveLedgerDrawer({
                     </div>
                 ))}
 
-                {!alreadyArchived && (
-                    <div className="project-ledger-footer-opt">
+                <div className="project-ledger-footer-opt" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {!alreadyArchived && (
                         <Checkbox
                             checked={archiveAfter}
                             onChange={event => setArchiveAfter(event.target.checked)}
                         >
                             {t('projects.ledgerArchiveCheckbox', null, '保存账本后同时归档该对话（从活跃对话列表中隐藏，保留原始消息与证据）')}
                         </Checkbox>
-                    </div>
-                )}
+                    )}
+                    {canFlywheelWrite && (
+                        <Checkbox
+                            checked={distillFlywheel}
+                            onChange={event => setDistillFlywheel(event.target.checked)}
+                        >
+                            {t('flywheel.archiveDistillCheckbox', null, '同步生成跨项目脱敏飞轮候选草稿（进入数据飞轮待审池）')}
+                        </Checkbox>
+                    )}
+                </div>
             </div>
         </Drawer>
     );

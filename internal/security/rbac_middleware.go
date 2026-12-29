@@ -218,6 +218,11 @@ func permissionForRequest(method, fullPath string) string {
 		return crudPermission(method, "workflow")
 	case strings.HasPrefix(path, "/skills"):
 		return crudPermission(method, "skills")
+	case strings.HasPrefix(path, "/flywheel"):
+		if method == http.MethodGet || method == http.MethodHead {
+			return "flywheel:read"
+		}
+		return "flywheel:write"
 	case strings.HasPrefix(path, "/openapi"):
 		return "openapi:read"
 	case strings.HasPrefix(path, "/fofa"):
@@ -292,6 +297,8 @@ func resourceAllowed(c *gin.Context, db *database.DB) bool {
 		// These definitions/configurations are shared by every user and do not
 		// carry owners. A module write permission with assigned/own scope must
 		// not silently become a process-global administrative capability.
+		return session.Scope == database.RBACScopeAll
+	case path == "/flywheel/candidates/:id/publish", path == "/flywheel/revisions/:id/rollback", (path == "/flywheel/routing/profiles" && isMutationMethod(c.Request.Method)):
 		return session.Scope == database.RBACScopeAll
 	case strings.HasPrefix(path, "/projects/:id"):
 		return db.UserCanAccessResource(session.UserID, session.Scope, "project", c.Param("id"))

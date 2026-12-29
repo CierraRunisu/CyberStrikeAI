@@ -319,6 +319,26 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                 ? t('deepAssessments.restore', null, '恢复到列表')
                 : t('deepAssessments.archive', null, '归档')}
         </Button>,
+        hasPermission('flywheel:write') ? (
+            <Button
+                key="flywheel"
+                loading={busy === 'flywheel'}
+                disabled={!task || Boolean(busy)}
+                onClick={async () => {
+                    setBusy('flywheel');
+                    try {
+                        await api.post('/flywheel/distill', { assessment_id: id });
+                        toastSuccess(t('flywheel.distilledToast', null, '已生成脱敏飞轮候选草稿，请前往「数据飞轮」审核发布'));
+                    } catch (err) {
+                        toastError(err);
+                    } finally {
+                        setBusy('');
+                    }
+                }}
+            >
+                {t('flywheel.distillAction', null, '提炼入飞轮')}
+            </Button>
+        ) : null,
         <Button
             key="delete"
             type="danger"

@@ -17,10 +17,22 @@ import (
 
 // Manager 知识库管理器
 type Manager struct {
-	filesMu  sync.Mutex // Serialize directory scans with changes to document references.
-	db       *sql.DB
-	basePath string
-	logger   *zap.Logger
+	filesMu           sync.Mutex // Serialize directory scans with changes to document references.
+	observerMu        sync.RWMutex
+	retrievalObserver func(conversationID string, retrievedItems []string)
+	db                *sql.DB
+	basePath          string
+	logger            *zap.Logger
+}
+
+// SetRetrievalObserver registers an optional flywheel attribution hook notified on LogRetrieval.
+func (m *Manager) SetRetrievalObserver(fn func(conversationID string, retrievedItems []string)) {
+	if m == nil {
+		return
+	}
+	m.observerMu.Lock()
+	m.retrievalObserver = fn
+	m.observerMu.Unlock()
 }
 
 // NewManager 创建新的知识库管理器
@@ -623,6 +635,14 @@ func (m *Manager) LogRetrieval(conversationID, messageID, query, riskType string
 		"INSERT INTO knowledge_retrieval_logs (id, conversation_id, message_id, query, risk_type, retrieved_items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		id, conversationID, messageID, query, riskType, string(itemsJSON), time.Now(),
 	)
+	if err == nil && strings.TrimSpace(conversationID) != "" && len(retrievedItems) > 0 {
+		m.observerMu.RLock()
+		obs := m.retrievalObserver
+		m.observerMu.RUnlock()
+		if obs != nil {
+			obs(strings.TrimSpace(conversationID), retrievedItems)
+		}
+	}
 	return err
 }
 

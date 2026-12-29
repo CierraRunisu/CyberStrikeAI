@@ -215,6 +215,7 @@ func (db *DB) reviewAssessmentFinding(task, step, id, verdict, reason string, re
 		return err
 	}
 	db.refreshAssetRiskCacheForConversationsBestEffort(conversation)
+	db.notifyVulnerabilityVerdict(id)
 	return nil
 }
 func (db *DB) AssessmentFindingReviews(id string) ([]AssessmentFindingReview, error) {

@@ -12,11 +12,11 @@ export const READ_PERMISSIONS = [
     'tasks:read', 'project:read', 'vulnerability:read', 'asset:read', 'webshell:read',
     'c2:read', 'mcp:read', 'knowledge:read', 'skills:read', 'agents:read', 'roles:read',
     'workflow:read', 'config:read', 'storage:read', 'audit:read', 'rbac:read',
-    'notification:read', 'files:read', 'openapi:read', 'update:read', 'monitor:read', 'plugins:read'
+    'notification:read', 'files:read', 'openapi:read', 'update:read', 'monitor:read', 'plugins:read', 'flywheel:read'
 ];
 export const UI_PERMISSIONS = [
     ...READ_PERMISSIONS, 'fofa:execute', 'chat:write', 'agent:execute',
-    'assessments:write', 'project:write', 'vulnerability:write'
+    'assessments:write', 'project:write', 'vulnerability:write', 'flywheel:write'
 ];
 
 const translations = new Map(['zh-CN', 'en-US', 'ru-RU', 'ar-SA'].map(lang => [
@@ -131,6 +131,18 @@ function makeReads(session) {
         '/api/knowledge/retrieval-logs': { logs: [], total: 0 },
         '/api/skills/stats': { total_skills: 0, total_calls: 0, total_success: 0, stats: [] },
         '/api/skills': { skills: [], total: 0 },
+        '/api/flywheel/overview': {
+            draft_candidates: 0, published_candidates: 0, rejected_candidates: 0,
+            boosted_items: 0, needs_review_items: 0, active_fingerprints: 0,
+            tracked_tool_outcomes: 0, eval_case_count: 0, eval_run_count: 0,
+            dataset_export_count: 0, confirmed_findings: 0, false_positive_findings: 0,
+            overall_precision_rate: 0, top_items: [], review_items: [], trends: []
+        },
+        '/api/flywheel/candidates': { items: [], total: 0, limit: 20, offset: 0 },
+        '/api/flywheel/routing/profiles': { items: [] },
+        '/api/flywheel/datasets': { items: [] },
+        '/api/flywheel/eval/cases': { items: [] },
+        '/api/flywheel/eval/runs': { items: [] },
         '/api/roles': { roles: [{ name: '示例只读角色', description: '匿名角色', tools: [], enabled: true }] },
         '/api/multi-agent/profiles': { profiles: [] },
         '/api/multi-agent/markdown-agents': { agents: [] },
