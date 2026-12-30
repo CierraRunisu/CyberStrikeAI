@@ -53,72 +53,85 @@ export default function Composer({
     const modeLabelId = useId();
     const projectLabelId = useId();
     const roleLabelId = useId();
-    const profileLabelId = useId();
     const list = Array.isArray(attachments) ? attachments : [];
     const hasImageAttachment = list.some(item => (
         String(item?.mimeType || '').startsWith('image/')
         || /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(String(item?.fileName || ''))
     ));
-    const modeOptions = useMemo(() => [
-        {
-            value: 'single',
-            title: t('chat.agentModePiSingle', null, '单代理'),
-            description: t('chat.agentModePiSingleHint', null, '使用设置中选择的 Pi 或兼容运行时执行单代理任务')
-        },
-        {
-            value: 'deep',
-            title: t('chat.agentModeDeep', null, 'Deep（DeepAgent）'),
-            description: t('chat.agentModeDeepHint', null, 'Pi 多代理，适合复杂安全测试、多阶段 task 子代理委派与汇总')
-        },
-        {
-            value: 'plan_execute',
-            title: t('chat.agentModePlanExecuteLabel', null, 'Plan-Execute'),
-            description: t('chat.agentModePlanExecuteHint', null, '规划 → 执行 → 重规划（单执行器带工具）')
-        },
-        {
-            value: 'supervisor',
-            title: t('chat.agentModeSupervisorLabel', null, 'Supervisor（专家路由）'),
-            description: t('chat.agentModeSupervisorHint', null, '专家路由场景：监督者通过 transfer 动态分派多个专业子代理')
-        }
-    ].map(({ value, title, description }) => ({
-        value,
-        title,
-        label: (
-            <span className="chat-mode-option">
-                <span>{title}</span>
-                <span className="chat-mode-option-description">{description}</span>
-            </span>
-        )
-    })), [t]);
-    // 编排配置：只列出与当前模式一致的主代理；首项为该模式的默认编排器。
-    const profileOptions = useMemo(() => {
-        const list = (Array.isArray(agentProfiles) ? agentProfiles : []).filter(item => item?.id && item.mode === mode);
-        const fallback = list.find(item => item.is_default);
-        const toOption = (value, name, description) => ({
+    const profilesList = useMemo(
+        () => (Array.isArray(agentProfiles) ? agentProfiles : []).filter(item => item?.id && AGENT_MODES.includes(item.mode)),
+        [agentProfiles]
+    );
+    const activeProfile = useMemo(
+        () => (mode !== 'single' && agentProfile
+            ? profilesList.find(item => item.id === agentProfile && !item.is_default && item.mode === mode) || null
+            : null),
+        [agentProfile, mode, profilesList]
+    );
+    const modeOptions = useMemo(() => {
+        const baseModes = [
+            {
+                value: 'single',
+                title: t('chat.agentModePiSingle', null, '单代理'),
+                description: t('chat.agentModePiSingleHint', null, '使用设置中选择的 Pi 或兼容运行时执行单代理任务')
+            },
+            {
+                value: 'deep',
+                title: t('chat.agentModeDeep', null, 'Deep（DeepAgent）'),
+                description: t('chat.agentModeDeepHint', null, 'Pi 多代理，适合复杂安全测试、多阶段 task 子代理委派与汇总')
+            },
+            {
+                value: 'plan_execute',
+                title: t('chat.agentModePlanExecuteLabel', null, 'Plan-Execute'),
+                description: t('chat.agentModePlanExecuteHint', null, '规划 → 执行 → 重规划（单执行器带工具）')
+            },
+            {
+                value: 'supervisor',
+                title: t('chat.agentModeSupervisorLabel', null, 'Supervisor（专家路由）'),
+                description: t('chat.agentModeSupervisorHint', null, '专家路由场景：监督者通过 transfer 动态分派多个专业子代理')
+            }
+        ];
+        const toOption = ({ value, title, description }) => ({
             value,
-            name,
-            description,
+            title,
             label: (
                 <span className="chat-mode-option">
-                    <span>{name}</span>
+                    <span>{title}</span>
                     {description ? <span className="chat-mode-option-description">{description}</span> : null}
                 </span>
             )
         });
-        const defaultName = fallback
-            ? t('agentProfiles.defaultNamed', { name: fallback.name }, `默认编排器（${fallback.name}）`)
-            : t('agentProfiles.default', null, '默认编排器');
-        return [
-            toOption('', defaultName, t('agentProfiles.defaultHint', null, '使用项目默认或该模式的默认编排器')),
-            ...list.filter(item => !item.is_default).map(item => {
-                const scope = Array.isArray(item.subagents) && item.subagents.length && mode !== 'plan_execute'
-                    ? t('agentProfiles.scoped', { count: item.subagents.length }, `限定 ${item.subagents.length} 个子智能体`)
-                    : '';
-                return toOption(item.id, item.name || item.id, [scope, item.description].filter(Boolean).join(' · '));
-            })
-        ];
-    }, [agentProfiles, mode, t]);
-    const showProfiles = Boolean(onAgentProfileChange) && mode !== 'single' && profileOptions.length > 1;
+        const items = [];
+        for (const base of baseModes) {
+            items.push(toOption(base));
+            if (onAgentProfileChange && base.value !== 'single') {
+                for (const item of profilesList) {
+                    if (item.is_default || item.mode !== base.value) continue;
+                    const scope = Array.isArray(item.subagents) && item.subagents.length && item.mode !== 'plan_execute'
+                        ? t('agentProfiles.scoped', { count: item.subagents.length }, `限定 ${item.subagents.length} 个子智能体`)
+                        : '';
+                    items.push(toOption({
+                        value: `profile:${item.id}`,
+                        title: item.name || item.id,
+                        description: [scope, item.description].filter(Boolean).join(' · ')
+                    }));
+                }
+            }
+        }
+        return items;
+    }, [onAgentProfileChange, profilesList, t]);
+    const handleModeSelect = nextValue => {
+        const raw = String(nextValue || '');
+        if (raw.startsWith('profile:')) {
+            const pid = raw.slice('profile:'.length);
+            const matched = profilesList.find(item => item.id === pid);
+            if (matched?.mode) onModeChange(matched.mode);
+            onAgentProfileChange?.(pid);
+            return;
+        }
+        onModeChange(raw);
+        onAgentProfileChange?.('');
+    };
     const projectOptions = [
         { value: '', label: t('chat.defaultWorkspace', null, '默认工作区') },
         ...activeProjectOptions(projects, t, {
@@ -225,38 +238,19 @@ export default function Composer({
                     <div className="chat-composer-context">
                         <span id={modeLabelId} hidden>{t('chat.agentModeSelectAria', null, '选择对话执行模式')}</span>
                         <Select
-                            value={mode}
+                            value={activeProfile ? `profile:${activeProfile.id}` : mode}
                             optionList={modeOptions}
                             renderSelectedItem={option => <span title={option.title}>{option.title}</span>}
-                            onChange={onModeChange}
-                            prefix={<IconDesktop aria-hidden="true" />}
+                            onChange={handleModeSelect}
+                            prefix={activeProfile ? <IconApartment aria-hidden="true" /> : <IconDesktop aria-hidden="true" />}
                             className="chat-context-select chat-composer-mode"
                             dropdownClassName="chat-mode-dropdown"
+                            dropdownMatchSelectWidth={false}
                             size="small"
                             position="topLeft"
                             aria-labelledby={modeLabelId}
                             disabled={busy || blocked}
                         />
-                        {showProfiles && (
-                            <>
-                                <span className="chat-context-divider" aria-hidden="true" />
-                                <span id={profileLabelId} hidden>{t('agentProfiles.selectAria', null, '选择编排配置')}</span>
-                                <Select
-                                    value={agentProfile || ''}
-                                    optionList={profileOptions}
-                                    onChange={onAgentProfileChange}
-                                    renderSelectedItem={option => <span title={option.description || option.name}>{option.name}</span>}
-                                    prefix={<IconApartment aria-hidden="true" />}
-                                    className="chat-context-select chat-composer-profile"
-                                    dropdownClassName="chat-mode-dropdown"
-                                    dropdownMatchSelectWidth={false}
-                                    size="small"
-                                    position="topLeft"
-                                    aria-labelledby={profileLabelId}
-                                    disabled={busy || blocked}
-                                />
-                            </>
-                        )}
                         <span className="chat-context-divider" aria-hidden="true" />
                         <span id={projectLabelId} hidden>{t('chat.chooseWorkspace', null, '选择会话工作区')}</span>
                         <Select

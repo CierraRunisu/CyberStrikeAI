@@ -140,3 +140,40 @@ func TestProfileFromReasoningAndSingleAgentTier(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultChannelAutoClassifiedAsHighWhenUntiered(t *testing.T) {
+	cfg := &config.Config{
+		AI: config.AIConfig{
+			DefaultChannel: "flagship-default",
+			Channels: map[string]config.AIChannelConfig{
+				"flagship-default": {
+					Name:     "Default Flagship",
+					Provider: "openai",
+					BaseURL:  "https://api.example.com/v1",
+					APIKey:   "key-main",
+					Model:    "flagship-pro",
+					Tier:     "", // UI default: auto-classify (default primary channel)
+				},
+				"cheap-fast": {
+					Name:     "Cheap Fast",
+					Provider: "openai",
+					BaseURL:  "https://api.example.com/v1",
+					APIKey:   "key-low",
+					Model:    "fast-mini",
+					Tier:     "low",
+				},
+			},
+		},
+	}
+
+	// Flagship / planner must use flagship-default rather than downgrading to cheap-fast.
+	maxCands, err := ResolveCandidates(cfg, ResolveOptions{Profile: ProfileMax, RequestedTier: TierHigh})
+	if err != nil || len(maxCands) < 2 || maxCands[0].ChannelID != "flagship-default" {
+		t.Fatalf("expected untiered default channel to anchor HIGH tier, got %+v (err=%v)", maxCands, err)
+	}
+	// Recon / test tier still routes to cheap-fast primary with flagship-default failover.
+	lowCands, err := ResolveCandidates(cfg, ResolveOptions{Profile: ProfileEco, RequestedTier: TierLow})
+	if err != nil || len(lowCands) < 2 || lowCands[0].ChannelID != "cheap-fast" || lowCands[1].ChannelID != "flagship-default" {
+		t.Fatalf("expected cheap-fast primary + flagship-default failover for LOW, got %+v (err=%v)", lowCands, err)
+	}
+}

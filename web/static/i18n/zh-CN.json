@@ -8182,8 +8182,8 @@
     "syncLedgerFailed": "同步账本或归档会话失败",
     "modelProfile": {
       "label": "模型分级策略",
-      "inherit": "默认分级（规划 HIGH / 执行 MID / 摘要 LOW）",
-      "eco": "经济档（优先中低成本通道）",
+      "inherit": "跟随默认（沿用剧本/项目策略或默认通道）",
+      "eco": "智能分级 / 经济档（规划 HIGH · 执行 MID · 侦察 LOW）",
       "max": "旗舰档（全阶段高阶推理通道）",
       "test": "测试档（全阶段轻量快速通道）"
     },
@@ -8532,6 +8532,7 @@
     "isolationColumn": "容器/网络边界",
     "reviewChanges": "外部 MCP 定义发生变化，请在重新批准前复核差异。涉及的服务为 {{servers}}。",
     "networkEgressEnforced": "egress_enforced（受控出网网关）",
+    "networkCustom": "自定义 Docker 网络…",
     "healthEgressGw": "受控出网网关 {{addr}} · 活跃令牌 {{tokens}}",
     "healthPtySessions": "持久 PTY 会话 {{count}}"
   },

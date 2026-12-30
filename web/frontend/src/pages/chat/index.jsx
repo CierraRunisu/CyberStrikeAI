@@ -901,6 +901,7 @@ export default function Page() {
                     onToggleArchive={toggleArchive}
                     onOpenLedger={item => setLedgerTarget(item)}
                     terminalCount={termSessions.activeCount}
+                    totalTerminalCount={termSessions.totalCount}
                     takeoverCount={termSessions.takeoverCount}
                     onOpenTerminals={() => setTerminalDrawer({ open: true, sessionId: '' })}
                     onRefresh={() => {

@@ -88,11 +88,13 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
+    const [selectedModel, setSelectedModel] = useState('');
     const [proxyMode, setProxyMode] = useState('inherit');
 
     // Snapshot the form on open. Polling replaces the task object every 10 seconds.
     const openForm = useEffectEvent(() => {
         setInitValues(runtimeFormValues(task));
+        setSelectedModel(task.model || '');
         setProxyMode(task.proxy_mode || 'inherit');
     });
     useEffect(() => {
@@ -138,7 +140,7 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
                 revision: task.revision,
                 concurrency: Number(values.concurrency) || 2,
                 model: values.model || '',
-                model_profile: values.model_profile || 'inherit',
+                model_profile: values.model ? 'inherit' : (values.model_profile || 'inherit'),
                 fallback_models: Array.isArray(values.fallback_models) ? values.fallback_models : [],
                 capability_policy: values.capability_policy || 'shadow',
                 noise_profile: values.noise_profile || '',
@@ -210,14 +212,17 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
                             label={t('deepAssessments.form.model')}
                             optionList={[{ value: '', label: t('common.default') }, ...models]}
                             renderSelectedItem={selectedModelChannelName}
+                            onChange={val => setSelectedModel(val || '')}
                             style={{ width: '100%' }}
                         />
-                        <Form.Select
-                            field="model_profile"
-                            label={t('deepAssessments.modelProfile.label')}
-                            optionList={modelProfileOptions(t)}
-                            style={{ width: '100%' }}
-                        />
+                        {!selectedModel && (
+                            <Form.Select
+                                field="model_profile"
+                                label={t('deepAssessments.modelProfile.label')}
+                                optionList={modelProfileOptions(t)}
+                                style={{ width: '100%' }}
+                            />
+                        )}
                         <Form.Select
                             field="fallback_models"
                             label={t('deepAssessments.form.backup')}

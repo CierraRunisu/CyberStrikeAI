@@ -201,6 +201,15 @@ func (r *deepAssessmentRuntime) effectiveTaskModelProfile(t *deepassessment.Task
 	if t == nil {
 		return modeltier.ProfileInherit
 	}
+	// If an operator explicitly pinned a specific AI channel on the assessment task without
+	// forcing a non-inherit model_profile, keep that explicit channel primary instead of letting
+	// playbook/project default_model_profile silently override it with another tier bucket.
+	if strings.TrimSpace(t.Model) != "" {
+		mp := strings.ToLower(strings.TrimSpace(t.ModelProfile))
+		if mp == "" || mp == modeltier.ProfileInherit {
+			return modeltier.ProfileInherit
+		}
+	}
 	var projPref string
 	if r != nil && r.h != nil && r.h.db != nil && strings.TrimSpace(t.ProjectID) != "" {
 		if proj, err := r.h.db.GetProject(strings.TrimSpace(t.ProjectID)); err == nil && proj != nil {

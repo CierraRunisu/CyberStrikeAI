@@ -6,7 +6,7 @@ const PROFILES = [
     { id: 'planner-2', name: 'Planner 2', mode: 'plan_execute', is_default: false, filename: 'planner-2.md' }
 ];
 
-test('chat sends the selected orchestration profile and only lists profiles of the current mode', async ({ page, mockApi }) => {
+test('chat unified mode selector lists playbooks inline and activates matching orchestration mode', async ({ page, mockApi }) => {
     mockApi.respond('GET', '/api/multi-agent/profiles', { json: { profiles: PROFILES } });
     mockApi.respond('GET', '/api/agent-loop/tasks', { json: { tasks: [] } });
     mockApi.respond('POST', '/api/multi-agent/stream', {
@@ -15,17 +15,13 @@ test('chat sends the selected orchestration profile and only lists profiles of t
     });
     await page.goto('/static/app/#/chat');
     const main = await ready(page);
-    const profileSelect = main.getByRole('combobox', { name: label('agentProfiles.selectAria'), exact: true });
-    await expect(profileSelect).toHaveCount(0);
+    await expect(main.getByRole('combobox', { name: label('agentProfiles.selectAria'), exact: true })).toHaveCount(0);
 
-    await main.getByRole('combobox', { name: label('chat.agentModeSelectAria', '选择对话执行模式') }).click();
-    await page.getByRole('option').filter({ hasText: label('chat.agentModeDeep') }).click();
-    await expect(profileSelect).toBeVisible();
-    await expect(profileSelect).toContainText('Main');
-    await profileSelect.click();
-    await expect(page.getByRole('option').filter({ hasText: 'Planner 2' })).toHaveCount(0);
+    const modeSelect = main.getByRole('combobox', { name: label('chat.agentModeSelectAria', '选择对话执行模式') });
+    await modeSelect.click();
+    await expect(page.getByRole('option').filter({ hasText: 'Planner 2' })).toBeVisible();
     await page.getByRole('option').filter({ hasText: 'Web Orchestrator' }).click();
-    await expect(profileSelect).toContainText('Web Orchestrator');
+    await expect(modeSelect).toContainText('Web Orchestrator');
 
     await main.getByRole('textbox', { name: label('chat.composerLabel', '对话内容'), exact: true }).fill('仅整理 localhost 示例范围');
     await main.getByRole('button', { name: label('chat.send', '发送'), exact: true }).click();

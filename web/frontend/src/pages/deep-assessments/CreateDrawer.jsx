@@ -122,6 +122,7 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
     const [saving, setSaving] = useState(false);
     const [projectFormOpen, setProjectFormOpen] = useState(false);
     const [projectId, setProjectId] = useState('');
+    const [selectedModel, setSelectedModel] = useState('');
     const [proxyMode, setProxyMode] = useState('inherit');
     const busy = saving || projectFormOpen;
 
@@ -129,6 +130,7 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
         setOptions(null);
         setError(null);
         setProjectId(initialProjectId || '');
+        setSelectedModel('');
         api.get('/deep-assessments/options')
             .then(data => setOptions(data || {}))
             .catch(err => setError(err));
@@ -163,7 +165,7 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                 agent_profile: values.agent_profile || '',
                 role: values.role || '',
                 model: values.model || '',
-                model_profile: values.model_profile || 'inherit',
+                model_profile: values.model ? 'inherit' : (values.model_profile || 'inherit'),
                 language: values.language || lang,
                 fallback_models: Array.isArray(values.fallback_models) ? values.fallback_models : [],
                 hitl_policy: values.hitl_policy || '',
@@ -280,14 +282,17 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                             label={t('deepAssessments.model', null, '模型渠道')}
                             optionList={[{ value: '', label: t('common.default') }, ...models]}
                             renderSelectedItem={selectedModelChannelName}
+                            onChange={val => setSelectedModel(val || '')}
                             style={{ width: '100%' }}
                         />
-                        <Form.Select
-                            field="model_profile"
-                            label={t('deepAssessments.modelProfile.label')}
-                            optionList={modelProfileOptions(t)}
-                            style={{ width: '100%' }}
-                        />
+                        {!selectedModel && (
+                            <Form.Select
+                                field="model_profile"
+                                label={t('deepAssessments.modelProfile.label')}
+                                optionList={modelProfileOptions(t)}
+                                style={{ width: '100%' }}
+                            />
+                        )}
                         <Form.Select
                             field="agent_profile"
                             label={t('deepAssessments.playbook.label')}

@@ -18,7 +18,7 @@ const MODE_TAG = {
 export default function ChatHeader({
     conversation, mode, hitlCount, conversationId, narrow, onToggleSidebar, onRefresh, projectName,
     canWrite = false, canWriteProject = false, archivePending, onToggleArchive, onOpenLedger,
-    terminalCount = 0, takeoverCount = 0, onOpenTerminals
+    terminalCount = 0, totalTerminalCount = 0, takeoverCount = 0, onOpenTerminals
 }) {
     const t = useT();
     const { hasPermission } = useAuth();
@@ -84,7 +84,7 @@ export default function ChatHeader({
                             : t('chat.archiveConversation', null, '归档对话')}
                     </Button>
                 )}
-                {conversationId && onOpenTerminals && (
+                {conversationId && onOpenTerminals && (totalTerminalCount > 0 || terminalCount > 0 || takeoverCount > 0) && (
                     <Button
                         theme={takeoverCount > 0 ? 'solid' : 'borderless'}
                         type={takeoverCount > 0 ? 'warning' : 'tertiary'}

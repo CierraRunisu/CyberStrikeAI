@@ -164,9 +164,10 @@ func collectTierBuckets(cfg *config.Config) map[string][]rankedChannel {
 		return buckets
 	}
 	defID := config.NormalizeAIChannelID(cfg.AI.DefaultChannel)
+	var untieredDefault *rankedChannel
+	hasExplicitTier := false
 	for rawID, ch := range cfg.AI.Channels {
-		tier := config.NormalizeModelTier(ch.Tier)
-		if tier == "" || strings.TrimSpace(ch.Model) == "" {
+		if strings.TrimSpace(ch.Model) == "" {
 			continue
 		}
 		prio := ch.TierPriority
@@ -177,14 +178,37 @@ func collectTierBuckets(cfg *config.Config) map[string][]rankedChannel {
 		if name == "" {
 			name = rawID
 		}
+		isDef := config.NormalizeAIChannelID(rawID) == defID
+		tier := config.NormalizeModelTier(ch.Tier)
+		if tier == "" {
+			if isDef {
+				rc := rankedChannel{
+					id:        rawID,
+					name:      name,
+					tier:      TierHigh,
+					priority:  prio,
+					isDefault: true,
+					oa:        ch.ToOpenAIConfig(),
+				}
+				untieredDefault = &rc
+			}
+			continue
+		}
+		hasExplicitTier = true
 		buckets[tier] = append(buckets[tier], rankedChannel{
 			id:        rawID,
 			name:      name,
 			tier:      tier,
 			priority:  prio,
-			isDefault: config.NormalizeAIChannelID(rawID) == defID,
+			isDefault: isDef,
 			oa:        ch.ToOpenAIConfig(),
 		})
+	}
+	// When other channels are explicitly tiered (e.g. a secondary LOW/MID channel) while the
+	// default main channel stays on "auto-classify (default primary)", anchor it into HIGH
+	// whenever HIGH has no explicit channel so flagship/planner phases never downgrade to secondary tiers.
+	if hasExplicitTier && len(buckets[TierHigh]) == 0 && untieredDefault != nil {
+		buckets[TierHigh] = append(buckets[TierHigh], *untieredDefault)
 	}
 	for tier := range buckets {
 		list := buckets[tier]

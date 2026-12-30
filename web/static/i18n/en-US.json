@@ -8182,8 +8182,8 @@
     "syncLedgerFailed": "Failed to sync ledger or archive step conversations",
     "modelProfile": {
       "label": "Model Tier Profile",
-      "inherit": "Balanced Tiers (Plan HIGH / Exec MID / Recon LOW)",
-      "eco": "Eco (Prefer Mid & Low Cost Tiers)",
+      "inherit": "Follow Default (Inherit Playbook/Project or Default Channel)",
+      "eco": "Smart Tiered / Eco (Plan HIGH · Exec MID · Recon LOW)",
       "max": "Max (Flagship High Tier Across All Phases)",
       "test": "Test (Fast Lightweight Tier)"
     },
@@ -8532,6 +8532,7 @@
     "isolationColumn": "Container and network isolation",
     "reviewChanges": "External MCP definitions changed. Review the differences before approving these services again ({{servers}}).",
     "networkEgressEnforced": "egress_enforced (Controlled Egress Gateway)",
+    "networkCustom": "Custom Docker network…",
     "healthEgressGw": "Egress Gateway {{addr}} · Active Tokens {{tokens}}",
     "healthPtySessions": "Active PTY Sessions {{count}}"
   },

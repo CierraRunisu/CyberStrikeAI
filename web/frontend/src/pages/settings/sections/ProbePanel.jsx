@@ -871,17 +871,24 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                         style={{ width: '100%' }}
                     />
                 </label>
-                <label className="settings-field">
-                    <Text type="tertiary" size="small">{t('settingsProbe.tierPriority')}</Text>
-                    <Input
-                        value={String(form.tier_priority ?? 0)}
-                        onChange={value => update('tier_priority', value)}
-                        inputMode="numeric"
-                        readOnly={locked}
-                        placeholder="0"
-                    />
-                </label>
-                {TOKEN_LIMITS.map(([field, key, fallback]) => {
+                {(Boolean(form.tier) || Number(form.tier_priority) > 0) && (
+                    <label className="settings-field">
+                        <Text type="tertiary" size="small">{t('settingsProbe.tierPriority')}</Text>
+                        <Input
+                            value={String(form.tier_priority ?? 0)}
+                            onChange={value => update('tier_priority', value)}
+                            inputMode="numeric"
+                            readOnly={locked}
+                            placeholder="0"
+                        />
+                    </label>
+                )}
+                {TOKEN_LIMITS.filter(([field]) => (
+                    field === 'context_window'
+                    || form.context_profile === 'custom'
+                    || Number(form.max_total_tokens) > 0
+                    || Number(form.max_completion_tokens) > 0
+                )).map(([field, key, fallback]) => {
                     const isWindow = field === 'context_window';
                     const showDefault = isWindow && useDefaultWindow;
                     const labelId = `${channelLabelId}-${field}`;
