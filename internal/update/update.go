@@ -38,7 +38,7 @@ const Binary = "cyberstrike-ai"
 // DefaultRepoURL is where an installation updates from unless config.yaml says
 // otherwise. Keeping the official repository as the default is what makes the feature
 // work with no configuration at all; forks and mirrors change this one value.
-const DefaultRepoURL = "https://github.com/AIPentest/CyberStrikeAI.git"
+const DefaultRepoURL = "https://github.com/Sycun/CyberStrikeAI.git"
 
 // urlRefNamespace is where a fetch parks its remote-tracking ref. A fixed name no
 // remote can shadow keeps every installation reading the same shape.

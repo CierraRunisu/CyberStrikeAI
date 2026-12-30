@@ -654,12 +654,12 @@ flywheel:
 # 一键更新（可选）
 # ============================================
 # 更新源：一个仓库地址，更新跟随该仓库自己的默认分支；不配置时就是官方仓库
-# （https://github.com/AIPentest/CyberStrikeAI.git）。GitHub 访问不畅时可在这里填镜像地址，
+# （https://github.com/Sycun/CyberStrikeAI.git）。GitHub 访问不畅时可在这里填镜像地址，
 # 想跟随自己的二开也只改这一处；控制台「系统设置 → 一键更新」页可以直接填写保存。
 # 非 git 目录（解压/打包安装）不需要配置，也能在控制台「一键更新」页执行「接入更新源」，
 # 把目录变成跟踪该仓库的 git 工作树，此后按正常安装一键更新。
 # update:
-#   repo: https://github.com/AIPentest/CyberStrikeAI.git  # 仓库地址（支持 https/ssh/git@host:owner/repo.git 或镜像源）；留空 = 官方仓库
+#   repo: https://github.com/Sycun/CyberStrikeAI.git  # 仓库地址（支持 https/ssh/git@host:owner/repo.git 或镜像源）；留空 = 官方仓库
 #   channel: stable                                       # 更新通道：stable=正式版（默认，仅更新 vX.Y.Z 稳定标签），beta=跟随分支最新开发提交
 #   branch: ""                                            # 目标分支（beta 通道生效）；留空 = 跟随仓库默认分支
 #   proxy: ""                                             # 可选更新代理（如 http://192.168.1.2:7890 或 socks5://...）；留空 = 跟随系统环境

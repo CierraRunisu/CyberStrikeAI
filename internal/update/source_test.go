@@ -59,7 +59,7 @@ func TestDefaultRepoIsTheOfficialRepository(t *testing.T) {
 		t.Fatalf("repo = %q configured=%v, want the official default %q without configuration",
 			snap.Repo, snap.RepoConfigured, DefaultRepoURL)
 	}
-	if DefaultRepoURL != "https://github.com/AIPentest/CyberStrikeAI.git" {
+	if DefaultRepoURL != "https://github.com/Sycun/CyberStrikeAI.git" {
 		t.Errorf("DefaultRepoURL = %q, want the official repository", DefaultRepoURL)
 	}
 }

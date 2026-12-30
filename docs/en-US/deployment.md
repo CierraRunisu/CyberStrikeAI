@@ -144,7 +144,7 @@ The check should return `ok`. Transfer the verified snapshot to durable backup s
 **Prefer the platform's own one-click update** (console System settings -> One-click update,
 `POST /api/system/update/apply`, or `./cyberstrike-ai -update` at a keyboard). It pulls the newest
 commit of the **update source repository**'s default branch (the official repository
-`https://github.com/AIPentest/CyberStrikeAI.git` by default; one setting points it at your own fork
+`https://github.com/Sycun/CyberStrikeAI.git` by default; one setting points it at your own fork
 or a mirror): fetch, fast-forward, `go build`, atomic binary swap (the old binary is kept as
 `cyberstrike-ai.prev`), while operator content - `roles/ skills/ tools/ agents/ knowledge_base/
 data/ config.yaml` - is put aside and restored, and the result names every file it kept. When source

@@ -544,7 +544,7 @@ func TestUpdateRestartRefusesMissingExecutable(t *testing.T) {
 }
 
 func TestFailedUpdateSourceWriteKeepsActiveSource(t *testing.T) {
-	const original = "https://github.com/AIPentest/CyberStrikeAI.git"
+	const original = "https://github.com/Sycun/CyberStrikeAI.git"
 	h := &ConfigHandler{configPath: filepath.Join(t.TempDir(), "missing.yaml"), config: &config.Config{Update: config.UpdateConfig{Repo: original}}}
 	if err := h.SetUpdateSource("https://example.com/another.git"); err == nil {
 		t.Fatal("missing config must refuse the write")
