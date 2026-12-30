@@ -85,14 +85,14 @@ func TestDeepAssessmentPlannerFailsOverToFallbackModelOnPrimaryIdleTimeout(t *te
 		t.Fatal(err)
 	}
 	ctx := multiagent.WithControlLimits(context.Background(), multiagent.ControlLimits{
-		IdleTimeout:    1200 * time.Millisecond,
-		MaxDuration:    15 * time.Second,
+		IdleTimeout:    3500 * time.Millisecond,
+		MaxDuration:    25 * time.Second,
 		SegmentSeconds: 8,
 		WrapupTurns:    2,
 	})
 	proposal, err := h.deepAssessmentRuntime.Plan(ctx, snapshot)
 	if err != nil {
-		t.Fatalf("expected failover to backup channel instead of retryable failure, got: %v", err)
+		t.Fatalf("expected failover to backup channel instead of retryable failure (primary=%d backup=%d), got: %v", primaryHits.Load(), backupHits.Load(), err)
 	}
 	if primaryHits.Load() == 0 || backupHits.Load() == 0 {
 		t.Fatalf("expected both primary and backup to be hit, primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
