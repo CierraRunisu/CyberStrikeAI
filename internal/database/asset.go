@@ -587,6 +587,9 @@ func (db *DB) upsertAssets(assets []*Asset, ownerUserID string, global bool, opt
 	if err := tx.Commit(); err != nil {
 		return result, err
 	}
+	if len(result.AppliedIDs) > 0 {
+		db.notifyAssetsUpserted(result.AppliedIDs)
+	}
 	return result, nil
 }
 

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Banner, Button, Input, Select, Space, Switch, Table, Tag, Typography } from '@douyinfe/semi-ui';
+import { Banner, Button, Checkbox, Input, Modal, Select, Space, Switch, Table, Tag, Typography } from '@douyinfe/semi-ui';
 import { api } from '../../../lib/http';
+import { formatDateTime } from '../../../lib/format';
 import { useAuth } from '../../../lib/auth';
 import { useT } from '../../../lib/i18n';
 import { useResource } from '../../../components/hooks';
-import { ErrorBanner, SectionCard, toastSuccess } from '../../../components/ui';
+import { ErrorBanner, SectionCard, toastError, toastSuccess } from '../../../components/ui';
 import { LoadingBlock, PermissionBanner } from './common';
 
 export default function OperationsSection() {
@@ -12,7 +13,11 @@ export default function OperationsSection() {
     const { hasPermission, hasGlobalPermission } = useAuth();
     const canRead = hasPermission('config:read'), canWrite = hasGlobalPermission('config:write');
     const resource = useResource(() => api.get('/config/operations'), [], { skip: !canRead });
+    const redlineRes = useResource(() => api.get('/config/compliance/redline'), [], { skip: !canRead });
     const [form, setForm] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(null), [status, setStatus] = useState(null), [health, setHealth] = useState(null), [healthBusy, setHealthBusy] = useState(false), [customNetOpen, setCustomNetOpen] = useState(false);
+    const [redlineBusy, setRedlineBusy] = useState(false);
+    const [redlineModalOpen, setRedlineModalOpen] = useState(false);
+    const [legalChecks, setLegalChecks] = useState({ laws: false, auth: false, liability: false });
     useEffect(() => { if (resource.data) setForm(resource.data); }, [resource.data]);
     if (!canRead) return <PermissionBanner permission="config:read" />;
     if (resource.loading) return <LoadingBlock />;
@@ -42,9 +47,113 @@ export default function OperationsSection() {
         ['record_http', t('operations.recordHttp', null, '保存 HTTP 证据')],
         ['record_llm', t('operations.recordLlm', null, '保存模型请求诊断')],
         ['script_review', t('operations.scriptReview', null, '审批时审查脚本快照')],
-        ['allow_private_http', t('operations.allowPrivateHttp', null, '允许 HTTP 请求工具访问私网目标')]
+        ['allow_private_http', t('operations.allowPrivateHttp', null, '允许 HTTP 请求工具访问私网目标')],
+        ['asset_enrich_enabled', t('operations.assetEnrichEnabled')],
+        ['asset_enrich_http_probe', t('operations.assetEnrichHttpProbe')]
     ];
+    const redlineEnabled = redlineRes.data ? Boolean(redlineRes.data.enabled) : true;
+    const handleToggleRedline = async nextEnabled => {
+        if (!canWrite || redlineBusy) return;
+        if (!nextEnabled) {
+            setLegalChecks({ laws: false, auth: false, liability: false });
+            setRedlineModalOpen(true);
+            return;
+        }
+        setRedlineBusy(true);
+        try {
+            const updated = await api.put('/config/compliance/redline', { enabled: true });
+            redlineRes.setData(updated);
+            toastSuccess(t('complianceRedline.enabledToast'));
+        } catch (e) {
+            toastError(e);
+        } finally {
+            setRedlineBusy(false);
+        }
+    };
+    const confirmDisableRedline = async () => {
+        setRedlineBusy(true);
+        try {
+            const updated = await api.put('/config/compliance/redline', {
+                enabled: false,
+                confirm_laws: legalChecks.laws,
+                confirm_written_authorization: legalChecks.auth,
+                confirm_operator_liability: legalChecks.liability
+            });
+            redlineRes.setData(updated);
+            setRedlineModalOpen(false);
+            toastSuccess(t('complianceRedline.disabledToast'));
+        } catch (e) {
+            toastError(e);
+        } finally {
+            setRedlineBusy(false);
+        }
+    };
     return <>
+        <SectionCard
+            title={t('complianceRedline.title')}
+            description={t('complianceRedline.description')}
+        >
+            <Space wrap align="center" style={{ marginBottom: 12 }}>
+                <Switch
+                    aria-label={t('complianceRedline.switchLabel')}
+                    checked={redlineEnabled}
+                    disabled={locked || redlineBusy || redlineRes.loading}
+                    onChange={handleToggleRedline}
+                />
+                <Typography.Text strong>{t('complianceRedline.switchLabel')}</Typography.Text>
+                <Tag color={redlineEnabled ? 'green' : 'red'}>
+                    {redlineEnabled ? t('complianceRedline.statusOn') : t('complianceRedline.statusOff')}
+                </Tag>
+            </Space>
+            {!redlineEnabled && redlineRes.data?.legal_confirmed_at && (
+                <Typography.Paragraph type="tertiary" size="small" style={{ marginBottom: 12 }}>
+                    {t('complianceRedline.confirmedMeta', {
+                        actor: redlineRes.data.confirmed_by || 'admin',
+                        time: formatDateTime(redlineRes.data.legal_confirmed_at)
+                    })}
+                </Typography.Paragraph>
+            )}
+            <Banner
+                type={redlineEnabled ? 'info' : 'warning'}
+                closeIcon={null}
+                description={redlineEnabled ? t('complianceRedline.bannerOn') : t('complianceRedline.bannerOff')}
+            />
+            <Modal
+                visible={redlineModalOpen}
+                title={t('complianceRedline.modalTitle')}
+                width={580}
+                onCancel={() => !redlineBusy && setRedlineModalOpen(false)}
+                onOk={confirmDisableRedline}
+                confirmLoading={redlineBusy}
+                okText={t('complianceRedline.confirmDisableBtn')}
+                okButtonProps={{
+                    type: 'danger',
+                    disabled: !(legalChecks.laws && legalChecks.auth && legalChecks.liability)
+                }}
+            >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <Banner type="danger" bordered closeIcon={null} description={t('complianceRedline.modalWarning')} />
+                    <Checkbox
+                        checked={legalChecks.laws}
+                        onChange={e => setLegalChecks(prev => ({ ...prev, laws: Boolean(e.target.checked) }))}
+                    >
+                        {t('complianceRedline.checkLaws')}
+                    </Checkbox>
+                    <Checkbox
+                        checked={legalChecks.auth}
+                        onChange={e => setLegalChecks(prev => ({ ...prev, auth: Boolean(e.target.checked) }))}
+                    >
+                        {t('complianceRedline.checkAuthorization')}
+                    </Checkbox>
+                    <Checkbox
+                        checked={legalChecks.liability}
+                        onChange={e => setLegalChecks(prev => ({ ...prev, liability: Boolean(e.target.checked) }))}
+                    >
+                        {t('complianceRedline.checkLiability')}
+                    </Checkbox>
+                </div>
+            </Modal>
+        </SectionCard>
         <SectionCard
             title={t('operations.researchTitle', null, '全局研究与证据')}
             description={t('operations.researchDesc', null, '普通对话、Pi 多代理、批量任务和深度测评共用。')}
@@ -80,10 +189,26 @@ export default function OperationsSection() {
             title={t('operations.sandboxTitle', null, '任务容器')}
             description={t('operations.sandboxDesc', null, 'Pi 使用原生工具及 operations 接口；命令在独立非 root Docker 容器内执行，关闭后沿用现有进程治理。')}
         >
-            <Space>
-                <Switch aria-label={t('operations.sandboxEnabled', null, '启用任务容器')} checked={!!form.sandbox?.enabled} disabled={locked} onChange={v => sandbox('enabled', v)} />
-                <Typography.Text>{t('operations.sandboxEnabled', null, '启用任务容器')}</Typography.Text>
+            <Space wrap spacing={20}>
+                <Space>
+                    <Switch aria-label={t('operations.sandboxEnabled', null, '启用任务容器')} checked={!!form.sandbox?.enabled} disabled={locked} onChange={v => sandbox('enabled', v)} />
+                    <Typography.Text>{t('operations.sandboxEnabled', null, '启用任务容器')}</Typography.Text>
+                </Space>
+                <Space>
+                    <Switch
+                        aria-label={t('operations.sandboxMitmEnabled')}
+                        checked={!!form.sandbox?.egress_mitm_enabled}
+                        disabled={locked || !form.sandbox?.enabled}
+                        onChange={v => sandbox('egress_mitm_enabled', v)}
+                    />
+                    <Typography.Text>{t('operations.sandboxMitmEnabled')}</Typography.Text>
+                </Space>
             </Space>
+            {form.sandbox?.egress_mitm_enabled && (
+                <Typography.Paragraph type="tertiary" size="small" style={{ marginTop: 8, marginBottom: 0 }}>
+                    {t('operations.sandboxMitmHint')}
+                </Typography.Paragraph>
+            )}
             <div className="settings-vision-grid" style={{ marginTop: 16 }}>
                 <label className="settings-field settings-field-wide">
                     {t('operations.sandboxImage', null, '工具镜像')}

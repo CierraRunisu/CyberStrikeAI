@@ -1729,3 +1729,71 @@ CREATE TABLE IF NOT EXISTS flywheel_sync_state (
     summary_json TEXT NOT NULL DEFAULT '{}',
     completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 外部受控 MCP 访问令牌与调用审计
+CREATE TABLE IF NOT EXISTS external_mcp_tokens (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    token_sha256 TEXT NOT NULL UNIQUE,
+    owner_user_id TEXT NOT NULL,
+    owner_username TEXT NOT NULL DEFAULT '',
+    scopes_json TEXT NOT NULL DEFAULT '["mcp:execute"]',
+    allowed_project_ids_json TEXT NOT NULL DEFAULT '[]',
+    allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
+    max_tasks INTEGER NOT NULL DEFAULT 0,
+    tasks_created INTEGER NOT NULL DEFAULT 0,
+    call_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at DATETIME,
+    last_used_ip TEXT NOT NULL DEFAULT '',
+    expires_at DATETIME,
+    revoked_at DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_external_mcp_tokens_owner ON external_mcp_tokens(owner_user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS external_mcp_token_audit (
+    id TEXT PRIMARY KEY,
+    token_id TEXT NOT NULL DEFAULT '',
+    token_name TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    client_ip TEXT NOT NULL DEFAULT '',
+    rpc_method TEXT NOT NULL DEFAULT '',
+    tool_name TEXT NOT NULL DEFAULT '',
+    allowed INTEGER NOT NULL DEFAULT 0,
+    deny_reason TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_external_mcp_token_audit_created ON external_mcp_token_audit(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_external_mcp_token_audit_token ON external_mcp_token_audit(token_id, created_at DESC);
+
+-- 非侵入式旁路提问 (/btw Side Questions)
+CREATE TABLE IF NOT EXISTS side_question_sessions (
+    scope_key TEXT PRIMARY KEY,
+    parent_kind TEXT NOT NULL CHECK(parent_kind IN ('conversation','deep_assessment','deep_assessment_step')),
+    conversation_id TEXT NOT NULL DEFAULT '',
+    assessment_id TEXT NOT NULL DEFAULT '',
+    step_id TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    snapshot_version INTEGER NOT NULL DEFAULT 0,
+    clear_generation INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS side_question_requests (
+    id TEXT PRIMARY KEY,
+    scope_key TEXT NOT NULL,
+    client_request_id TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','completed','cancelled','failed','interrupted')),
+    error_message TEXT NOT NULL DEFAULT '',
+    model_label TEXT NOT NULL DEFAULT '',
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    ordinal INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_side_question_requests_scope ON side_question_requests(scope_key, ordinal DESC);
+

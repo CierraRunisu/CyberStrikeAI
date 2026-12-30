@@ -54,6 +54,8 @@ STOP_SERVICE=1
 FORCE_STOP=0
 YES=0
 CHECK_ONLY=0
+SKIP_DOCKER_PULL=0
+PULL_IMAGES=0
 
 # Set by resolve_install_kind(): "git" or "tarball".
 INSTALL_KIND=""
@@ -62,7 +64,7 @@ usage() {
   cat <<'EOF'
 Usage:
   ./upgrade.sh [--check] [--yes] [--no-venv] [--no-stop] [--force-stop]
-                [--tag vX.Y.Z] [--repo <owner/name>]
+                [--pull-images] [--skip-docker] [--tag vX.Y.Z] [--repo <owner/name>]
 
 What it does depends on the installation kind (detected automatically):
 
@@ -92,6 +94,9 @@ Options:
                       (use this under systemd or any supervisor; restart the unit yourself).
   --force-stop        If no process matching current directory is found, also stop
                       any cyberstrike-ai processes (use with caution).
+  --pull-images       Check remote manifest digests for configured sandbox / compose Docker
+                      images and pull only images whose remote digest changed.
+  --skip-docker       Skip Docker image digest check and pull during upgrade.
   --yes               Do not ask for confirmation.
 
 Rollback:
@@ -106,6 +111,117 @@ warn() { log "[WARN]  $*"; }
 err() { log "[ERROR] $*"; }
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+resolve_remote_image_digest() {
+  # Resolve remote manifest digest (sha256:...) without pulling layers.
+  # Prints empty string if offline, unauthenticated, or unsupported by local Docker CLI.
+  local img="$1"
+  local digest=""
+  if docker buildx imagetools inspect "$img" >/dev/null 2>&1; then
+    digest="$(docker buildx imagetools inspect "$img" 2>/dev/null | awk '/^Digest:[[:space:]]+sha256:/ { print $2; exit }')"
+  fi
+  if [[ -z "$digest" ]]; then
+    local raw_manifest=""
+    raw_manifest="$(docker manifest inspect -v "$img" 2>/dev/null || true)"
+    if [[ -n "$raw_manifest" ]] && have_cmd python3; then
+      digest="$(printf '%s' "$raw_manifest" | python3 -c '
+import json, sys
+try:
+    obj = json.loads(sys.stdin.read())
+    if isinstance(obj, list) and obj:
+        obj = obj[0]
+    d = (obj.get("Descriptor") or {}).get("digest", "")
+    if d.startswith("sha256:"):
+        print(d)
+except Exception:
+    pass
+' 2>/dev/null || true)"
+    fi
+  fi
+  printf '%s' "$digest"
+}
+
+sync_docker_images_by_digest() {
+  # $1: "check" or "pull"
+  local mode="${1:-pull}"
+  if [[ "$SKIP_DOCKER_PULL" -eq 1 ]]; then
+    return 0
+  fi
+  if ! have_cmd docker || ! docker info >/dev/null 2>&1; then
+    if [[ "$PULL_IMAGES" -eq 1 ]]; then
+      warn "Docker daemon is unavailable; skipping Docker image digest check."
+    fi
+    return 0
+  fi
+
+  local -a candidate_images=()
+  if [[ -f "$CONFIG_FILE" ]] && have_cmd python3; then
+    local sb_img=""
+    sb_img="$(python3 - "$CONFIG_FILE" <<'PY' 2>/dev/null || true
+import re, sys
+path = sys.argv[1]
+try:
+    text = open(path, encoding="utf-8").read()
+except Exception:
+    sys.exit(0)
+m_sb = re.search(r"(?m)^[ \t]*sandbox:[ \t]*\n((?:[ \t]+.*\n?)*)", text)
+if m_sb:
+    blk = m_sb.group(1)
+    en = re.search(r"(?m)^[ \t]*enabled:[ \t]*(true|True)\b", blk)
+    im = re.search(r"(?m)^[ \t]*image:[ \t]*['\"]?([^'\"#\s]+)['\"]?", blk)
+    if (en or True) and im:
+        val = im.group(1).strip()
+        if val:
+            print(val)
+PY
+)"
+    if [[ -n "$sb_img" ]]; then
+      # Only auto-check sandbox image when already present locally or --pull-images was requested.
+      if [[ "$PULL_IMAGES" -eq 1 ]] || docker image inspect "$sb_img" >/dev/null 2>&1; then
+        candidate_images+=("$sb_img")
+      fi
+    fi
+  fi
+
+  local compose_img="${CSAI_IMAGE:-ghcr.io/sycun/cyberstrikeai:latest}"
+  if [[ "$PULL_IMAGES" -eq 1 ]] || docker image inspect "$compose_img" >/dev/null 2>&1; then
+    candidate_images+=("$compose_img")
+  fi
+
+  if [[ "${#candidate_images[@]}" -eq 0 ]]; then
+    return 0
+  fi
+
+  local img local_digests remote_digest
+  for img in "${candidate_images[@]}"; do
+    # Skip purely local non-registry tags (e.g. csai-sandbox:local without slash/dot and no RepoDigests) unless --pull-images
+    local_digests="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$img" 2>/dev/null || true)"
+    if [[ -z "$local_digests" && "$img" != */* && "$PULL_IMAGES" -ne 1 ]]; then
+      continue
+    fi
+    remote_digest="$(resolve_remote_image_digest "$img")"
+    if [[ -n "$remote_digest" && -n "$local_digests" ]] && grep -Fq "@${remote_digest}" <<<"$local_digests"; then
+      info "Docker image ${img} matches remote manifest digest (${remote_digest}); skipping docker pull."
+      continue
+    fi
+    if [[ "$mode" == "check" ]]; then
+      if [[ -z "$remote_digest" ]]; then
+        info "Docker image ${img}: remote manifest digest unavailable (registry offline or local-only tag)."
+      elif [[ -z "$local_digests" ]]; then
+        info "Docker image ${img}: not present locally (remote digest ${remote_digest})."
+      else
+        info "Docker image ${img}: update available (remote digest ${remote_digest})."
+      fi
+      continue
+    fi
+    if [[ -n "$remote_digest" ]]; then
+      info "Pulling updated Docker image ${img} (new digest ${remote_digest})..."
+    else
+      info "Remote digest unavailable for ${img}; falling back to standard docker pull..."
+    fi
+    docker pull "$img" || warn "Failed to pull Docker image ${img}; continuing with existing local image."
+  done
+}
 
 http_get() {
   # $1: url
@@ -352,6 +468,7 @@ check_git_install() {
     if [[ "$rc" -ne 0 ]]; then
       report_update_refusal "$rc"
     fi
+    sync_docker_images_by_digest "check"
     return "$rc"
   fi
   if have_cmd go; then
@@ -361,6 +478,7 @@ check_git_install() {
     if [[ "$rc" -ne 0 ]]; then
       report_update_refusal "$rc"
     fi
+    sync_docker_images_by_digest "check"
     return "$rc"
   fi
   explain_no_go
@@ -390,6 +508,7 @@ update_git_install() {
   fi
 
   info "Source and binary are in place (the running process is still the old one until it is restarted)."
+  sync_docker_images_by_digest "pull"
   start_service
 }
 
@@ -498,6 +617,7 @@ check_tarball_install() {
   fi
   info "Newest Release tag of ${GITHUB_REPO}: ${TAG}"
   info "Version recorded in config.yaml: ${current:-unknown}"
+  sync_docker_images_by_digest "check"
   info "Report only: nothing was stopped, downloaded or written. Run ./upgrade.sh without --check to apply."
 }
 
@@ -706,6 +826,7 @@ update_tarball_install() {
   fi
 
   info "Upgrade complete."
+  sync_docker_images_by_digest "pull"
   start_service
 }
 
@@ -734,6 +855,14 @@ main() {
         ;;
       --force-stop)
         FORCE_STOP=1
+        shift 1
+        ;;
+      --pull-images)
+        PULL_IMAGES=1
+        shift 1
+        ;;
+      --skip-docker)
+        SKIP_DOCKER_PULL=1
         shift 1
         ;;
       --yes)

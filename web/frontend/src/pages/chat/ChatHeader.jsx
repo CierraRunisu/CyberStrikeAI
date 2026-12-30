@@ -18,7 +18,7 @@ const MODE_TAG = {
 export default function ChatHeader({
     conversation, mode, hitlCount, conversationId, narrow, onToggleSidebar, onRefresh, projectName,
     canWrite = false, canWriteProject = false, archivePending, onToggleArchive, onOpenLedger,
-    terminalCount = 0, totalTerminalCount = 0, takeoverCount = 0, onOpenTerminals
+    terminalCount = 0, totalTerminalCount = 0, takeoverCount = 0, onOpenTerminals, onOpenSideQuestion
 }) {
     const t = useT();
     const { hasPermission } = useAuth();
@@ -94,6 +94,16 @@ export default function ChatHeader({
                         {terminalCount > 0
                             ? t('agentTerminal.headerCountBtn', { count: terminalCount })
                             : t('agentTerminal.headerBtn')}
+                    </Button>
+                )}
+                {conversationId && onOpenSideQuestion && (
+                    <Button
+                        theme="borderless"
+                        type="tertiary"
+                        title={t('sideQuestion.composerHint')}
+                        onClick={onOpenSideQuestion}
+                    >
+                        {t('sideQuestion.openBtn')}
                     </Button>
                 )}
                 {conversationId && hasPermission('monitor:read') && (

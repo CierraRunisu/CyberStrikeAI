@@ -156,18 +156,19 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"name":              map[string]interface{}{"type": "string", "description": "任务名称"},
-				"objective":         map[string]interface{}{"type": "string", "description": "测评目标（必填）"},
-				"scope":             map[string]interface{}{"type": "string", "description": "补充限制与排除范围"},
-				"criteria":          map[string]interface{}{"type": "string", "description": "验收条件（建议每行一条；留空则沿用目标）"},
-				"project_id":        map[string]interface{}{"type": "string", "description": "可选：关联项目 ID"},
-				"language":          map[string]interface{}{"type": "string", "enum": []string{"zh-CN", "en-US", "ru-RU", "ar-SA"}, "description": "可选：输出语言（提示词与探索图文本的语言）；留空保持历史默认行为"},
-				"concurrency":       map[string]interface{}{"type": "integer", "description": "Worker 并发数（1..16，默认 2）"},
-				"capability_policy": map[string]interface{}{"type": "string", "enum": []string{"shadow", "strict"}, "description": "能力账本门禁策略（默认 shadow）"},
-				"no_yield_minutes":  map[string]interface{}{"type": "integer", "description": "可选无成果止损分钟数（0 关闭）"},
-				"proxy_mode":        map[string]interface{}{"type": "string", "enum": []string{"inherit", "direct", "fixed", "pool"}, "description": "任务级 HTTP 出口代理模式"},
-				"proxy_url":         map[string]interface{}{"type": "string", "description": "proxy_mode=fixed 时的代理地址"},
-				"auto_start":        map[string]interface{}{"type": "boolean", "description": "创建后是否立即开始执行（默认 false 保存草稿）"},
+				"name":                  map[string]interface{}{"type": "string", "description": "任务名称"},
+				"objective":             map[string]interface{}{"type": "string", "description": "测评目标（必填）"},
+				"scope":                 map[string]interface{}{"type": "string", "description": "补充限制与排除范围"},
+				"criteria":              map[string]interface{}{"type": "string", "description": "验收条件（建议每行一条；留空则沿用目标）"},
+				"project_id":            map[string]interface{}{"type": "string", "description": "可选：关联项目 ID"},
+				"source_assessment_ids": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "可选：只读继承探索图与事实的历史源深度测评 ID 列表"},
+				"language":              map[string]interface{}{"type": "string", "enum": []string{"zh-CN", "en-US", "ru-RU", "ar-SA"}, "description": "可选：输出语言（提示词与探索图文本的语言）；留空保持历史默认行为"},
+				"concurrency":           map[string]interface{}{"type": "integer", "description": "Worker 并发数（1..16，默认 2）"},
+				"capability_policy":     map[string]interface{}{"type": "string", "enum": []string{"shadow", "strict"}, "description": "能力账本门禁策略（默认 shadow）"},
+				"no_yield_minutes":      map[string]interface{}{"type": "integer", "description": "可选无成果止损分钟数（0 关闭）"},
+				"proxy_mode":            map[string]interface{}{"type": "string", "enum": []string{"inherit", "direct", "fixed", "pool"}, "description": "任务级 HTTP 出口代理模式"},
+				"proxy_url":             map[string]interface{}{"type": "string", "description": "proxy_mode=fixed 时的代理地址"},
+				"auto_start":            map[string]interface{}{"type": "boolean", "description": "创建后是否立即开始执行（默认 false 保存草稿）"},
 			},
 			"required": []string{"objective"},
 		},
@@ -200,6 +201,19 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 				return batchMCPTextResult("无权访问指定项目", true), nil
 			}
 		}
+		var sourceIDs []string
+		if rawList, ok := args["source_assessment_ids"].([]interface{}); ok {
+			for _, item := range rawList {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					sourceIDs = append(sourceIDs, strings.TrimSpace(s))
+				}
+			}
+		}
+		if len(sourceIDs) > 0 {
+			if err := h.validateSourceAssessmentAccess(principal.UserID, principal.ScopeFor("assessments:read"), principal.HasPermission("assessments:read"), "", projectID, sourceIDs); err != nil {
+				return batchMCPTextResult(err.Error(), true), nil
+			}
+		}
 		conc := int(mcpArgFloat(args, "concurrency"))
 		if conc == 0 {
 			conc = 2
@@ -226,28 +240,29 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 		}
 		now := time.Now().UTC()
 		t := &deepassessment.Task{
-			ID:               uuid.NewString(),
-			OwnerID:          principal.UserID,
-			ExecutorID:       principal.UserID,
-			ProjectID:        projectID,
-			Name:             name,
-			Objective:        objective,
-			Scope:            strings.TrimSpace(mcpArgString(args, "scope")),
-			Criteria:         criteria,
-			Language:         language,
-			AcceptanceMode:   mode,
-			Concurrency:      conc,
-			AutoResume:       true,
-			DecomposeGoals:   true,
-			CapabilityPolicy: strings.ToLower(strings.TrimSpace(mcpArgString(args, "capability_policy"))),
-			NoYieldMinutes:   int(mcpArgFloat(args, "no_yield_minutes")),
-			ProxyMode:        proxyMode,
-			ProxyPolicy:      proxyPol,
-			Status:           "draft",
-			Steps:            []deepassessment.Step{},
-			Guidance:         []string{},
-			CreatedAt:        now,
-			UpdatedAt:        now,
+			ID:                  uuid.NewString(),
+			OwnerID:             principal.UserID,
+			ExecutorID:          principal.UserID,
+			ProjectID:           projectID,
+			SourceAssessmentIDs: deepassessment.NormalizeSourceAssessmentIDs("", sourceIDs),
+			Name:                name,
+			Objective:           objective,
+			Scope:               strings.TrimSpace(mcpArgString(args, "scope")),
+			Criteria:            criteria,
+			Language:            language,
+			AcceptanceMode:      mode,
+			Concurrency:         conc,
+			AutoResume:          true,
+			DecomposeGoals:      true,
+			CapabilityPolicy:    strings.ToLower(strings.TrimSpace(mcpArgString(args, "capability_policy"))),
+			NoYieldMinutes:      int(mcpArgFloat(args, "no_yield_minutes")),
+			ProxyMode:           proxyMode,
+			ProxyPolicy:         proxyPol,
+			Status:              "draft",
+			Steps:               []deepassessment.Step{},
+			Guidance:            []string{},
+			CreatedAt:           now,
+			UpdatedAt:           now,
 		}
 		if err := h.deepAssessments.Store.Create(t); err != nil {
 			return batchMCPTextResult("创建深度测评失败: "+err.Error(), true), nil

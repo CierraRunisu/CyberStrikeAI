@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/sandbox"
+	"cyberstrike-ai/internal/security"
 	"github.com/google/uuid"
 )
 
@@ -292,12 +293,15 @@ func (m *Manager) Open(ctx context.Context, req OpenRequest) (StepResult, error)
 	// Use literal ASCII 0x1e and 0x1f inside PS1 so both bash and POSIX sh emit exact sentinel bytes!
 	ps1Literal := fmt.Sprintf("\x1eCSAI_DONE_%s:$?:$PWD\x1f$ ", nonce)
 	_ = ps1
-	baseEnv := make([]string, 0, len(os.Environ())+8)
-	for _, e := range os.Environ() {
+	baseEnv := make([]string, 0, len(os.Environ())+12)
+	for _, e := range security.ScrubChildEnv(os.Environ()) {
 		if strings.HasPrefix(e, "PS1=") || strings.HasPrefix(e, "PROMPT_COMMAND=") || strings.HasPrefix(e, "TERM=") {
 			continue
 		}
 		baseEnv = append(baseEnv, e)
+	}
+	if req.WorkspaceRoot != "" {
+		baseEnv = security.ApplyIsolatedTempEnv(baseEnv, req.WorkspaceRoot)
 	}
 	baseEnv = append(baseEnv,
 		"TERM=xterm-256color",

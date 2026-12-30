@@ -20,13 +20,59 @@ import (
 )
 
 type Request struct {
-	URL            string      `json:"url"`
-	Method         string      `json:"method"`
-	Headers        http.Header `json:"headers"`
-	Body           string      `json:"body"`
-	TimeoutSeconds int         `json:"timeout_seconds"`
-	Insecure       bool        `json:"insecure,omitempty"`
+	URL               string      `json:"url"`
+	RawRequestTarget  string      `json:"raw_request_target,omitempty"`
+	PreserveRawTarget *bool       `json:"preserve_raw_target,omitempty"`
+	Method            string      `json:"method"`
+	Headers           http.Header `json:"headers"`
+	Body              string      `json:"body"`
+	TimeoutSeconds    int         `json:"timeout_seconds"`
+	Insecure          bool        `json:"insecure,omitempty"`
 }
+
+// extractRawRequestTarget splits the raw request-target (/path?query) directly from
+// rawURL without path cleaning or percent-encoding normalization so traversal segments
+// (../), double-encoding (%252f), and special query bytes remain byte-for-byte intact.
+func extractRawRequestTarget(rawURL, explicitRaw string) (rawPath string, rawQuery string, hasQuery bool, err error) {
+	target := strings.TrimSpace(explicitRaw)
+	if target == "" {
+		// Extract everything after scheme://authority
+		idx := strings.Index(rawURL, "://")
+		if idx < 0 {
+			return "", "", false, nil
+		}
+		rest := rawURL[idx+3:]
+		if hashIdx := strings.IndexByte(rest, '#'); hashIdx >= 0 {
+			rest = rest[:hashIdx]
+		}
+		slashIdx := strings.IndexByte(rest, '/')
+		qIdx := strings.IndexByte(rest, '?')
+		switch {
+		case slashIdx >= 0 && (qIdx < 0 || slashIdx < qIdx):
+			target = rest[slashIdx:]
+		case qIdx >= 0:
+			target = "/" + rest[qIdx:]
+		default:
+			target = "/"
+		}
+	} else if hashIdx := strings.IndexByte(target, '#'); hashIdx >= 0 {
+		target = target[:hashIdx]
+	}
+	if strings.ContainsAny(target, " \t\r\n") {
+		return "", "", false, errors.New("原始 request-target 不能包含空白或换行字符")
+	}
+	if target == "*" {
+		return "*", "", false, nil
+	}
+	if !strings.HasPrefix(target, "/") {
+		return "", "", false, errors.New("原始 request-target 必须以 '/' 开头（或 OPTIONS '*'）")
+	}
+	if qIdx := strings.IndexByte(target, '?'); qIdx >= 0 {
+		return target[:qIdx], target[qIdx+1:], true, nil
+	}
+	return target, "", false, nil
+}
+
 type Response struct {
 	URL        string      `json:"url"`
 	Status     int         `json:"status"`
@@ -200,6 +246,39 @@ func (s *Service) Send(ctx context.Context, in Request, fetch bool) (*Response, 
 			return nil, errors.New("请求格式无效")
 		}
 		req.Host = u.Host
+		effectiveURLDisplay := u.String()
+		preserveRaw := !fetch && (in.PreserveRawTarget == nil || *in.PreserveRawTarget)
+		if preserveRaw {
+			rawPath, rawQuery, hasQuery, rawErr := extractRawRequestTarget(rawURL, in.RawRequestTarget)
+			if rawErr != nil {
+				releaseThrottle()
+				return nil, rawErr
+			}
+			if rawPath == "*" && in.Method != http.MethodOptions {
+				releaseThrottle()
+				return nil, errors.New("仅 OPTIONS 方法支持 '*' request-target")
+			}
+			if rawPath != "" {
+				// Setting URL.Opaque = rawPath (single leading slash, NOT "//") instructs
+				// Go's net/http & http2 URL.RequestURI() to emit rawPath + "?" + rawQuery
+				// verbatim on the wire without prepending scheme://host, folding "../", or
+				// re-encoding percent triplets, while keeping Scheme and Host intact.
+				if rawPath == "*" {
+					req.URL.Opaque = "*"
+					req.URL.RawQuery = ""
+					req.URL.ForceQuery = false
+					effectiveURLDisplay = u.Scheme + "://" + u.Host + "/*"
+				} else {
+					req.URL.Opaque = rawPath
+					req.URL.RawQuery = rawQuery
+					req.URL.ForceQuery = hasQuery && rawQuery == ""
+					effectiveURLDisplay = u.Scheme + "://" + u.Host + rawPath
+					if hasQuery {
+						effectiveURLDisplay += "?" + rawQuery
+					}
+				}
+			}
+		}
 		req.Header = in.Headers.Clone()
 		if req.Header == nil {
 			req.Header = make(http.Header)
@@ -243,7 +322,7 @@ func (s *Service) Send(ctx context.Context, in Request, fetch bool) (*Response, 
 			Kind:       "http",
 			Source:     source,
 			Method:     in.Method,
-			URL:        u.String(),
+			URL:        effectiveURLDisplay,
 			Status:     resp.StatusCode,
 			DurationMS: time.Since(start).Milliseconds(),
 			Truncated:  truncated,
@@ -265,7 +344,7 @@ func (s *Service) Send(ctx context.Context, in Request, fetch bool) (*Response, 
 			continue
 		}
 		sum := sha256.Sum256(body)
-		out := &Response{URL: u.String(), Status: resp.StatusCode, Headers: resp.Header, Body: string(body), Truncated: truncated, EvidenceID: id, SHA256: hex.EncodeToString(sum[:]), FetchedAt: time.Now().UTC().Format(time.RFC3339Nano), DurationMS: time.Since(start).Milliseconds()}
+		out := &Response{URL: effectiveURLDisplay, Status: resp.StatusCode, Headers: resp.Header, Body: string(body), Truncated: truncated, EvidenceID: id, SHA256: hex.EncodeToString(sum[:]), FetchedAt: time.Now().UTC().Format(time.RFC3339Nano), DurationMS: time.Since(start).Milliseconds()}
 		if fetch {
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				if id != "" {

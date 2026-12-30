@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/asm"
+	"cyberstrike-ai/internal/assetenrich"
 	"cyberstrike-ai/internal/audit"
 	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/c2"
@@ -33,6 +35,7 @@ import (
 	"cyberstrike-ai/internal/mcp/builtin"
 	"cyberstrike-ai/internal/monitor"
 	"cyberstrike-ai/internal/pluginhub"
+	"cyberstrike-ai/internal/project"
 	"cyberstrike-ai/internal/sandbox"
 
 	"cyberstrike-ai/internal/robot"
@@ -501,10 +504,12 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	chatUploadsHandler.SetAudit(auditSvc)
 	registerWebshellTools(mcpServer, db, webshellHandler, log.Logger)
 	registerWebshellManagementTools(mcpServer, db, webshellHandler, log.Logger)
+	project.SetProhibitedTargetsRedlineEnabled(cfg.Security.ProhibitedTargetsRedlineEffective())
 	configHandler := handler.NewConfigHandler(configPath, cfg, mcpServer, executor, agent, attackChainHandler, externalMCPMgr, log.Logger)
 	if err := agentHandler.InitDeepAssessments(configHandler.RuntimeConfigSnapshot); err != nil {
 		return nil, fmt.Errorf("initialize deep assessments: %w", err)
 	}
+	_ = db.RecoverInterruptedSideQuestions()
 	mcpServer.SetSurfaceIngest(agentHandler.IngestMCPSurface)
 	externalMCPMgr.SetSurfaceIngest(agentHandler.IngestMCPSurface)
 	configHandler.SetDB(db)
@@ -905,8 +910,19 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 
 }
 
-// mcpHandlerWithAuth 在鉴权通过后转发到 MCP 处理；若配置了 auth_header 则校验请求头，否则直接放行
+// mcpHandlerWithAuth 在鉴权通过后转发到 MCP 处理；支持外部受控 Scoped Token (`csai_mcp_*`)、用户会话 Bearer Token 及可选全局 Header
 func (a *App) mcpHandlerWithAuth(w http.ResponseWriter, r *http.Request) {
+	if rawScoped := handler.ExtractScopedExternalMCPToken(r); rawScoped != "" {
+		authedReq, status, denyMsg := handler.AuthenticateScopedMCPHTTPRequest(a.db, r, rawScoped)
+		if status != http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": denyMsg})
+			return
+		}
+		a.mcpServer.HandleHTTP(w, authedReq)
+		return
+	}
 	cfg := a.config.MCP
 	if authHeader := strings.TrimSpace(r.Header.Get("Authorization")); len(authHeader) > 7 && strings.EqualFold(authHeader[:7], "Bearer ") {
 		if session, ok := a.auth.ValidateToken(strings.TrimSpace(authHeader[7:])); ok && session.Permissions["mcp:execute"] {
@@ -1084,6 +1100,9 @@ func (a *App) shutdown() {
 	defer func() {
 		if tm := termsession.Default(); tm != nil {
 			tm.Close()
+		}
+		if ae := assetenrich.Default(); ae != nil {
+			ae.Close()
 		}
 		if egw := egressgw.Default(); egw != nil {
 			_ = egw.Close()
@@ -1431,9 +1450,18 @@ func setupRoutes(
 		protected.GET("/deep-assessments/:id/vulnerabilities/:vulnerabilityId", agentHandler.DeepAssessmentFinding)
 		protected.GET("/deep-assessments/:id/vulnerabilities/:vulnerabilityId/export", agentHandler.ExportDeepAssessmentFindingMarkdown)
 		protected.GET("/deep-assessments/:id/steps/:stepId", agentHandler.DeepAssessmentStep)
+		protected.GET("/deep-assessments/:id/side-questions", agentHandler.ListAssessmentSideQuestions)
+		protected.POST("/deep-assessments/:id/side-questions", agentHandler.CreateAssessmentSideQuestion)
+		protected.DELETE("/deep-assessments/:id/side-questions", agentHandler.ClearAssessmentSideQuestions)
+		protected.GET("/deep-assessments/:id/steps/:stepId/side-questions", agentHandler.ListAssessmentStepSideQuestions)
+		protected.POST("/deep-assessments/:id/steps/:stepId/side-questions", agentHandler.CreateAssessmentStepSideQuestion)
+		protected.DELETE("/deep-assessments/:id/steps/:stepId/side-questions", agentHandler.ClearAssessmentStepSideQuestions)
 		protected.GET("/deep-assessments/:id/events", agentHandler.DeepAssessmentEvents)
 		protected.GET("/deep-assessments/:id/receipts", agentHandler.DeepAssessmentReceipts)
 		protected.GET("/deep-assessments/:id/report", agentHandler.DeepAssessmentReport)
+		protected.GET("/deep-assessments/:id/files", agentHandler.DeepAssessmentFiles)
+		protected.GET("/deep-assessments/:id/files/download", agentHandler.DownloadDeepAssessmentFile)
+		protected.GET("/deep-assessments/:id/evidence-zip", agentHandler.ExportDeepAssessmentEvidenceZIP)
 		protected.POST("/deep-assessments/:id/control/:action", agentHandler.ControlDeepAssessment)
 		protected.POST("/deep-assessments/:id/sync-ledger", agentHandler.SyncDeepAssessmentProjectLedger)
 		protected.DELETE("/deep-assessments/:id", agentHandler.DeleteDeepAssessment)
@@ -1461,6 +1489,11 @@ func setupRoutes(
 		protected.GET("/conversations/:id/token-usage", conversationHandler.GetConversationTokenUsageStats)
 		protected.GET("/conversations/:id/plan-tasks", conversationHandler.GetConversationPlanTasks)
 		protected.GET("/conversations/:id/export", conversationHandler.ExportConversation)
+		protected.GET("/conversations/:id/side-questions", agentHandler.ListConversationSideQuestions)
+		protected.POST("/conversations/:id/side-questions", agentHandler.CreateConversationSideQuestion)
+		protected.DELETE("/conversations/:id/side-questions", agentHandler.ClearConversationSideQuestions)
+		protected.GET("/side-questions/:requestId/events", agentHandler.StreamSideQuestionEvents)
+		protected.POST("/side-questions/:requestId/cancel", agentHandler.CancelSideQuestion)
 		protected.GET("/messages/:id/process-details", conversationHandler.GetMessageProcessDetails)
 		protected.GET("/process-details/:id", conversationHandler.GetProcessDetail)
 		protected.PUT("/conversations/:id", conversationHandler.UpdateConversation)
@@ -1488,6 +1521,14 @@ func setupRoutes(
 		// 配置管理
 		configHandler.RegisterOperationsRoutes(protected)
 		protected.GET("/config", configHandler.GetConfig)
+		protected.GET("/config/compliance/redline", configHandler.GetComplianceRedline)
+		protected.PUT("/config/compliance/redline", configHandler.UpdateComplianceRedline)
+		mcpTokenHandler := handler.NewMCPTokenHandler(app.db, auditSvc)
+		protected.GET("/mcp-tokens", mcpTokenHandler.ListTokens)
+		protected.POST("/mcp-tokens", mcpTokenHandler.CreateToken)
+		protected.POST("/mcp-tokens/:id/revoke", mcpTokenHandler.RevokeToken)
+		protected.DELETE("/mcp-tokens/:id", mcpTokenHandler.DeleteToken)
+		protected.GET("/mcp-tokens/audit", mcpTokenHandler.ListAudit)
 		protected.GET("/config/web-search", configHandler.GetWebSearch)
 		protected.PUT("/config/web-search", configHandler.UpdateWebSearch)
 		protected.POST("/config/web-search/test", configHandler.TestWebSearch)
@@ -1923,6 +1964,10 @@ func setupRoutes(
 
 	// OpenAPI规范（需要认证，避免暴露API结构信息）
 	protected.GET("/openapi/spec", openAPIHandler.GetOpenAPISpec)
+
+	// 顶层 /mcp Streamable HTTP 入口（支持独立受控 Scoped Token `csai_mcp_*` 与用户 Bearer 令牌，不依赖浏览器 Cookie）
+	router.POST("/mcp", gin.WrapF(app.mcpHandlerWithAuth))
+	router.GET("/mcp", gin.WrapF(app.mcpHandlerWithAuth))
 
 	registerFrontendRoutes(router)
 }

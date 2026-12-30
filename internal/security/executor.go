@@ -1268,9 +1268,11 @@ func applyDefaultTerminalEnv(cmd *exec.Cmd) {
 	if cmd == nil {
 		return
 	}
-	// 仅在未显式设置 Env 时，继承当前进程环境
+	// 继承当前进程环境时剥离控制面与模型供应商敏感凭据
 	if cmd.Env == nil {
-		cmd.Env = os.Environ()
+		cmd.Env = ScrubChildEnv(os.Environ())
+	} else {
+		cmd.Env = ScrubChildEnv(cmd.Env)
 	}
 	cmd.Env = ApplyNonInteractivePagerEnv(cmd.Env)
 	// 如果用户已设置 TERM/COLUMNS/LINES，则不覆盖

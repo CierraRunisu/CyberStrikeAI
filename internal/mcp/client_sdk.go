@@ -469,10 +469,34 @@ func sessionProtocolVersion(configured string) (string, error) {
 	return v, nil
 }
 
+var scrubbedMCPEnvExact = map[string]struct{}{
+	"CYBERSTRIKE_SECRET_KEY":         {},
+	"CYBERSTRIKE_JWT_SECRET":         {},
+	"CYBERSTRIKE_AUTH_PASSWORD":      {},
+	"CYBERSTRIKE_BACKUP_PASSPHRASE":  {},
+	"CYBERSTRIKE_DOCKER_PROXY_TOKEN": {},
+	"CYBERSTRIKE_EGRESS_TOKEN":       {},
+	"CYBERSTRIKE_INTERNAL_TOKEN":     {},
+	"DATABASE_URL":                   {},
+	"POSTGRES_PASSWORD":              {},
+	"PGPASSWORD":                     {},
+}
+
+func isScrubbedMCPInfraKey(key string) bool {
+	u := strings.ToUpper(strings.TrimSpace(key))
+	if _, ok := scrubbedMCPEnvExact[u]; ok {
+		return true
+	}
+	return strings.HasPrefix(u, "CYBERSTRIKE_DB_") || strings.HasPrefix(u, "CYBERSTRIKE_SECRET_") || strings.HasPrefix(u, "CSAI_INTERNAL_")
+}
+
 func envMapToSlice(env map[string]string) []string {
 	m := make(map[string]string)
 	for _, s := range os.Environ() {
 		if i := strings.IndexByte(s, '='); i > 0 {
+			if isScrubbedMCPInfraKey(s[:i]) {
+				continue
+			}
 			m[s[:i]] = s[i+1:]
 		}
 	}

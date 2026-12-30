@@ -186,7 +186,7 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 				return authorizeProjectScopeReadTool(ctx, principal, db, args)
 			}
 			return nil
-		case builtin.ToolAnalyzeImage, builtin.ToolWebSearch, builtin.ToolWebFetch, builtin.ToolHTTPRequest, builtin.ToolReadHTTPEvidence, builtin.ToolBindHTTPEvidence:
+		case builtin.ToolAnalyzeImage, builtin.ToolWebSearch, builtin.ToolWebFetch, builtin.ToolHTTPRequest, builtin.ToolSearchHTTPEvidence, builtin.ToolReadHTTPEvidence, builtin.ToolBindHTTPEvidence:
 			return require("agent:execute")
 		case builtin.ToolASMListResources, builtin.ToolASMTestConnection,
 			builtin.ToolASMGetTaskProfile, builtin.ToolASMListTaskOptions,
@@ -238,7 +238,10 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			if err := require("tasks:write"); err != nil {
 				return err
 			}
-			return authorizeOptionalProjectRef(ctx, principal, db, args, "tasks:write")
+			if err := authorizeOptionalProjectRef(ctx, principal, db, args, "tasks:write"); err != nil {
+				return err
+			}
+			return authctx.ConsumeMCPTokenTaskQuota(ctx)
 		case builtin.ToolBatchTaskDelete, builtin.ToolBatchTaskRemove:
 			return resource("tasks:delete", "batch_task", "queue_id")
 		case builtin.ToolBatchTaskStart, builtin.ToolBatchTaskRerun, builtin.ToolBatchTaskPause,
@@ -258,7 +261,10 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 					return err
 				}
 			}
-			return authorizeOptionalProjectRef(ctx, principal, db, args, "project:read")
+			if err := authorizeOptionalProjectRef(ctx, principal, db, args, "project:read"); err != nil {
+				return err
+			}
+			return authctx.ConsumeMCPTokenTaskQuota(ctx)
 		case builtin.ToolDeepAssessmentSteer:
 			if err := resource("assessments:write", "deep_assessment", "assessment_id"); err != nil {
 				return err
@@ -406,6 +412,21 @@ func authorizeC2Action(ctx context.Context, principal authctx.Principal, db *dat
 }
 
 func authorizeMCPProjectResourceBoundary(ctx context.Context, db *database.DB, resourceType, resourceID string) error {
+	if db != nil {
+		if _, hasTokenClaims := authctx.MCPTokenClaimsFromContext(ctx); hasTokenClaims {
+			if resourceType == "project" {
+				if err := authctx.CheckMCPTokenProjectAllowed(ctx, resourceID); err != nil {
+					return err
+				}
+			} else if projID, ok, err := mcpResourceProjectID(db, resourceType, resourceID); err != nil {
+				return err
+			} else if ok {
+				if err := authctx.CheckMCPTokenProjectAllowed(ctx, projID); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	filter := mcpEffectiveProjectFilter(ctx, db)
 	if filter == "" || db == nil {
 		return nil
@@ -525,6 +546,13 @@ func mcpAuthorizationStrings(args map[string]interface{}, key string) []string {
 func authorizeOptionalProjectRef(ctx context.Context, principal authctx.Principal, db *database.DB, args map[string]interface{}, permission string) error {
 	boundID, _ := resolveBoundProjectIDForTool(db, ctx)
 	reqProject := mcpAuthorizationString(args, "project_id")
+	effectiveProj := reqProject
+	if boundID != "" {
+		effectiveProj = boundID
+	}
+	if err := authctx.CheckMCPTokenProjectAllowed(ctx, effectiveProj); err != nil {
+		return err
+	}
 	if boundID != "" {
 		if !principal.HasPermission(permission) || db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor(permission), "project", boundID) {
 			return fmt.Errorf("no access to project %s", boundID)

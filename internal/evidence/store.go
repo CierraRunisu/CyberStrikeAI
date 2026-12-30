@@ -56,6 +56,8 @@ const (
 	CaptureModeWebFetch        = "web_fetch"
 	CaptureModePiProviderHook  = "pi_provider_hook"
 	CaptureModeGoHTTPTransport = "go_http_transport"
+	CaptureModeEgressProxy     = "egress_proxy"
+	CaptureModeSandboxMITM     = "sandbox_mitm"
 )
 
 type Provenance struct {
@@ -159,6 +161,15 @@ func Validate(c config.OperationsConfig) error {
 	}
 	if c.Sandbox.Network == "host" || c.Sandbox.Network == "container" {
 		return errors.New("禁止共享宿主或其他容器网络")
+	}
+	if u := strings.TrimSpace(c.Sandbox.DockerProxyURL); u != "" {
+		parsed, err := url.Parse(u)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https" && parsed.Scheme != "tcp" && parsed.Scheme != "unix") {
+			return errors.New("Docker 代理地址无效（支持 http/https/tcp/unix）")
+		}
+	}
+	if v := strings.TrimSpace(c.Sandbox.DockerAPIVersion); v != "" && !regexp.MustCompile(`^[0-9]+\.[0-9]+$`).MatchString(v) {
+		return errors.New("Docker Engine API 版本格式无效（示例: 1.44）")
 	}
 	return nil
 }
@@ -374,9 +385,14 @@ func appendUniqueTransform(list []string, item string) []string {
 type ListFilter struct {
 	Kind            string
 	ConversationID  string
+	ProjectID       string
 	VulnerabilityID string
 	AssessmentID    string
 	ExecutionID     string
+	Query           string
+	Method          string
+	Source          string
+	Status          int
 }
 
 func (s *Store) List(ctx context.Context, kind, conversation, vulnerability string, limit, offset int, visibility ...*Visibility) ([]Record, error) {
@@ -390,8 +406,27 @@ func (s *Store) ListFiltered(ctx context.Context, f ListFilter, limit, offset in
 	if offset < 0 {
 		offset = 0
 	}
-	query := `SELECT ` + columns + ` FROM operation_evidence e WHERE (?='' OR kind=?) AND (?='' OR conversation_id=?) AND (?='' OR execution_id=?) AND (?='' OR id IN (SELECT evidence_id FROM operation_evidence_bindings WHERE vulnerability_id=?))`
-	args := []any{f.Kind, f.Kind, f.ConversationID, f.ConversationID, f.ExecutionID, f.ExecutionID, f.VulnerabilityID, f.VulnerabilityID}
+	query := `SELECT ` + columns + ` FROM operation_evidence e WHERE (?='' OR kind=?) AND (?='' OR conversation_id=?) AND (?='' OR project_id=?) AND (?='' OR execution_id=?) AND (?='' OR id IN (SELECT evidence_id FROM operation_evidence_bindings WHERE vulnerability_id=?))`
+	args := []any{f.Kind, f.Kind, f.ConversationID, f.ConversationID, f.ProjectID, f.ProjectID, f.ExecutionID, f.ExecutionID, f.VulnerabilityID, f.VulnerabilityID}
+	if strings.TrimSpace(f.Method) != "" {
+		m := strings.ToUpper(strings.TrimSpace(f.Method))
+		query += ` AND UPPER(method)=?`
+		args = append(args, m)
+	}
+	if strings.TrimSpace(f.Source) != "" {
+		s := strings.TrimSpace(f.Source)
+		query += ` AND source=?`
+		args = append(args, s)
+	}
+	if f.Status > 0 {
+		query += ` AND status=?`
+		args = append(args, f.Status)
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		query += ` AND (LOWER(url) LIKE ? OR LOWER(source) LIKE ? OR LOWER(provenance) LIKE ?)`
+		args = append(args, like, like, like)
+	}
 	if f.AssessmentID != "" {
 		query += ` AND (execution_id IN (SELECT execution_id FROM deep_assessment_calls WHERE task_id=? AND execution_id<>'') OR conversation_id IN (SELECT conversation_id FROM deep_assessment_sessions WHERE task_id=? AND conversation_id<>'') OR id IN (SELECT b.evidence_id FROM operation_evidence_bindings b JOIN vulnerabilities v ON v.id=b.vulnerability_id WHERE v.assessment_id=?))`
 		args = append(args, f.AssessmentID, f.AssessmentID, f.AssessmentID)

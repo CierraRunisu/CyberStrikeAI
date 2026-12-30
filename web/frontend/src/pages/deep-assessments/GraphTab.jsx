@@ -21,6 +21,7 @@ export default function GraphTab({
 }) {
     const t = useT();
     const [view, setView] = useState('lineage');
+    const [sourceAssessmentId, setSourceAssessmentId] = useState('');
     const [scope, setScope] = useState('');
     const [offset, setOffset] = useState(0);
     const [selectedId, setSelectedId] = useState('');
@@ -41,10 +42,16 @@ export default function GraphTab({
     const polling = useRef(false);
     const nodeRequest = useRef(0);
 
-    const graphKey = JSON.stringify([id, view, scope, offset]);
+    const graphKey = JSON.stringify([id, sourceAssessmentId, view, scope, offset]);
     const resource = useResource(
         async () => {
-            const graph = await api.get(`/deep-assessments/${id}/graph`, { view, scope, offset, limit: 80 });
+            const graph = await api.get(`/deep-assessments/${id}/graph`, {
+                view,
+                scope,
+                offset,
+                limit: 80,
+                ...(sourceAssessmentId ? { source_assessment_id: sourceAssessmentId } : {})
+            });
             const snapshot = JSON.stringify(graph);
             const previous = lastGraph.current;
             if (previous?.key === graphKey && previous.snapshot === snapshot) return previous;
@@ -52,7 +59,7 @@ export default function GraphTab({
             lastGraph.current = next;
             return next;
         },
-        [id, view, scope, offset, reloadToken]
+        [id, sourceAssessmentId, view, scope, offset, reloadToken]
     );
     const reading = view === 'lineage';
     const matchedGraph = resource.data?.key === graphKey ? resource.data.graph : null;
@@ -85,7 +92,8 @@ export default function GraphTab({
             const data = await api.get(`/deep-assessments/${id}/graph/node`, {
                 node_id: nodeId,
                 offset: appendBody ? bodyOffset : 0,
-                links_offset: appendLinks ? linksOffset : 0
+                links_offset: appendLinks ? linksOffset : 0,
+                ...(sourceAssessmentId ? { source_assessment_id: sourceAssessmentId } : {})
             });
             if (request !== nodeRequest.current) return;
             if (!appendLinks) {
@@ -108,7 +116,7 @@ export default function GraphTab({
         } finally {
             if (request === nodeRequest.current) setNodeLoading(false);
         }
-    }, [id, bodyOffset, linksOffset, t]);
+    }, [id, sourceAssessmentId, bodyOffset, linksOffset, t]);
 
     const refreshSelection = useEffectEvent(() => {
         if (selectedId) selectNode(selectedId);
@@ -143,8 +151,33 @@ export default function GraphTab({
         }
     }, autoRefresh ? 10000 : 0);
 
+    const inheritedSources = Array.isArray(graph?.inherited_source_assessments)
+        ? graph.inherited_source_assessments
+        : (Array.isArray(task?.source_assessment_ids) ? task.source_assessment_ids.map(sid => ({ id: sid, name: sid })) : []);
+
     const headExtra = (
         <Space wrap>
+            {inheritedSources.length > 0 && (
+                <Select
+                    size="small"
+                    value={sourceAssessmentId}
+                    style={{ minWidth: 210 }}
+                    optionList={[
+                        { value: '', label: t('deepAssessments.sourceAssessments.currentGraph') },
+                        ...inheritedSources.map(src => ({
+                            value: src.id,
+                            label: `${t('deepAssessments.sourceAssessments.readonlyPrefix')} ${src.name || src.id}`
+                        }))
+                    ]}
+                    onChange={val => {
+                        selectNode('');
+                        setLocate(null);
+                        setScope('');
+                        setOffset(0);
+                        setSourceAssessmentId(val || '');
+                    }}
+                />
+            )}
             <RadioGroup
                 className="assessment-view-options"
                 aria-label={t('deepAssessments.graphView.label', null, '图谱视图')}

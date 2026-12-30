@@ -7,7 +7,6 @@ package egressgw
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -50,6 +49,8 @@ type Options struct {
 	Evidence             *evidence.Store
 	Governor             *project.NoiseGovernor
 	AllowPrivateHTTP     func() bool
+	MITMEnabled          func() bool
+	MITMCADir            string
 	NoiseResolver        func(ctx context.Context, binding ScopeBinding) string
 	UpstreamProxy        func(ctx context.Context, binding ScopeBinding) string
 	LookupNetIP          func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -61,6 +62,7 @@ type Options struct {
 type GatewayStats struct {
 	Listening          bool   `json:"listening"`
 	ListenPort         int    `json:"listen_port"`
+	MITMEnabled        bool   `json:"mitm_enabled"`
 	ActiveTokens       int    `json:"active_tokens"`
 	AllowedConnections int64  `json:"allowed_connections"`
 	BlockedAuth        int64  `json:"blocked_auth"`
@@ -68,6 +70,7 @@ type GatewayStats struct {
 	BlockedTimeWindow  int64  `json:"blocked_time_window"`
 	BlockedIMDSPrivate int64  `json:"blocked_imds_private"`
 	CapturedHTTP       int64  `json:"captured_http"`
+	CapturedMITM       int64  `json:"captured_mitm"`
 	LastBlockReason    string `json:"last_block_reason,omitempty"`
 }
 
@@ -77,6 +80,7 @@ type Gateway struct {
 	ln      net.Listener
 	port    int
 	closed  bool
+	mitm    *mitmAuthority
 	byToken map[string]ScopeBinding
 	byScope map[string]string
 	lastBlk atomic.Value // string
@@ -87,6 +91,7 @@ type Gateway struct {
 	blockedWin   atomic.Int64
 	blockedIMDS  atomic.Int64
 	capturedHTTP atomic.Int64
+	capturedMITM atomic.Int64
 }
 
 var defaultGateway atomic.Pointer[Gateway]
@@ -234,6 +239,7 @@ func (g *Gateway) Stats() GatewayStats {
 	return GatewayStats{
 		Listening:          listening,
 		ListenPort:         port,
+		MITMEnabled:        g.isMITMEnabled(),
 		ActiveTokens:       tokens,
 		AllowedConnections: g.allowedConns.Load(),
 		BlockedAuth:        g.blockedAuth.Load(),
@@ -241,6 +247,7 @@ func (g *Gateway) Stats() GatewayStats {
 		BlockedTimeWindow:  g.blockedWin.Load(),
 		BlockedIMDSPrivate: g.blockedIMDS.Load(),
 		CapturedHTTP:       g.capturedHTTP.Load(),
+		CapturedMITM:       g.capturedMITM.Load(),
 		LastBlockReason:    lastReason,
 	}
 }
@@ -322,27 +329,27 @@ func isPrivateAddress(ip netip.Addr) bool {
 }
 
 // authorizeAndDial enforces all 5 layers (Auth -> TimeWindow -> Pre-DNS Scope -> Controlled DNS & Post-DNS IP Pinning -> NoiseGovernor)
-// and returns a connected net.Conn plus a release callback.
-func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, rawHostPort string) (net.Conn, string, func(), int, error) {
+// and returns a connected net.Conn, resolved projectID, pinned origDst ("ip:port"), release callback, HTTP status, and error.
+func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, rawHostPort string) (net.Conn, string, string, func(), int, error) {
 	host, portStr, err := net.SplitHostPort(rawHostPort)
 	if err != nil {
-		return nil, "", nil, http.StatusBadRequest, fmt.Errorf("invalid target host:port %q", rawHostPort)
+		return nil, "", "", nil, http.StatusBadRequest, fmt.Errorf("invalid target host:port %q", rawHostPort)
 	}
 	host = strings.TrimSpace(strings.TrimSuffix(host, "."))
 	portNum, err := strconv.Atoi(portStr)
 	if err != nil || portNum < 1 || portNum > 65535 {
-		return nil, "", nil, http.StatusBadRequest, fmt.Errorf("invalid target port %q", portStr)
+		return nil, "", "", nil, http.StatusBadRequest, fmt.Errorf("invalid target port %q", portStr)
 	}
 	if host == "" {
-		return nil, "", nil, http.StatusBadRequest, errors.New("empty target host")
+		return nil, "", "", nil, http.StatusBadRequest, errors.New("empty target host")
 	}
 
 	// Prevent self-proxy loops targeting our own gateway port on host.docker.internal / localhost
 	lowerHost := strings.ToLower(host)
-	if lowerHost == "localhost" || lowerHost == "host.docker.internal" {
+	if (lowerHost == "localhost" && !g.opts.allowLoopbackForTest) || lowerHost == "host.docker.internal" {
 		reason := fmt.Sprintf("禁止沙箱访问宿主机内部地址 %s:%d", host, portNum)
 		g.recordBlock(&g.blockedIMDS, reason)
-		return nil, "", nil, http.StatusForbidden, errors.New(reason)
+		return nil, "", "", nil, http.StatusForbidden, errors.New(reason)
 	}
 
 	// Resolve bound project (live from DB so dynamic scope/blackout edits apply immediately!)
@@ -356,7 +363,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 		if proj != nil && proj.Status == database.ProjectStatusArchived {
 			reason := fmt.Sprintf("项目 %s 已归档，出站网关拒绝新连接", proj.Name)
 			g.recordBlock(&g.blockedScope, reason)
-			return nil, "", nil, http.StatusForbidden, errors.New(reason)
+			return nil, "", "", nil, http.StatusForbidden, errors.New(reason)
 		}
 	}
 
@@ -364,7 +371,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 	if proj != nil {
 		if tw := project.EvaluateProjectTimeWindow(proj, g.opts.Now()); tw != nil {
 			g.recordBlock(&g.blockedWin, tw.Error())
-			return nil, "", nil, http.StatusForbidden, tw
+			return nil, "", "", nil, http.StatusForbidden, tw
 		}
 	}
 
@@ -375,7 +382,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 		guard = project.BuildTargetScopeGuardFromProject(proj)
 		if v := guard.CheckValueWithMode(host, project.ScopeCheckFull); v != nil {
 			g.recordBlock(&g.blockedScope, v.Error())
-			return nil, "", nil, http.StatusForbidden, v
+			return nil, "", "", nil, http.StatusForbidden, v
 		}
 		parsedScope := project.ParseProjectScope(proj.ScopeJSON)
 		if len(parsedScope.Targets) > 0 {
@@ -395,7 +402,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 		resolved, dErr := g.opts.LookupNetIP(resolveCtx, host)
 		cancel()
 		if dErr != nil || len(resolved) == 0 {
-			return nil, "", nil, http.StatusBadGateway, fmt.Errorf("DNS resolution failed for %s: %v", host, dErr)
+			return nil, "", "", nil, http.StatusBadGateway, fmt.Errorf("DNS resolution failed for %s: %v", host, dErr)
 		}
 		for _, a := range resolved {
 			addrs = append(addrs, a.Unmap())
@@ -410,7 +417,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 		} else if why, forbidden := isAlwaysForbiddenIP(addr); forbidden {
 			reason := fmt.Sprintf("出站网关硬阻断危险目标 %s -> %s", host, why)
 			g.recordBlock(&g.blockedIMDS, reason)
-			return nil, "", nil, http.StatusForbidden, errors.New(reason)
+			return nil, "", "", nil, http.StatusForbidden, errors.New(reason)
 		}
 		if isPrivateAddress(addr) && !allowPriv {
 			// Permit private RFC1918 IP ONLY if explicitly declared in project targets!
@@ -427,7 +434,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 			if !ipExplicit {
 				reason := fmt.Sprintf("出站网关阻断未授权私网地址 %s (%s)；如需测试内网请在项目 targets 显式授权或开启 allow_private_http", host, addr.String())
 				g.recordBlock(&g.blockedIMDS, reason)
-				return nil, "", nil, http.StatusForbidden, errors.New(reason)
+				return nil, "", "", nil, http.StatusForbidden, errors.New(reason)
 			}
 		}
 		// Re-evaluate resolved IP against exclusion rules to stop DNS Rebinding to excluded hosts!
@@ -435,7 +442,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 			if v := guard.CheckValueWithMode(addr.String(), project.ScopeCheckExcludeOnly); v != nil {
 				reason := fmt.Sprintf("DNS 重绑定拦截：域名 %s 解析至排除 IP %s (%v)", host, addr.String(), v)
 				g.recordBlock(&g.blockedScope, reason)
-				return nil, "", nil, http.StatusForbidden, errors.New(reason)
+				return nil, "", "", nil, http.StatusForbidden, errors.New(reason)
 			}
 		}
 		if !verifiedAddr.IsValid() {
@@ -454,7 +461,7 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 	if g.opts.Governor != nil {
 		rel, _, gErr := g.opts.Governor.Acquire(ctx, host, noiseProfile)
 		if gErr != nil {
-			return nil, "", nil, http.StatusServiceUnavailable, gErr
+			return nil, "", "", nil, http.StatusServiceUnavailable, gErr
 		}
 		release = rel
 	}
@@ -464,10 +471,10 @@ func (g *Gateway) authorizeAndDial(ctx context.Context, binding ScopeBinding, ra
 	upstreamConn, err := dialer.DialContext(ctx, "tcp", pinnedTarget)
 	if err != nil {
 		release()
-		return nil, "", nil, http.StatusBadGateway, err
+		return nil, "", "", nil, http.StatusBadGateway, err
 	}
 	g.allowedConns.Add(1)
-	return upstreamConn, projID, release, http.StatusOK, nil
+	return upstreamConn, projID, pinnedTarget, release, http.StatusOK, nil
 }
 
 func mustJSON(v any) string {
@@ -475,20 +482,24 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-func parseBasicProxyToken(headerVal string) (string, bool) {
+func parseBasicProxyToken(headerVal string) (string, proxyContextAttribution, bool) {
 	const prefix = "Basic "
 	if len(headerVal) < len(prefix) || !strings.EqualFold(headerVal[:len(prefix)], prefix) {
-		return "", false
+		return "", proxyContextAttribution{}, false
 	}
 	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(headerVal[len(prefix):]))
 	if err != nil {
-		return "", false
+		return "", proxyContextAttribution{}, false
 	}
 	user, pass, ok := strings.Cut(string(decoded), ":")
-	if !ok || user != "csai" || pass == "" {
-		return "", false
+	if !ok || pass == "" {
+		return "", proxyContextAttribution{}, false
 	}
-	return pass, true
+	attr, userOK := parseProxyUserAndAttribution(user)
+	if !userOK {
+		return "", proxyContextAttribution{}, false
+	}
+	return pass, attr, true
 }
 
 func writeHTTPProxyError(w io.Writer, status int, msg string) {
@@ -504,7 +515,7 @@ func (g *Gateway) handleHTTPProxy(clientConn net.Conn, br *bufio.Reader) {
 	}
 	defer req.Body.Close()
 
-	tok, ok := parseBasicProxyToken(req.Header.Get("Proxy-Authorization"))
+	tok, attr, ok := parseBasicProxyToken(req.Header.Get("Proxy-Authorization"))
 	binding, valid := ScopeBinding{}, false
 	if ok {
 		binding, valid = g.lookupToken(tok)
@@ -523,13 +534,18 @@ func (g *Gateway) handleHTTPProxy(clientConn net.Conn, br *bufio.Reader) {
 		if !strings.Contains(hostPort, ":") {
 			hostPort += ":443"
 		}
-		upConn, _, release, code, dErr := g.authorizeAndDial(ctx, binding, hostPort)
+		upConn, resolvedProjID, pinnedOrigDst, release, code, dErr := g.authorizeAndDial(ctx, binding, hostPort)
 		if dErr != nil {
 			writeHTTPProxyError(clientConn, code, dErr.Error())
 			return
 		}
 		defer release()
 		defer upConn.Close()
+
+		if g.isMITMEnabled() {
+			g.serveHTTPSMITM(ctx, clientConn, br, upConn, binding, attr, resolvedProjID, hostPort, pinnedOrigDst)
+			return
+		}
 
 		_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
 		pipeBidirectional(clientConn, br, upConn)
@@ -553,8 +569,7 @@ func (g *Gateway) handleHTTPProxy(clientConn net.Conn, br *bufio.Reader) {
 		}
 	}
 
-	start := time.Now()
-	upConn, resolvedProjID, release, code, dErr := g.authorizeAndDial(ctx, binding, hostPort)
+	upConn, resolvedProjID, pinnedOrigDst, release, code, dErr := g.authorizeAndDial(ctx, binding, hostPort)
 	if dErr != nil {
 		writeHTTPProxyError(clientConn, code, dErr.Error())
 		return
@@ -562,89 +577,9 @@ func (g *Gateway) handleHTTPProxy(clientConn net.Conn, br *bufio.Reader) {
 	defer release()
 	defer upConn.Close()
 
-	// Optionally buffer bounded request/response for encrypted operation_evidence vault!
-	captureHTTP := g.opts.Evidence != nil && g.opts.Evidence.Enabled("http")
-	maxCap := 64 * 1024
-	if captureHTTP {
-		if cfgMax := g.opts.Evidence.Config().MaxBodyBytes; cfgMax > 0 {
-			maxCap = cfgMax
-		}
-	}
-	var reqBodyCap bytes.Buffer
-	var reqTrunc bool
-	if captureHTTP && req.Body != nil {
-		rawReqBody, _ := io.ReadAll(io.LimitReader(req.Body, int64(maxCap)+1))
-		if len(rawReqBody) > maxCap {
-			reqTrunc = true
-			reqBodyCap.Write(rawReqBody[:maxCap])
-		} else {
-			reqBodyCap.Write(rawReqBody)
-		}
-		// Reconstruct req.Body so full stream still forwards if truncated or buffered
-		req.Body = io.NopCloser(io.MultiReader(bytes.NewReader(rawReqBody), req.Body))
-	}
-
-	// Convert absolute-URI request to origin-form for upstream origin server
-	req.RequestURI = ""
-	if err := req.Write(upConn); err != nil {
-		writeHTTPProxyError(clientConn, http.StatusBadGateway, err.Error())
-		return
-	}
-
 	upReader := bufio.NewReader(upConn)
-	resp, err := http.ReadResponse(upReader, req)
-	if err != nil {
+	if err := g.forwardAndRecordHTTPTransaction(ctx, clientConn, upConn, upReader, req, targetURL.Scheme, hostPort, pinnedOrigDst, binding, attr, resolvedProjID, false); err != nil && err != io.EOF {
 		writeHTTPProxyError(clientConn, http.StatusBadGateway, err.Error())
-		return
-	}
-	defer resp.Body.Close()
-
-	var respBodyCap bytes.Buffer
-	var respTrunc bool
-	if captureHTTP && resp.Body != nil {
-		rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, int64(maxCap)+1))
-		if len(rawResp) > maxCap {
-			respTrunc = true
-			respBodyCap.Write(rawResp[:maxCap])
-		} else {
-			respBodyCap.Write(rawResp)
-		}
-		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(rawResp), resp.Body))
-	}
-
-	_ = resp.Write(clientConn)
-
-	if captureHTTP {
-		fullURL := targetURL.String()
-		if !strings.HasPrefix(fullURL, "http") {
-			fullURL = "http://" + hostPort + targetURL.RequestURI()
-		}
-		_, sErr := g.opts.Evidence.Save(ctx, evidence.Record{
-			Identity: evidence.Identity{
-				OwnerID:        binding.OwnerUserID,
-				ProjectID:      resolvedProjID,
-				ConversationID: binding.ConversationID,
-			},
-			Kind:       "http",
-			Source:     "sandbox_egress_gateway",
-			Method:     req.Method,
-			URL:        sanitizeURLUserinfo(fullURL),
-			Status:     resp.StatusCode,
-			DurationMS: time.Since(start).Milliseconds(),
-			Truncated:  reqTrunc || respTrunc,
-			Provenance: &evidence.Provenance{
-				CaptureMode: "sandbox_egress_proxy",
-				Note:        "Captured transparently by Go host sandbox egress gateway",
-			},
-		}, evidence.Payload{
-			RequestHeaders:  req.Header.Clone(),
-			Request:         reqBodyCap.Bytes(),
-			ResponseHeaders: resp.Header.Clone(),
-			Response:        respBodyCap.Bytes(),
-		})
-		if sErr == nil {
-			g.capturedHTTP.Add(1)
-		}
 	}
 }
 
@@ -699,7 +634,7 @@ func (g *Gateway) handleSOCKS5(clientConn net.Conn, br *bufio.Reader) {
 		return
 	}
 	binding, valid := ScopeBinding{}, false
-	if string(uBuf) == "csai" {
+	if _, userOK := parseProxyUserAndAttribution(string(uBuf)); userOK {
 		binding, valid = g.lookupToken(string(pBuf))
 	}
 	if !valid {
@@ -753,7 +688,7 @@ func (g *Gateway) handleSOCKS5(clientConn net.Conn, br *bufio.Reader) {
 	portNum := int(binary.BigEndian.Uint16(portBytes))
 	hostPort := net.JoinHostPort(host, strconv.Itoa(portNum))
 
-	upConn, _, release, status, dErr := g.authorizeAndDial(context.Background(), binding, hostPort)
+	upConn, _, _, release, status, dErr := g.authorizeAndDial(context.Background(), binding, hostPort)
 	if dErr != nil {
 		rep := byte(0x05) // Connection refused
 		if status == http.StatusForbidden {

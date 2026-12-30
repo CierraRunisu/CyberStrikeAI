@@ -19,18 +19,19 @@ import (
 type unixGroup struct {
 	mu      sync.Mutex
 	watcher *watchdog
-	pids    map[int]struct{}
+	pids    map[int]string
 	closed  bool
 }
 
 func newUnixGroup() (*unixGroup, error) {
-	g := &unixGroup{pids: make(map[int]struct{})}
+	g := &unixGroup{pids: make(map[int]string)}
 	w, err := startWatchdog(watchRequest{Name: "process_group"}, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.closed = true
-		for pid := range g.pids {
+		for pid, tok := range g.pids {
 			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			KillDetachedDescendants(pid, tok, syscall.SIGKILL)
 		}
 	})
 	if err != nil {
@@ -47,6 +48,16 @@ type childSpec struct {
 	Args []string
 }
 
+func extractScopeToken(env []string) string {
+	prefix := ProcScopeTokenEnv + "="
+	for _, kv := range env {
+		if len(kv) > len(prefix) && kv[:len(prefix)] == prefix {
+			return kv[len(prefix):]
+		}
+	}
+	return ""
+}
+
 func (g *unixGroup) Prepare(cmd *exec.Cmd) (*Launch, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -61,6 +72,7 @@ func (g *unixGroup) Prepare(cmd *exec.Cmd) (*Launch, error) {
 	if err != nil {
 		return nil, err
 	}
+	scopeToken := extractScopeToken(cmd.Env)
 	spec, _ := json.Marshal(childSpec{Path: cmd.Path, Args: cmd.Args})
 	exe, err := os.Executable()
 	if err != nil {
@@ -82,7 +94,7 @@ func (g *unixGroup) Prepare(cmd *exec.Cmd) (*Launch, error) {
 		if _, err := g.watcher.send(watchRequest{Op: "add", PID: pid}); err != nil {
 			return err
 		}
-		g.pids[pid] = struct{}{}
+		g.pids[pid] = scopeToken
 		_, err := write.Write([]byte{1})
 		return err
 	}}, nil
@@ -109,21 +121,29 @@ func (g *unixGroup) Close(ctx context.Context) error {
 	g.mu.Lock()
 	g.closed = true
 	pending := make([]int, 0, len(g.pids))
-	for pid := range g.pids {
+	tokens := make(map[int]string, len(g.pids))
+	for pid, tok := range g.pids {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		KillDetachedDescendants(pid, tok, syscall.SIGKILL)
 		pending = append(pending, pid)
+		tokens[pid] = tok
 	}
 	g.mu.Unlock()
 	for len(pending) != 0 {
 		remaining := pending[:0]
 		for _, pid := range pending {
 			g.mu.Lock()
-			_, owned := g.pids[pid]
+			tok, owned := g.pids[pid]
 			g.mu.Unlock()
 			if !owned {
 				continue
 			}
-			if ProcessGroupExists(pid) {
+			if tok == "" {
+				tok = tokens[pid]
+			}
+			if ProcessGroupExists(pid) || HasLiveDetachedDescendants(pid, tok) {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				KillDetachedDescendants(pid, tok, syscall.SIGKILL)
 				remaining = append(remaining, pid)
 			} else if err := g.Release(pid); err != nil {
 				return err

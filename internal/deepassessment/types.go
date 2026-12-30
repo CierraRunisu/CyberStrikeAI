@@ -34,10 +34,13 @@ type Task struct {
 	ExecutorID     string                    `json:"executor_id"`
 	ProjectID      string                    `json:"project_id"`
 	CollectionID   string                    `json:"collection_id,omitempty"`
-	Name           string                    `json:"name"`
-	Objective      string                    `json:"objective"`
-	Scope          string                    `json:"scope"`
-	Criteria       string                    `json:"criteria"`
+	// SourceAssessmentIDs links prior deep assessments whose exploration graph,
+	// observed facts, and cold digests are exposed read-only to Planner and Workers.
+	SourceAssessmentIDs []string `json:"source_assessment_ids,omitempty"`
+	Name                string   `json:"name"`
+	Objective           string   `json:"objective"`
+	Scope               string   `json:"scope"`
+	Criteria            string   `json:"criteria"`
 	// AcceptanceMode is "per_item" only when this task was created with its own
 	// acceptance lines. Older tasks leave it empty and keep the previous verdict rule.
 	AcceptanceMode         string                         `json:"acceptance_mode,omitempty"`
@@ -76,28 +79,30 @@ type Task struct {
 }
 
 type Step struct {
-	UserPaused      bool     `json:"user_paused,omitempty"`
-	Guidance        []string `json:"guidance,omitempty"`
-	AssetIDs        []string `json:"asset_ids,omitempty"`
-	Priority        int      `json:"priority,omitempty"`
-	Sources         []string `json:"source_ids,omitempty"`
-	Evidence        []string `json:"evidence,omitempty"`
-	HypothesisID    string   `json:"hypothesis_id,omitempty"`
-	NewEvidence     string   `json:"new_evidence,omitempty"`
-	ReopenReason    string   `json:"reopen_reason,omitempty"`
-	Consumes        []string `json:"consumes,omitempty"`
-	Gains           []string `json:"gains,omitempty"`
-	LastProgress    string   `json:"last_progress,omitempty"`
-	StalledSegments int      `json:"stalled_segments"`
-	ID              string   `json:"id"`
-	Title           string   `json:"title"`
-	Instruction     string   `json:"instruction"`
-	DependsOn       []string `json:"depends_on"`
-	Status          string   `json:"status"`
-	Summary         string   `json:"summary"`
-	ConversationID  string   `json:"conversation_id"`
-	Conversations   []string `json:"conversations,omitempty"`
-	Attempts        int      `json:"attempts"`
+	UserPaused             bool     `json:"user_paused,omitempty"`
+	Guidance               []string `json:"guidance,omitempty"`
+	AssetIDs               []string `json:"asset_ids,omitempty"`
+	Priority               int      `json:"priority,omitempty"`
+	Sources                []string `json:"source_ids,omitempty"`
+	Evidence               []string `json:"evidence,omitempty"`
+	HypothesisID           string   `json:"hypothesis_id,omitempty"`
+	NewEvidence            string   `json:"new_evidence,omitempty"`
+	ReopenReason           string   `json:"reopen_reason,omitempty"`
+	Consumes               []string `json:"consumes,omitempty"`
+	Gains                  []string `json:"gains,omitempty"`
+	LastProgress           string   `json:"last_progress,omitempty"`
+	StalledSegments        int      `json:"stalled_segments"`
+	ExhaustedReason        string   `json:"exhausted_reason,omitempty"`
+	LastSegmentDurationSec int64    `json:"last_segment_duration_sec,omitempty"`
+	ID                     string   `json:"id"`
+	Title                  string   `json:"title"`
+	Instruction            string   `json:"instruction"`
+	DependsOn              []string `json:"depends_on"`
+	Status                 string   `json:"status"`
+	Summary                string   `json:"summary"`
+	ConversationID         string   `json:"conversation_id"`
+	Conversations          []string `json:"conversations,omitempty"`
+	Attempts               int      `json:"attempts"`
 }
 
 type StepRebind struct {
@@ -143,11 +148,91 @@ type StallDiagnostic struct {
 }
 
 type Outcome struct {
-	Evidence       []string `json:"evidence,omitempty"`
-	Progress       string   `json:"progress,omitempty"`
-	Status         string   `json:"status"` // completed or blocked; failed/interrupted are assigned by the host
-	Summary        string   `json:"summary"`
-	ConversationID string   `json:"conversation_id"`
+	Evidence               []string `json:"evidence,omitempty"`
+	Progress               string   `json:"progress,omitempty"`
+	Status                 string   `json:"status"` // completed or blocked; failed/interrupted are assigned by the host
+	Summary                string   `json:"summary"`
+	ConversationID         string   `json:"conversation_id"`
+	ExhaustedReason        string   `json:"exhausted_reason,omitempty"`
+	LastSegmentDurationSec int64    `json:"last_segment_duration_sec,omitempty"`
+}
+
+const MaxSourceAssessments = 8
+
+const (
+	ExhaustedWallClockSegment  = "wall_clock_segment"
+	ExhaustedMaxTurns          = "max_turns"
+	ExhaustedWorkerContinue    = "worker_continue"
+	ExhaustedWrapupIncomplete  = "wrapup_incomplete"
+	ExhaustedRoETimeWindow     = "roe_time_window"
+	ExhaustedStalledNoEvidence = "stalled_no_new_evidence"
+	ExhaustedModelOrTransport  = "model_or_transport_error"
+	ExhaustedScopeOrGuardBlock = "scope_or_guard_blocked"
+	ExhaustedTargetBlocked     = "target_or_control_blocked"
+	ExhaustedOperatorPaused    = "operator_paused"
+)
+
+// NormalizeSourceAssessmentIDs deduplicates and trims source assessment IDs, excluding selfID.
+func NormalizeSourceAssessmentIDs(selfID string, raw []string) []string {
+	selfID = strings.TrimSpace(selfID)
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if id == "" || id == selfID || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) >= MaxSourceAssessments {
+			break
+		}
+	}
+	return out
+}
+
+// ExhaustedReasonHint gives the Planner concise operational guidance based on why an intent stopped or yielded.
+func ExhaustedReasonHint(reason string) string {
+	switch strings.TrimSpace(reason) {
+	case ExhaustedWallClockSegment:
+		return "达到单段墙钟预算自动收尾写回事实，可继续续跑或拆小探测粒度"
+	case ExhaustedMaxTurns:
+		return "达到单段步数上限（MaxTurns）收尾，建议收窄意图范围或直接基于已有回执推进下游"
+	case ExhaustedWorkerContinue:
+		return "Worker 主动保存阶段进度请求跨段续跑（continue）"
+	case ExhaustedWrapupIncomplete:
+		return "运行触达预算或收尾打断且未完整调用 assessment_result；请先核对已有工具回执再决定续跑或换路"
+	case ExhaustedRoETimeWindow:
+		return "触达项目授权时间窗/封网期边界自动挂起，开放窗口内可继续执行"
+	case ExhaustedStalledNoEvidence:
+		return "连续 3 个分段无新增工具证据，方向已停滞，请换用新验证机理或 retire"
+	case ExhaustedModelOrTransport:
+		return "模型或网络传输层异常导致未完成有效探测，检查 trace 后可重派"
+	case ExhaustedScopeOrGuardBlock:
+		return "触发目标范围门禁或安全拦截规则，禁止原样重试越界目标"
+	case ExhaustedTargetBlocked:
+		return "Worker 实测确认当前路径受目标防护或前置缺失阻断，需换路或补齐前置能力"
+	case ExhaustedOperatorPaused:
+		return "操作员手动暂停，仅允许由操作员恢复"
+	default:
+		return ""
+	}
+}
+
+func classifyStepRunError(err error) string {
+	if err == nil {
+		return ""
+	}
+	lower := strings.ToLower(err.Error())
+	for _, kw := range []string{"安全规则拦截", "授权边界", "目标范围", "scope", "excluded", "prohibited", "rejected by user"} {
+		if strings.Contains(lower, kw) {
+			return ExhaustedScopeOrGuardBlock
+		}
+	}
+	if strings.Contains(lower, "未提交 assessment_result") {
+		return ExhaustedWrapupIncomplete
+	}
+	return ExhaustedModelOrTransport
 }
 
 type AcceptanceBinding struct {

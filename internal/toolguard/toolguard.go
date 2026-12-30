@@ -214,30 +214,41 @@ func cloneConfig(config Config) Config {
 func candidateTexts(toolName string, args map[string]interface{}) []string {
 	var candidates []string
 	seen := make(map[string]struct{})
-	add := func(value string) {
-		// Decode at most three rounds to cover common nested URL escaping
-		// without claiming support for arbitrarily encoded tool inputs.
-		for round := 0; round <= 3; round++ {
-			if _, exists := seen[value]; !exists {
-				seen[value] = struct{}{}
-				candidates = append(candidates, value)
-			}
-			decoded := decodePercentEscapes(value)
-			if decoded == value {
-				break
-			}
-			value = decoded
+	addRaw := func(v string) {
+		if _, exists := seen[v]; !exists {
+			seen[v] = struct{}{}
+			candidates = append(candidates, v)
 		}
 	}
-	add(toolName)
-	var walk func(interface{}, int)
-	walk = func(value interface{}, remainingDepth int) {
-		if remainingDepth == 0 {
+	var walk func(interface{}, int, int)
+	add := func(value string, nestedJSONBudget int) {
+		// Decode at most three rounds to cover common nested URL escaping
+		// and shell line-continuation / empty-quote obfuscation.
+		cur := value
+		for round := 0; round <= 3; round++ {
+			addRaw(cur)
+			if shellNorm := normalizeShellObfuscation(cur); shellNorm != cur {
+				addRaw(shellNorm)
+			}
+			if nestedJSONBudget > 0 {
+				tryDecodeNestedJSONString(cur, func(decoded interface{}) {
+					walk(decoded, 128, nestedJSONBudget-1)
+				})
+			}
+			decoded := decodePercentEscapes(cur)
+			if decoded == cur {
+				break
+			}
+			cur = decoded
+		}
+	}
+	walk = func(value interface{}, remainingDepth int, nestedJSONBudget int) {
+		if remainingDepth <= 0 {
 			return
 		}
 		switch value := value.(type) {
 		case string:
-			add(value)
+			add(value, nestedJSONBudget)
 		case map[string]interface{}:
 			keys := make([]string, 0, len(value))
 			for key := range value {
@@ -245,15 +256,16 @@ func candidateTexts(toolName string, args map[string]interface{}) []string {
 			}
 			sort.Strings(keys)
 			for _, key := range keys {
-				add(key)
-				walk(value[key], remainingDepth-1)
+				add(key, nestedJSONBudget)
+				walk(value[key], remainingDepth-1, nestedJSONBudget)
 			}
 		case []interface{}:
 			for _, item := range value {
-				walk(item, remainingDepth-1)
+				walk(item, remainingDepth-1, nestedJSONBudget)
 			}
 		}
 	}
+	add(toolName, 0)
 	// Unmarshaling also normalizes typed slices/maps, json.RawMessage and
 	// escaped JSON keys/values into the recursive representation above.
 	if raw, err := json.Marshal(args); err == nil {
@@ -261,15 +273,67 @@ func candidateTexts(toolName string, args map[string]interface{}) []string {
 		if json.Unmarshal(raw, &value) == nil {
 			// encoding/json accepts at most 10,000 nesting levels. The decoded
 			// tree is acyclic, so inspect every accepted string/key at that depth.
-			walk(value, 10001)
+			walk(value, 10001, 3)
 		}
-		add(string(raw))
+		addRaw(string(raw))
 	} else {
 		// MCP rejects invalid JSON arguments independently; still inspect the
 		// ordinary values if a caller supplies a non-JSON value alongside them.
-		walk(args, 128)
+		walk(args, 128, 3)
 	}
 	return candidates
+}
+
+// tryDecodeNestedJSONString inspects JSON-encoded strings embedded inside string
+// arguments (e.g. `{"payload":"{\"url\":\"https://x.gov.cn\"}"}` or double-quoted JSON strings).
+func tryDecodeNestedJSONString(raw string, onDecoded func(interface{})) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) < 2 || len(trimmed) > 256*1024 {
+		return
+	}
+	first, last := trimmed[0], trimmed[len(trimmed)-1]
+	if !((first == '{' && last == '}') || (first == '[' && last == ']') || (first == '"' && last == '"')) {
+		return
+	}
+	var decoded interface{}
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil || decoded == nil {
+		return
+	}
+	if s, ok := decoded.(string); ok && s == trimmed {
+		return
+	}
+	onDecoded(decoded)
+}
+
+// normalizeShellObfuscation collapses common shell evasion sequences (`\\\n` line
+// continuations, empty adjacent quotes `""`/`”`, and `\xHH` hex escapes) so
+// command-guard patterns cannot be bypassed via trivial token splitting.
+func normalizeShellObfuscation(s string) string {
+	if !strings.ContainsAny(s, "\\'\"") {
+		return s
+	}
+	out := strings.ReplaceAll(s, "\\\r\n", "")
+	out = strings.ReplaceAll(out, "\\\n", "")
+	out = strings.ReplaceAll(out, "''", "")
+	out = strings.ReplaceAll(out, `""`, "")
+	if strings.Contains(out, `\x`) || strings.Contains(out, `\X`) {
+		var b strings.Builder
+		b.Grow(len(out))
+		for i := 0; i < len(out); i++ {
+			if out[i] == '\\' && i+3 < len(out) && (out[i+1] == 'x' || out[i+1] == 'X') {
+				hi, okHi := hexValue(out[i+2])
+				lo, okLo := hexValue(out[i+3])
+				if okHi && okLo {
+					b.WriteByte(hi<<4 | lo)
+					i += 3
+					continue
+				}
+			}
+			b.WriteByte(out[i])
+		}
+		out = b.String()
+	}
+	return out
 }
 
 // Decode valid percent triplets even if another part of the string has a stray

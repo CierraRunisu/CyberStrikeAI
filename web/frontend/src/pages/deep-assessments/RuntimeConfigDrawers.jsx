@@ -65,6 +65,7 @@ function runtimeFormValues(task) {
         model: task.model || '',
         model_profile: task.model_profile || 'inherit',
         fallback_models: task.fallback_models || [],
+        source_assessment_ids: task.source_assessment_ids || [],
         capability_policy: task.capability_policy || 'shadow',
         noise_profile: task.noise_profile || '',
         language: task.language || '',
@@ -115,6 +116,12 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
     }, [visible, taskId]);
 
     const models = modelChannelOptions((options?.models || []).map(item => [item.id, item]));
+    const sourceAssessmentOptions = (Array.isArray(options?.source_assessments) ? options.source_assessments : [])
+        .filter(item => item?.id && item.id !== task?.id)
+        .map(item => ({
+            value: item.id,
+            label: `${item.name || item.id} (${String(item.id || '').slice(0, 8)})`
+        }));
 
     const submit = async values => {
         if (!task || !initValues || saving) return;
@@ -142,6 +149,7 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
                 model: values.model || '',
                 model_profile: values.model ? 'inherit' : (values.model_profile || 'inherit'),
                 fallback_models: Array.isArray(values.fallback_models) ? values.fallback_models : [],
+                source_assessment_ids: Array.isArray(values.source_assessment_ids) ? values.source_assessment_ids : [],
                 capability_policy: values.capability_policy || 'shadow',
                 noise_profile: values.noise_profile || '',
                 language: values.language || task.language || '',
@@ -231,6 +239,17 @@ export function RuntimeConfigDrawer({ visible, task, onCancel, onSaved }) {
                             placeholder={t('deepAssessments.form.chooseModel')}
                             style={{ width: '100%' }}
                         />
+                        {sourceAssessmentOptions.length > 0 && (
+                            <Form.Select
+                                field="source_assessment_ids"
+                                label={t('deepAssessments.sourceAssessments.label')}
+                                multiple
+                                filter
+                                optionList={sourceAssessmentOptions}
+                                placeholder={t('deepAssessments.sourceAssessments.placeholder')}
+                                style={{ width: '100%' }}
+                            />
+                        )}
                         <Form.Select
                             field="noise_profile"
                             label={t('deepAssessments.noiseProfile')}

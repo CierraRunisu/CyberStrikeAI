@@ -8,6 +8,7 @@ import { api } from '../../lib/http';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import ExternalMcpPanel from './external-mcp';
+import McpTokensPanel from './mcp-tokens-panel';
 import ToolsPanel from './tools-panel';
 import './page.css';
 
@@ -74,6 +75,7 @@ export default function McpManagementPage() {
             <ErrorBanner error={stats.error} onRetry={reloadStats} />
 
             <ExternalMcpPanel canWrite={canWrite} onChanged={reloadStats} refreshKey={refreshKey} />
+            <McpTokensPanel refreshKey={refreshKey} />
             <ToolsPanel canWrite={canWrite} refreshKey={refreshKey} />
         </div>
     );

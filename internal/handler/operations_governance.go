@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"cyberstrike-ai/internal/assetenrich"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/egressgw"
@@ -290,6 +291,9 @@ func (h *OperationsHandler) Health(c *gin.Context) {
 			"allow_private_http":       opsCfg.AllowPrivateHTTP,
 			"sandbox_enabled":          opsCfg.Sandbox.Enabled,
 			"sandbox_egress_enforced":  opsCfg.Sandbox.Enabled && opsCfg.Sandbox.Network == "egress_enforced",
+			"sandbox_egress_mitm":      opsCfg.Sandbox.Enabled && opsCfg.Sandbox.EgressMITMEnabled,
+			"asset_enrich_enabled":     opsCfg.AssetEnrichEnabled,
+			"asset_enrich_http_probe":  opsCfg.AssetEnrichHTTPProbe,
 			"prompt_guard_tool_result": promptGuardEnabled,
 		},
 		"backup_posture": gin.H{
@@ -300,6 +304,7 @@ func (h *OperationsHandler) Health(c *gin.Context) {
 		},
 		"sandbox":            sbStatus,
 		"egress_gateway":     egwStats,
+		"asset_enrichment":   assetenrich.Default().Stats(),
 		"pty_sessions":       termsession.Default().Stats(),
 		"noise_governor":     govSnap,
 		"external_mcp_trust": extTrust,

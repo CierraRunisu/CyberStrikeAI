@@ -70,8 +70,8 @@ func (h *AgentHandler) DeepAssessmentNode(c *gin.Context) {
 }
 func assessmentGraphTools() []agentruntime.Tool {
 	return []agentruntime.Tool{
-		{Name: "assessment_graph", Description: "Read the persisted exploration graph. Default returns active directions and folded cold history. To expand a digest or a step's observations/receipts, pass its node ID as scope. Paginate with offset/limit; this is not a task limit.", Parameters: assessmentObject(map[string]any{"scope": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}), Exposure: "direct", Annotations: map[string]bool{"readOnlyHint": true}},
-		{Name: "assessment_node", Description: "Read an original graph node or Pi compaction summary by ID; offset pages through the full body. Summaries are model-derived context, not proof. Follow evidence references to inspect original receipts.", Parameters: assessmentObject(map[string]any{"id": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}}, "id"), Exposure: "direct", Annotations: map[string]bool{"readOnlyHint": true}},
+		{Name: "assessment_graph", Description: "Read the persisted exploration graph (current task by default, or pass source_assessment_id for a linked read-only source assessment). Default returns active directions and folded cold history. To expand a digest or a step's observations/receipts, pass its node ID as scope. Paginate with offset/limit; this is not a task limit.", Parameters: assessmentObject(map[string]any{"scope": assessmentString(), "source_assessment_id": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}), Exposure: "direct", Annotations: map[string]bool{"readOnlyHint": true}},
+		{Name: "assessment_node", Description: "Read an original graph node or Pi compaction summary by ID (searches current task first, then linked source assessments read-only, or pass source_assessment_id explicitly); offset pages through the full body. Summaries are model-derived context, not proof. Follow evidence references to inspect original receipts.", Parameters: assessmentObject(map[string]any{"id": assessmentString(), "source_assessment_id": assessmentString(), "offset": map[string]any{"type": "integer", "minimum": 0}}, "id"), Exposure: "direct", Annotations: map[string]bool{"readOnlyHint": true}},
 	}
 }
 func (r *deepAssessmentRuntime) graphTool(task string, call agentruntime.ToolCall) (agentruntime.ToolResult, error) {
@@ -86,6 +86,19 @@ func (r *deepAssessmentRuntime) graphTool(task string, call agentruntime.ToolCal
 	allow := func(n deepassessment.Node) bool {
 		return n.Kind != "finding" || p.HasPermission("vulnerability:read") && r.h.db.UserCanAccessResource(p.UserID, p.ScopeFor("vulnerability:read"), "vulnerability", findingNodeID(n.ID))
 	}
+	canReadSourceTask := func(srcID string) bool {
+		return t.HasLinkedSourceAssessment(srcID) &&
+			p.HasPermission("assessments:read") &&
+			r.h.db.UserCanAccessResource(p.UserID, p.ScopeFor("assessments:read"), "deep_assessment", srcID)
+	}
+	targetTaskID := task
+	if explicitSrc, _ := call.Arguments["source_assessment_id"].(string); strings.TrimSpace(explicitSrc) != "" && strings.TrimSpace(explicitSrc) != task {
+		srcID := strings.TrimSpace(explicitSrc)
+		if !canReadSourceTask(srcID) {
+			return agentruntime.ToolResult{}, fmt.Errorf("未关联或无权只读访问源测评 %s", srcID)
+		}
+		targetTaskID = srcID
+	}
 	offset := 0
 	if n, ok := call.Arguments["offset"].(float64); ok {
 		offset = int(n)
@@ -98,13 +111,29 @@ func (r *deepAssessmentRuntime) graphTool(task string, call agentruntime.ToolCal
 		if n, ok := call.Arguments["limit"].(float64); ok {
 			limit = int(n)
 		}
-		value, err = r.h.deepAssessments.Store.GraphVisible(task, scope, limit, offset, allow)
+		value, err = r.h.deepAssessments.Store.GraphVisible(targetTaskID, scope, limit, offset, allow)
 	case "assessment_node":
 		id, _ := call.Arguments["id"].(string)
 		if strings.HasPrefix(id, "finding:") && !allow(deepassessment.Node{ID: id, Kind: "finding"}) {
 			return agentruntime.ToolResult{}, fmt.Errorf("无权读取漏洞")
 		}
-		value, err = r.h.deepAssessments.Store.Node(task, id, offset)
+		nodeMap, nErr := r.h.deepAssessments.Store.Node(targetTaskID, id, offset)
+		if nErr != nil && targetTaskID == task && len(t.SourceAssessmentIDs) > 0 {
+			for _, srcID := range t.SourceAssessmentIDs {
+				if !canReadSourceTask(srcID) {
+					continue
+				}
+				if srcNode, sErr := r.h.deepAssessments.Store.Node(srcID, id, offset); sErr == nil && srcNode != nil {
+					srcNode["source_assessment_id"] = srcID
+					nodeMap = srcNode
+					nErr = nil
+					break
+				}
+			}
+		} else if nErr == nil && targetTaskID != task && nodeMap != nil {
+			nodeMap["source_assessment_id"] = targetTaskID
+		}
+		value, err = nodeMap, nErr
 	default:
 		return agentruntime.ToolResult{}, fmt.Errorf("unknown graph tool")
 	}
@@ -136,6 +165,15 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 	for _, s := range t.Queue() {
 		counts[s.Status]++
 		brief := map[string]any{"id": s.ID, "title": deepassessment.Clip(s.Title, 200), "priority": s.Priority, "asset_ids": s.AssetIDs, "source_ids": s.Sources, "depends_on": s.DependsOn}
+		if s.ExhaustedReason != "" {
+			brief["exhausted_reason"] = s.ExhaustedReason
+			if hint := deepassessment.ExhaustedReasonHint(s.ExhaustedReason); hint != "" {
+				brief["exhausted_hint"] = hint
+			}
+		}
+		if s.Attempts > 0 {
+			brief["attempts"] = s.Attempts
+		}
 		if s.Status == "pending" && len(pending) < 16 {
 			ready := t.Ready(s) && !s.UserPaused
 			brief["ready"] = ready
@@ -157,6 +195,12 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 		}
 		if (s.Status == "blocked" || s.Status == "failed" || s.Status == "interrupted") && len(blocked) < 16 {
 			entry := map[string]any{"id": s.ID, "status": s.Status, "title": deepassessment.Clip(s.Title, 160)}
+			if s.ExhaustedReason != "" {
+				entry["exhausted_reason"] = s.ExhaustedReason
+				if hint := deepassessment.ExhaustedReasonHint(s.ExhaustedReason); hint != "" {
+					entry["exhausted_hint"] = hint
+				}
+			}
 			if deps := t.DependedByPending(s.ID); len(deps) > 0 {
 				entry["blocks_pending"] = deps
 			}
@@ -182,6 +226,17 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 	}
 	if len(blocked) > 0 {
 		situation["blocked_or_failed_intents"] = blocked
+	}
+	if len(t.SourceAssessmentIDs) > 0 && p.HasPermission("assessments:read") {
+		allowFinding := func(n deepassessment.Node) bool {
+			return n.Kind != "finding" || p.HasPermission("vulnerability:read") && r.h.db.UserCanAccessResource(p.UserID, p.ScopeFor("vulnerability:read"), "vulnerability", findingNodeID(n.ID))
+		}
+		canReadTask := func(srcID string) bool {
+			return r.h.db.UserCanAccessResource(p.UserID, p.ScopeFor("assessments:read"), "deep_assessment", srcID)
+		}
+		if inherited := r.h.deepAssessments.Store.SourceAssessmentsOverview(t.ID, t.SourceAssessmentIDs, canReadTask, allowFinding); len(inherited) > 0 {
+			situation["inherited_source_assessments"] = inherited
+		}
 	}
 	if stall.RunningCount == 0 && stall.ReadyCount == 0 && len(t.Steps) > 0 {
 		situation["stall_diagnostic"] = stall

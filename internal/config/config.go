@@ -1273,9 +1273,21 @@ type ProcessIsolationConfig struct {
 type SecurityConfig struct {
 	ProcessIsolation ProcessIsolationConfig `yaml:"process_isolation,omitempty" json:"process_isolation"`
 
+	ProhibitedTargetsEnabled          *bool  `yaml:"prohibited_targets_enabled,omitempty" json:"prohibited_targets_enabled,omitempty"`
+	ProhibitedTargetsLegalConfirmedAt string `yaml:"prohibited_targets_legal_confirmed_at,omitempty" json:"prohibited_targets_legal_confirmed_at,omitempty"`
+	ProhibitedTargetsConfirmedBy      string `yaml:"prohibited_targets_confirmed_by,omitempty" json:"prohibited_targets_confirmed_by,omitempty"`
+
 	Tools               []ToolConfig `yaml:"tools,omitempty"`                 // 向后兼容：支持在主配置文件中定义工具
 	ToolsDir            string       `yaml:"tools_dir,omitempty"`             // 工具配置文件目录（新方式）
 	ToolDescriptionMode string       `yaml:"tool_description_mode,omitempty"` // 工具描述模式: "short" | "full"，默认 short
+}
+
+// ProhibitedTargetsRedlineEffective defaults to true when unset in config.yaml.
+func (s SecurityConfig) ProhibitedTargetsRedlineEffective() bool {
+	if s.ProhibitedTargetsEnabled == nil {
+		return true
+	}
+	return *s.ProhibitedTargetsEnabled
 }
 
 type DatabaseConfig struct {

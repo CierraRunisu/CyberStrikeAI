@@ -29,10 +29,12 @@ func (s *Service) Register(server *mcp.Server) {
 			properties["body"] = map[string]interface{}{"type": "string"}
 			properties["timeout_seconds"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 120, "description": "请求超时秒数（1-120，默认 30）"}
 			properties["insecure"] = map[string]interface{}{"type": "boolean", "description": "允许自签名证书或旧版 TLS（仅用于已授权目标测试）"}
+			properties["raw_request_target"] = map[string]interface{}{"type": "string", "description": "可选原始 request-target（如 /api/v1/../../etc/passwd?x=%252f），原样发包不折叠 ../ 或二次编码"}
 		}
 		server.RegisterTool(mcp.Tool{Name: name, Description: desc, Annotations: map[string]bool{"readOnlyHint": fetch, "openWorldHint": true}, InputSchema: map[string]interface{}{"type": "object", "properties": properties, "required": []string{"url"}}}, func(ctx context.Context, args map[string]interface{}) (*mcp.ToolResult, error) {
 			in := Request{}
 			in.URL, _ = args["url"].(string)
+			in.RawRequestTarget, _ = args["raw_request_target"].(string)
 			in.Method, _ = args["method"].(string)
 			in.Body, _ = args["body"].(string)
 			if ts, ok := args["timeout_seconds"].(float64); ok {

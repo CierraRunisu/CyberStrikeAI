@@ -43,29 +43,33 @@ func (e *Engine) ContinueStopped(id, executor string, revision int64) error {
 }
 
 type ReopenInput struct {
-	AppendObjective string
-	AppendCriteria  string
-	Guidance        string
-	NewStep         *Step
-	AutoStart       bool
-	AgentProfile    *string
-	PinnedProfile   *config.PinnedPlaybookSnapshot
-	ClearPin        bool
+	AppendObjective        string
+	AppendCriteria         string
+	Guidance               string
+	NewStep                *Step
+	AutoStart              bool
+	AgentProfile           *string
+	PinnedProfile          *config.PinnedPlaybookSnapshot
+	ClearPin               bool
+	HasSourceAssessmentIDs bool
+	SourceAssessmentIDs    []string
 }
 
 type RuntimeConfigUpdate struct {
-	Concurrency        *int
-	Model              *string
-	ModelProfile       *string
-	HasFallbackModels  bool
-	FallbackModels     []string
-	NoiseProfile       *string
-	CapabilityPolicy   *string
-	NoYieldMinutes     *int
-	NoYieldMinSeverity *string
-	ProxyMode          *string
-	ProxyPolicy        *config.ProxyConfig
-	Language           *string
+	Concurrency            *int
+	Model                  *string
+	ModelProfile           *string
+	HasFallbackModels      bool
+	FallbackModels         []string
+	NoiseProfile           *string
+	CapabilityPolicy       *string
+	NoYieldMinutes         *int
+	NoYieldMinSeverity     *string
+	ProxyMode              *string
+	ProxyPolicy            *config.ProxyConfig
+	Language               *string
+	HasSourceAssessmentIDs bool
+	SourceAssessmentIDs    []string
 }
 
 func isStoppedStatus(status string) bool {
@@ -112,6 +116,9 @@ func (e *Engine) ReopenTask(id, executor string, revision int64, in ReopenInput)
 			cp := *in.PinnedProfile
 			t.PinnedProfile = &cp
 			t.PinnedProfileSHA256 = cp.SHA256
+		}
+		if in.HasSourceAssessmentIDs {
+			t.SourceAssessmentIDs = NormalizeSourceAssessmentIDs(t.ID, in.SourceAssessmentIDs)
 		}
 		wasInheritedSingle := t.AcceptanceMode != AcceptanceModePerItem && strings.TrimSpace(t.Criteria) == strings.TrimSpace(t.Objective)
 		if extraObj := strings.TrimSpace(in.AppendObjective); extraObj != "" {
@@ -239,6 +246,9 @@ func (e *Engine) UpdateRuntimeConfig(id string, revision int64, upd RuntimeConfi
 		}
 		if upd.Language != nil {
 			t.Language = strings.TrimSpace(*upd.Language)
+		}
+		if upd.HasSourceAssessmentIDs {
+			t.SourceAssessmentIDs = NormalizeSourceAssessmentIDs(t.ID, upd.SourceAssessmentIDs)
 		}
 		return t.Validate()
 	})
@@ -687,24 +697,40 @@ func (e *Engine) run(parent context.Context, id string) {
 						if out.Summary != "" {
 							s.Summary = Clip(out.Summary, 16000)
 						}
+						if out.LastSegmentDurationSec > 0 {
+							s.LastSegmentDurationSec = out.LastSegmentDurationSec
+						}
 						if out.Status == "cleanup_unconfirmed" {
 							s.Status = "cleanup_unconfirmed"
+							s.ExhaustedReason = ExhaustedWrapupIncomplete
 							if runErr != nil {
 								s.Summary = runErr.Error()
 							}
 						} else if out.Status == "completed" && out.Summary != "" && runErr == nil && workerCtx.Err() == nil && !s.UserPaused {
 							s.Status = "completed"
+							s.ExhaustedReason = ""
 						} else if s.UserPaused {
 							s.Status = "paused"
+							s.ExhaustedReason = ExhaustedOperatorPaused
 						} else if ctx.Err() != nil {
 							s.Status = "pending"
+							if out.ExhaustedReason != "" {
+								s.ExhaustedReason = out.ExhaustedReason
+							}
 						} else if errors.Is(runErr, ErrRetryable) {
 							s.Status = "pending"
+							s.ExhaustedReason = ExhaustedModelOrTransport
 						} else if runErr != nil {
 							s.Status = "failed"
 							s.Summary = Clip(runErr.Error(), 16000)
+							if out.ExhaustedReason != "" {
+								s.ExhaustedReason = out.ExhaustedReason
+							} else {
+								s.ExhaustedReason = classifyStepRunError(runErr)
+							}
 						} else if out.Status == "window_paused" {
 							s.Status = "pending"
+							s.ExhaustedReason = ExhaustedRoETimeWindow
 							if s.Attempts > 0 {
 								s.Attempts--
 							}
@@ -716,14 +742,30 @@ func (e *Engine) run(parent context.Context, id string) {
 							}
 							s.LastProgress = out.Progress
 							s.Status = "pending"
+							if out.ExhaustedReason != "" {
+								s.ExhaustedReason = out.ExhaustedReason
+							} else {
+								s.ExhaustedReason = ExhaustedWallClockSegment
+							}
 							if s.StalledSegments >= 3 {
 								s.Status = "blocked"
+								s.ExhaustedReason = ExhaustedStalledNoEvidence
 								s.Summary += "\n连续分段没有新增证据，等待规划器换路。"
 							}
 						} else if (out.Status == "completed" || out.Status == "blocked") && out.Summary != "" {
 							s.Status = out.Status
+							if out.Status == "blocked" {
+								if out.ExhaustedReason != "" {
+									s.ExhaustedReason = out.ExhaustedReason
+								} else {
+									s.ExhaustedReason = ExhaustedTargetBlocked
+								}
+							} else {
+								s.ExhaustedReason = ""
+							}
 						} else {
 							s.Status = "failed"
+							s.ExhaustedReason = ExhaustedWrapupIncomplete
 							s.Summary = graphLabelsFor(current.Language).noResult
 						}
 						return nil

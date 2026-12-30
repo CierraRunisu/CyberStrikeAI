@@ -76,6 +76,7 @@ type DB struct {
 	vulnerabilityCreatedHook func(*Vulnerability)
 	flywheelMu               sync.RWMutex
 	vulnerabilityVerdictHook func(findingID string)
+	assetUpsertHook          func(assetIDs []string)
 	toolExecutionObserver    func(executionID, conversationID, assessmentID, toolName, status, resultText, errText string, durationMS int64)
 }
 

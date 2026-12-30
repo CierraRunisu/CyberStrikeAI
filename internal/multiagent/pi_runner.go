@@ -474,6 +474,16 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	runID := uuid.NewString()
 	prefix, dynamic := piSystemPromptParts(r.systemPrompt, r.systemPromptPrefix,
 		r.cfg.MultiAgent.Runtime.PromptCachePrefixSplit, strings.TrimSpace(r.projectID) != "")
+	if project.ProhibitedTargetsRedlineEnabled() {
+		if !r.cfg.MultiAgent.Runtime.PromptCachePrefixSplit {
+			prefix = project.AppendProhibitedTargetsRedline(prefix)
+		} else {
+			if prefix == "" && dynamic != "" {
+				dynamic = "\n\n" + dynamic
+			}
+			prefix = project.AppendProhibitedTargetsRedline(prefix)
+		}
+	}
 	primaryModel := piModelConfig(oa, r.reasoning, r.conversationID)
 	annotatePiModelChannel(r.cfg, oa, &primaryModel)
 	req := agentruntime.Request{RunID: runID, ConversationID: r.conversationID, SystemPrompt: prefix, SystemPromptDynamic: dynamic, Message: message, History: history,

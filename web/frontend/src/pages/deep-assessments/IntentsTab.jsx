@@ -20,7 +20,7 @@ const STATUS_ORDER = [
     'uncertain', 'cleanup_unconfirmed', 'interrupted', 'retired', 'reconciled'
 ];
 
-export default function IntentsTab({ id, reloadToken, status, onStatusChange, onChanged, archived, taskStatus, revision, steps = [], canExecute = false, onOpenTerminal }) {
+export default function IntentsTab({ id, reloadToken, status, onStatusChange, onChanged, archived, taskStatus, revision, steps = [], canExecute = false, onOpenTerminal, onOpenStepBtw }) {
     const t = useT();
     const { hasPermission } = useAuth();
     const canWrite = hasPermission(PERM_WRITE);
@@ -153,6 +153,11 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
                                 {t('deepAssessments.intentsTab.blockingDownstream', { ids: record.depended_by.join(', ') }, `阻塞下游: ${record.depended_by.join(', ')}`)}
                             </Tag>
                         ) : null}
+                        {record.exhausted_reason ? (
+                            <Tag size="small" color="purple" className="assessment-finding-tag">
+                                {t(`deepAssessments.exhaustedReason.${record.exhausted_reason}`)}
+                            </Tag>
+                        ) : null}
                     </div>
                     {record.summary ? <Text type="tertiary" size="small" className="assessment-ellipsis">{truncateText(record.summary, 120)}</Text> : null}
                 </div>
@@ -243,16 +248,28 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
             >
                 {selectedEnriched ? (
                     <div className="assessment-drawer">
-                        {selectedEnriched.conversation_id && onOpenTerminal ? (
-                            <div style={{ marginBottom: 8 }}>
-                                <Button
-                                    size="small"
-                                    icon={<IconTerminal />}
-                                    onClick={() => onOpenTerminal(selectedEnriched.conversation_id)}
-                                >
-                                    {t('agentTerminal.openStepBtn')}
-                                </Button>
-                            </div>
+                        {(selectedEnriched.conversation_id && onOpenTerminal) || onOpenStepBtw ? (
+                            <Space wrap style={{ marginBottom: 8 }}>
+                                {selectedEnriched.conversation_id && onOpenTerminal ? (
+                                    <Button
+                                        size="small"
+                                        icon={<IconTerminal />}
+                                        onClick={() => onOpenTerminal(selectedEnriched.conversation_id)}
+                                    >
+                                        {t('agentTerminal.openStepBtn')}
+                                    </Button>
+                                ) : null}
+                                {onOpenStepBtw ? (
+                                    <Button
+                                        size="small"
+                                        theme="light"
+                                        type="primary"
+                                        onClick={() => onOpenStepBtw(selectedEnriched)}
+                                    >
+                                        {t('sideQuestion.stepBtn')}
+                                    </Button>
+                                ) : null}
+                            </Space>
                         ) : null}
                         {canWrite && !archived && !isTaskTerminal ? (
                             <Space wrap>
@@ -314,6 +331,10 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
                                 { label: t('deepAssessments.intentsTab.intentId', null, '意图 ID'), value: selectedEnriched.id },
                                 { label: t('deepAssessments.priority', null, '优先级'), value: selectedEnriched.priority || 100 },
                                 { label: t('deepAssessments.segments', null, '执行分段'), value: selectedEnriched.attempts || 0 },
+                                ...(selectedEnriched.exhausted_reason ? [{
+                                    label: t('deepAssessments.exhaustedReasonLabel'),
+                                    value: <Tag size="small" color="purple">{t(`deepAssessments.exhaustedReason.${selectedEnriched.exhausted_reason}`)}</Tag>
+                                }] : []),
                                 { label: t('deepAssessments.intentsTab.manualPaused', null, '手动暂停'), value: selectedEnriched.user_paused ? t('common.yes', null, '是') : t('common.no', null, '否') },
                                 { label: t('deepAssessments.workbench.conversation', null, '执行会话'), value: selectedEnriched.conversation_id || '—' },
                                 { label: t('deepAssessments.assets', null, '关联资产'), value: (selectedEnriched.asset_ids || []).join(', ') || '—' },

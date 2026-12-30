@@ -18,16 +18,19 @@ import (
 )
 
 type Snapshot struct {
-	root       string
-	Applicable bool   `json:"applicable"`
-	Complete   bool   `json:"complete"`
-	Problem    string `json:"problem,omitempty"`
-	Path       string `json:"path,omitempty"`
-	SHA256     string `json:"sha256,omitempty"`
-	Size       int    `json:"size"`
-	Content    string `json:"content,omitempty"`
-	command    string
-	start, end int
+	root          string
+	containerRoot string
+	Applicable    bool            `json:"applicable"`
+	Complete      bool            `json:"complete"`
+	Problem       string          `json:"problem,omitempty"`
+	Path          string          `json:"path,omitempty"`
+	SHA256        string          `json:"sha256,omitempty"`
+	Size          int             `json:"size"`
+	Content       string          `json:"content,omitempty"`
+	InlineCode    string          `json:"inline_code,omitempty"`
+	RelatedFiles  []RelatedScript `json:"related_files,omitempty"`
+	command       string
+	start, end    int
 }
 type word struct {
 	text       string
@@ -92,11 +95,34 @@ func words(command string) ([]word, error) {
 	}
 	return out, nil
 }
-func Capture(command, cwd string) Snapshot               { return capture(command, cwd, "") }
-func CaptureConfined(command, cwd, root string) Snapshot { return capture(command, cwd, root) }
-func capture(command, cwd, root string) Snapshot {
-	s := Snapshot{command: command, Complete: true, root: root}
-	tokens, e := words(command)
+func Capture(command, cwd string) Snapshot {
+	return capture(command, cwd, "", "")
+}
+func CaptureConfined(command, cwd, root string) Snapshot {
+	return capture(command, cwd, root, "/workspace")
+}
+func CaptureConfinedWithContainer(command, cwd, root, containerRoot string) Snapshot {
+	return capture(command, cwd, root, containerRoot)
+}
+func capture(command, cwd, root, containerRoot string) Snapshot {
+	s := Snapshot{command: command, Complete: true, root: root, containerRoot: containerRoot}
+	cdDirs, tailCmd, tailOffset, chainErr := splitSafeCdChain(command)
+	if chainErr != nil {
+		s.Applicable = true
+		s.Complete = false
+		s.Problem = chainErr.Error()
+		return s
+	}
+	effectiveCwd := mapContainerWorkspacePath(cwd, root, containerRoot)
+	for _, d := range cdDirs {
+		mapped := mapContainerWorkspacePath(d, root, containerRoot)
+		if filepath.IsAbs(mapped) {
+			effectiveCwd = mapped
+		} else {
+			effectiveCwd = filepath.Join(effectiveCwd, mapped)
+		}
+	}
+	tokens, e := words(tailCmd)
 	if e != nil {
 		s.Applicable = true
 		s.Complete = false
@@ -105,6 +131,10 @@ func capture(command, cwd, root string) Snapshot {
 	}
 	if len(tokens) == 0 {
 		return s
+	}
+	for i := range tokens {
+		tokens[i].start += tailOffset
+		tokens[i].end += tailOffset
 	}
 	idx := 0
 	for idx < len(tokens) && strings.Contains(tokens[idx].text, "=") {
@@ -120,6 +150,31 @@ func capture(command, cwd, root string) Snapshot {
 			s.Complete = false
 			s.Problem = "提权包装命令需要人工审查脚本与执行环境"
 			return s
+		}
+		if wrapper == "timeout" {
+			idx++
+			for idx < len(tokens) && strings.HasPrefix(tokens[idx].text, "-") {
+				if (tokens[idx].text == "-k" || tokens[idx].text == "-s") && idx+1 < len(tokens) {
+					idx += 2
+					continue
+				}
+				idx++
+			}
+			if idx >= len(tokens) {
+				s.Applicable = true
+				s.Complete = false
+				s.Problem = "无法完整静态解析 timeout 包装参数"
+				return s
+			}
+			idx++ // duration token
+			continue
+		}
+		if wrapper == "nice" {
+			idx++
+			if idx < len(tokens) && tokens[idx].text == "-n" && idx+1 < len(tokens) {
+				idx += 2
+			}
+			continue
 		}
 		if wrapper != "env" && wrapper != "command" && wrapper != "exec" && wrapper != "nohup" {
 			break
@@ -144,7 +199,13 @@ func capture(command, cwd, root string) Snapshot {
 		s.Applicable = true
 		idx++
 		for idx < len(tokens) && strings.HasPrefix(tokens[idx].text, "-") {
-			if tokens[idx].text == "-c" || tokens[idx].text == "-m" || tokens[idx].text == "-" {
+			if (tokens[idx].text == "-c" || tokens[idx].text == "-e") && idx+1 < len(tokens) {
+				s.InlineCode = tokens[idx+1].text
+				s.Complete = false
+				s.Problem = "内联代码或模块执行需人工检查完整命令"
+				return s
+			}
+			if tokens[idx].text == "-c" || tokens[idx].text == "-m" || tokens[idx].text == "-" || tokens[idx].text == "-e" {
 				s.Complete = false
 				s.Problem = "内联代码或模块执行需人工检查完整命令"
 				return s
@@ -162,9 +223,9 @@ func capture(command, cwd, root string) Snapshot {
 	} else {
 		s.Applicable = true
 	}
-	path := script.text
+	path := mapContainerWorkspacePath(script.text, root, containerRoot)
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(cwd, path)
+		path = filepath.Join(effectiveCwd, path)
 	}
 	path, e = filepath.Abs(path)
 	if e != nil {
@@ -173,8 +234,10 @@ func capture(command, cwd, root string) Snapshot {
 		return s
 	}
 	var f *os.File
+	var confined *os.Root
 	if root != "" {
-		confined, err := os.OpenRoot(root)
+		var err error
+		confined, err = os.OpenRoot(root)
 		if err != nil {
 			s.Complete = false
 			s.Problem = "无法打开沙箱工作区"
@@ -182,9 +245,9 @@ func capture(command, cwd, root string) Snapshot {
 		}
 		defer confined.Close()
 		relative, err := filepath.Rel(root, path)
-		if err != nil {
+		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 			s.Complete = false
-			s.Problem = "脚本路径无效"
+			s.Problem = "脚本路径超出沙箱工作区"
 			return s
 		}
 		f, e = confined.Open(relative)
@@ -214,10 +277,20 @@ func capture(command, cwd, root string) Snapshot {
 		s.Problem = "二进制文件不能作为脚本审查"
 		return s
 	}
+	related, relErr := collectPythonRelatedScripts(path, string(data), root, confined, (256<<10)-len(data))
+	if relErr != nil {
+		s.Complete = false
+		s.Problem = relErr.Error()
+		return s
+	}
 	sum := sha256.Sum256(data)
 	s.Path = path
 	s.Content = string(data)
 	s.Size = len(data)
+	for _, rf := range related {
+		s.Size += rf.Size
+	}
+	s.RelatedFiles = related
 	s.SHA256 = hex.EncodeToString(sum[:])
 	s.start = script.start
 	s.end = script.end
@@ -254,6 +327,16 @@ func (s Snapshot) Pin() (string, error) {
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != s.SHA256 {
 		return "", errors.New("脚本在审批期间已改变，请重新发起审批")
+	}
+	for _, rf := range s.RelatedFiles {
+		rfData, rfErr := read(rf.Path)
+		if rfErr != nil {
+			return "", errors.New("关联脚本模块无法读取，请重新发起审批")
+		}
+		rfSum := sha256.Sum256(rfData)
+		if hex.EncodeToString(rfSum[:]) != rf.SHA256 {
+			return "", errors.New("关联 Python 模块在审批期间已改变，请重新发起审批")
+		}
 	}
 	dir := filepath.Dir(s.Path)
 	prunePinnedScripts(dir, s.root, confined)

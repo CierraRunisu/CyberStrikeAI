@@ -254,6 +254,7 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 			builtin.ToolGetVulnerability,
 			builtin.ToolUpdateVulnerabilityStatus,
 			builtin.ToolHTTPRequest,
+			builtin.ToolSearchHTTPEvidence,
 			builtin.ToolReadHTTPEvidence,
 			builtin.ToolBindHTTPEvidence,
 		)

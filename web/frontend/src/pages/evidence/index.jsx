@@ -16,7 +16,9 @@ const CAPTURE_MODE_COLORS = {
     external_import: 'purple',
     web_fetch: 'cyan',
     pi_provider_hook: 'blue',
-    go_http_transport: 'indigo'
+    go_http_transport: 'indigo',
+    egress_proxy: 'teal',
+    sandbox_https_mitm: 'lime'
 };
 
 export function EvidencePanel({ vulnerabilityId = '', conversationId = '', assessmentId = '', executionId = '' }) {
@@ -96,7 +98,9 @@ export function EvidencePanel({ vulnerabilityId = '', conversationId = '', asses
         external_import: t('evidence.captureExternalImport', null, '外部插件导入'),
         web_fetch: t('evidence.captureWebFetch', null, '公开网页抓取'),
         pi_provider_hook: t('evidence.capturePiHook', null, 'Pi 原生回调'),
-        go_http_transport: t('evidence.captureGoTransport', null, 'Go HTTP 传输')
+        go_http_transport: t('evidence.captureGoTransport', null, 'Go HTTP 传输'),
+        egress_proxy: t('evidence.captureEgressProxy'),
+        sandbox_https_mitm: t('evidence.captureSandboxMitm')
     }[value] || value || '-');
 
     const open = async id => {
@@ -121,6 +125,7 @@ export function EvidencePanel({ vulnerabilityId = '', conversationId = '', asses
         );
         setDraft({
             url: r.url,
+            raw_request_target: r.payload?.raw_request_target || '',
             method: r.method,
             headers: JSON.stringify(headers, null, 2),
             body: selected.request_text || '',
@@ -144,6 +149,9 @@ export function EvidencePanel({ vulnerabilityId = '', conversationId = '', asses
             }
             const payload = {
                 url: draft.url,
+                ...(draft.raw_request_target && String(draft.raw_request_target).trim()
+                    ? { raw_request_target: String(draft.raw_request_target).trim() }
+                    : {}),
                 method: draft.method,
                 headers,
                 body: draft.body || '',
@@ -269,7 +277,7 @@ export function EvidencePanel({ vulnerabilityId = '', conversationId = '', asses
             )}
             <Button onClick={() => resource.reload()}>{t('common.refresh', null, '刷新')}</Button>
             {hasPermission('agent:execute') && (
-                <Button onClick={() => setDraft({ url: '', method: 'GET', headers: '{}', body: '', timeout_seconds: 30, insecure: false, conversation_id: conversationId })}>
+                <Button onClick={() => setDraft({ url: '', raw_request_target: '', method: 'GET', headers: '{}', body: '', timeout_seconds: 30, insecure: false, conversation_id: conversationId })}>
                     {t('evidence.newRequest', null, '新建 HTTP 请求')}
                 </Button>
             )}
@@ -423,6 +431,17 @@ export function EvidencePanel({ vulnerabilityId = '', conversationId = '', asses
                     <label>
                         URL
                         <Input value={draft.url} onChange={v => setDraft({ ...draft, url: v })} />
+                    </label>
+                    <label>
+                        {t('evidence.rawRequestTargetLabel')}
+                        <Input
+                            value={draft.raw_request_target || ''}
+                            onChange={v => setDraft({ ...draft, raw_request_target: v })}
+                            placeholder={t('evidence.rawRequestTargetPlaceholder')}
+                        />
+                        <Typography.Text type="tertiary" size="small">
+                            {t('evidence.rawRequestTargetHint')}
+                        </Typography.Text>
                     </label>
                     <Space wrap spacing={16}>
                         <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

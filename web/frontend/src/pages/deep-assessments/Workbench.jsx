@@ -1,12 +1,13 @@
 /** 深度测评工作台：状态控制、事件轮询与分区标签页。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banner, Button, Dropdown, Space, Tabs, TextArea, Typography } from '@douyinfe/semi-ui';
-import { IconDelete, IconMore, IconRefresh, IconTerminal } from '@douyinfe/semi-icons';
-import { api } from '../../lib/http';
+import { IconDelete, IconDownload, IconMore, IconRefresh, IconTerminal } from '@douyinfe/semi-icons';
+import { api, downloadFile } from '../../lib/http';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
 import { useInterval, useResource } from '../../components/hooks';
 import AgentTerminalDrawer, { useAgentTerminalSessions } from '../../components/AgentTerminalDrawer';
+import SideQuestionDrawer from '../../components/SideQuestionDrawer';
 import {
     PageHeader, Drawer, ErrorBanner, StatusTag, confirmAction, toastError, toastSuccess, toastWarning
 } from '../../components/ui';
@@ -25,6 +26,7 @@ import FindingsTab from './FindingsTab';
 import AcceptanceTab from './AcceptanceTab';
 import EvidenceTab from './EvidenceTab';
 import ReportTab from './ReportTab';
+import WorkspaceFilesTab from './WorkspaceFilesTab';
 import ProgressQuestions from './ProgressQuestions';
 
 const { Text } = Typography;
@@ -38,6 +40,7 @@ const TABS = [
     { key: 'findings', i18n: 'deepAssessments.findings', fallback: '漏洞', permission: 'vulnerability:read' },
     { key: 'acceptance', i18n: 'deepAssessments.acceptance.title', fallback: '验收' },
     { key: 'evidence', i18n: 'deepAssessments.evidence', fallback: '证据' },
+    { key: 'files', i18n: 'deepAssessments.filesTab.title', fallback: '工作区文件' },
     { key: 'report', i18n: 'deepAssessments.reportTab', fallback: '报告' }
 ];
 
@@ -60,6 +63,8 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
     const [messageText, setMessageText] = useState('');
     const [configOpen, setConfigOpen] = useState(false);
     const [reopenOpen, setReopenOpen] = useState(false);
+    const [taskBtwOpen, setTaskBtwOpen] = useState(false);
+    const [stepBtwTarget, setStepBtwTarget] = useState(null);
     const [terminalDrawer, setTerminalDrawer] = useState({ open: false, filterConversationId: '' });
     const termSessions = useAgentTerminalSessions({
         assessmentId: id,
@@ -287,6 +292,16 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
     };
 
     const moreMenu = [
+        {
+            node: 'item',
+            name: t('deepAssessments.filesTab.exportEvidenceZip'),
+            icon: <IconDownload />,
+            disabled: !task || Boolean(busy),
+            onClick: () => {
+                downloadFile(`/deep-assessments/${encodeURIComponent(id)}/evidence-zip`)
+                    .catch(err => toastError(err, t('deepAssessments.filesTab.downloadFailed')));
+            }
+        },
         ...(hasPermission('flywheel:write') ? [
             {
                 node: 'item',
@@ -323,6 +338,11 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
         task && canExecute ? <ProgressQuestions key={id} id={id} /> : null,
         <Button key="back" theme="borderless" onClick={onBack}>{t('deepAssessments.workbenchPage.backToList', null, '返回列表')}</Button>,
         <Button key="refresh" icon={<IconRefresh />} onClick={refreshAll} loading={resource.loading && !busy}>{t('deepAssessments.refresh', null, '刷新')}</Button>,
+        task ? (
+            <Button key="btw" theme="light" onClick={() => setTaskBtwOpen(true)}>
+                {t('sideQuestion.openBtn')}
+            </Button>
+        ) : null,
         hasTerminalSessions ? (
             <Button
                 key="terminals"
@@ -433,6 +453,11 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     {task?.role ? <Text type="tertiary">{t('deepAssessments.role', null, '角色')} {task.role}</Text> : null}
                     {task ? <Text type="tertiary">{t('deepAssessments.rounds', null, '规划轮次')} {formatNumber(task.rounds || 0)}</Text> : null}
                     {task ? <Text type="tertiary">{t('deepAssessments.tokens', null, '累计 Token')} {formatNumber(task.tokens_used || 0)}</Text> : null}
+                    {task?.source_assessment_ids?.length > 0 ? (
+                        <Text type="tertiary">
+                            {t('deepAssessments.sourceAssessments.inheritedCount', { count: task.source_assessment_ids.length })}
+                        </Text>
+                    ) : null}
                     {task?.created_at ? <Text type="tertiary">{t('deepAssessments.workbenchPage.createdAt', { time: formatDateTime(task.created_at) }, `创建于 ${formatDateTime(task.created_at)}`)}</Text> : null}
                 </Space>
             </PageHeader>
@@ -581,6 +606,7 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                         steps={task.steps}
                         canExecute={canExecute}
                         onOpenTerminal={convId => setTerminalDrawer({ open: true, filterConversationId: convId || '' })}
+                        onOpenStepBtw={step => setStepBtwTarget(step)}
                         onChanged={() => {
                             setReloadToken(value => value + 1);
                             resource.reload({ silent: true });
@@ -614,6 +640,8 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                         stepId={evidenceStepId}
                         reloadToken={reloadToken}
                     />
+                ) : activeTab === 'files' ? (
+                    <WorkspaceFilesTab id={id} reloadToken={reloadToken} />
                 ) : (
                     <ReportTab id={id} task={task} reloadToken={reloadToken} />
                 )}
@@ -685,6 +713,24 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                 filterConversationId={terminalDrawer.filterConversationId}
                 onClose={() => setTerminalDrawer({ open: false, filterConversationId: '' })}
                 onSessionsChanged={() => termSessions.reload({ silent: true })}
+            />
+
+            <SideQuestionDrawer
+                visible={taskBtwOpen}
+                scopeType="assessment"
+                assessmentId={id}
+                canAsk={canExecute}
+                onClose={() => setTaskBtwOpen(false)}
+            />
+
+            <SideQuestionDrawer
+                visible={Boolean(stepBtwTarget)}
+                scopeType="step"
+                assessmentId={id}
+                stepId={stepBtwTarget?.id || ''}
+                title={stepBtwTarget ? `${t('sideQuestion.stepBtn')} · ${stepBtwTarget.title || stepBtwTarget.id}` : ''}
+                canAsk={canExecute}
+                onClose={() => setStepBtwTarget(null)}
             />
         </div>
     );

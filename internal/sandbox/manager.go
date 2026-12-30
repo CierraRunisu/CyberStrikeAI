@@ -33,6 +33,12 @@ type EgressBinder interface {
 	RevokeScope(scopeKey string)
 }
 
+// EgressMITMCAPathProvider optionally returns a host PEM certificate file path to mount
+// read-only inside the sandbox container when HTTPS MITM recording is enabled.
+type EgressMITMCAPathProvider interface {
+	MITMCertPath() string
+}
+
 type Instance struct {
 	Name          string    `json:"name"`
 	Scope         string    `json:"scope"`
@@ -66,10 +72,38 @@ func New(root string, cfg func() config.SandboxConfig, instanceID ...string) *Ma
 	if len(instanceID) > 0 {
 		key += "\x00" + instanceID[0]
 	}
-	return &Manager{instance: shortHash(key), root: abs, config: cfg, instances: map[string]Instance{}, run: docker}
+	m := &Manager{instance: shortHash(key), root: abs, config: cfg, instances: map[string]Instance{}}
+	m.run = m.dockerCLI
+	return m
 }
-func docker(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+
+func (m *Manager) dockerEnv(cfg config.SandboxConfig) []string {
+	env := append([]string(nil), os.Environ()...)
+	apiVer := strings.TrimSpace(cfg.DockerAPIVersion)
+	if apiVer == "" {
+		apiVer = strings.TrimSpace(os.Getenv("CYBERSTRIKE_DOCKER_API_VERSION"))
+	}
+	if apiVer != "" {
+		env = append(env, "DOCKER_API_VERSION="+apiVer)
+	}
+	if proxyURL := strings.TrimSpace(cfg.DockerProxyURL); proxyURL != "" {
+		hostVal := proxyURL
+		if strings.HasPrefix(hostVal, "http://") {
+			hostVal = "tcp://" + strings.TrimPrefix(hostVal, "http://")
+		} else if strings.HasPrefix(hostVal, "https://") {
+			hostVal = "tcp://" + strings.TrimPrefix(hostVal, "https://")
+		}
+		env = append(env, "DOCKER_HOST="+hostVal)
+	}
+	return env
+}
+
+func (m *Manager) dockerCLI(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	if m != nil && m.config != nil {
+		cmd.Env = m.dockerEnv(m.config())
+	}
+	return cmd.CombinedOutput()
 }
 func (m *Manager) SetEgressBinder(b EgressBinder) {
 	if m == nil {
@@ -173,11 +207,26 @@ func (m *Manager) Ensure(ctx context.Context, scope, root string) (Instance, err
 			"--env", "NO_PROXY=127.0.0.1,localhost",
 			"--env", "no_proxy=127.0.0.1,localhost",
 		)
+		if cfg.EgressMITMEnabled {
+			if caProv, ok := m.egress.(EgressMITMCAPathProvider); ok {
+				if caPath := strings.TrimSpace(caProv.MITMCertPath()); caPath != "" {
+					const containerCAPath = "/tmp/.csai-egress-ca.pem"
+					extraRunArgs = append(extraRunArgs,
+						"--mount", "type=bind,source="+caPath+",target="+containerCAPath+",readonly",
+						"--env", "SSL_CERT_FILE="+containerCAPath,
+						"--env", "REQUESTS_CA_BUNDLE="+containerCAPath,
+						"--env", "CURL_CA_BUNDLE="+containerCAPath,
+						"--env", "NODE_EXTRA_CA_CERTS="+containerCAPath,
+						"--env", "GIT_SSL_CAINFO="+containerCAPath,
+					)
+				}
+			}
+		}
 	}
 
 	args := []string{"run", "--detach", "--name", name, "--label", "csai.managed=task", "--label", "csai.instance=" + m.instance, "--label", "csai.scope=" + shortHash(scope), "--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--memory", strconv.Itoa(cfg.MemoryMiB) + "m", "--memory-swap", strconv.Itoa(cfg.MemoryMiB) + "m", "--cpus", strconv.FormatFloat(cfg.CPUs, 'f', 2, 64), "--pids-limit", strconv.Itoa(cfg.PIDs), "--network", dockerNet}
 	args = append(args, extraRunArgs...)
-	args = append(args, "--mount", "type=bind,source="+root+",target="+root, "--tmpfs", "/tmp:rw,nosuid,nodev,size=268435456,mode=1777", "--workdir", root, "--env", "TMPDIR=/tmp", "--env", "HOME=/tmp", "--entrypoint", "/bin/sh", cfg.Image, "-c", "while :; do sleep 3600; done")
+	args = append(args, "--mount", "type=bind,source="+root+",target="+root, "--mount", "type=bind,source="+root+",target=/workspace", "--tmpfs", "/tmp:rw,nosuid,nodev,size=268435456,mode=1777", "--workdir", root, "--env", "TMPDIR=/tmp", "--env", "TEMP=/tmp", "--env", "TMP=/tmp", "--env", "HOME=/tmp", "--entrypoint", "/bin/sh", cfg.Image, "-c", "while :; do sleep 3600; done")
 	out, e := m.run(ctx, args...)
 	if e != nil {
 		if egressManaged && m.egress != nil {
@@ -220,8 +269,8 @@ func (m *Manager) Prepare(ctx context.Context, cmd *exec.Cmd, scope, root string
 	// resolved PATH. Every argument remains a separate Docker exec argv element.
 	original[0] = filepath.Base(original[0])
 	execToken := uuid.NewString()
-	args := []string{"docker", "exec", "--workdir", cwd, "--env", "CSAI_EXEC_TOKEN=" + execToken}
-	env := os.Environ()
+	args := []string{"docker", "exec", "--workdir", cwd, "--env", "CSAI_EXEC_TOKEN=" + execToken, "--env", "TMPDIR=/tmp", "--env", "TEMP=/tmp", "--env", "TMP=/tmp"}
+	env := m.dockerEnv(m.config())
 	for _, entry := range cmd.Env {
 		if strings.HasPrefix(entry, "CSAI_HTTP_PROXY_CONFIG=") {
 			args = append(args, "--env", "CSAI_HTTP_PROXY_CONFIG")
@@ -279,8 +328,11 @@ func (m *Manager) PrepareInteractive(ctx context.Context, cmd *exec.Cmd, scope, 
 		"--env", "COLUMNS=120",
 		"--env", "LINES=36",
 		"--env", "CSAI_EXEC_TOKEN=" + execToken,
+		"--env", "TMPDIR=/tmp",
+		"--env", "TEMP=/tmp",
+		"--env", "TMP=/tmp",
 	}
-	env := os.Environ()
+	env := m.dockerEnv(m.config())
 	for _, entry := range cmd.Env {
 		if strings.HasPrefix(entry, "CSAI_HTTP_PROXY_CONFIG=") ||
 			strings.HasPrefix(entry, "HTTP_PROXY=") ||

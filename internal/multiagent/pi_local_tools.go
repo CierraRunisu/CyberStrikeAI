@@ -250,6 +250,9 @@ func (r *piRun) executePiLocal(ctx context.Context, call agentruntime.ToolCall) 
 			cmd.Dir = root
 		}
 		security.ConfigureShellCmdForAgentExecute(cmd)
+		if root != "" {
+			cmd.Env = security.ApplyIsolatedTempEnv(cmd.Env, root)
+		}
 		output := &piBoundedOutput{}
 		output.lastWrite.Store(time.Now().UnixNano())
 		idleSeconds := r.cfg.Agent.ShellNoOutputTimeoutSeconds
@@ -323,7 +326,22 @@ func (r *piRun) executePiLocal(ctx context.Context, call agentruntime.ToolCall) 
 		}
 		return result, nil
 	case "read_file":
-		f, err := os.Open(path)
+		var f *os.File
+		var err error
+		if confinedRoot != "" {
+			confined, cErr := os.OpenRoot(confinedRoot)
+			if cErr != nil {
+				return result, cErr
+			}
+			defer confined.Close()
+			rel, rErr := filepath.Rel(confinedRoot, path)
+			if rErr != nil {
+				return result, rErr
+			}
+			f, err = confined.Open(rel)
+		} else {
+			f, err = os.Open(path)
+		}
 		if err != nil {
 			return result, err
 		}
@@ -393,6 +411,57 @@ func (r *piRun) executePiLocal(ctx context.Context, call agentruntime.ToolCall) 
 	case "write_file", "edit_file":
 		unlock := lockPiFilePath(path)
 		defer unlock()
+		if confinedRoot != "" {
+			confined, cErr := os.OpenRoot(confinedRoot)
+			if cErr != nil {
+				return result, cErr
+			}
+			defer confined.Close()
+			rel, rErr := filepath.Rel(confinedRoot, path)
+			if rErr != nil {
+				return result, rErr
+			}
+			mode := os.FileMode(0o600)
+			if st, sErr := confined.Stat(rel); sErr == nil {
+				if !st.Mode().IsRegular() {
+					return result, fmt.Errorf("not a regular file")
+				}
+				mode = st.Mode().Perm()
+			}
+			var content string
+			if call.Name == "edit_file" {
+				rawBytes, readErr := confined.ReadFile(rel)
+				if readErr != nil {
+					return result, readErr
+				}
+				updated, summary, editErr := applyPiFileEditsBytes(path, rawBytes, call.Arguments)
+				if editErr != nil {
+					return result, editErr
+				}
+				content = updated
+				result.Content = summary
+			} else {
+				content = arg("content")
+				if dir := filepath.Dir(rel); dir != "." && dir != "" {
+					if mErr := confined.MkdirAll(dir, 0o755); mErr != nil {
+						return result, mErr
+					}
+				}
+			}
+			wf, wErr := confined.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+			if wErr != nil {
+				return result, wErr
+			}
+			_, wErr = wf.WriteString(content)
+			_ = wf.Close()
+			if wErr != nil {
+				return result, wErr
+			}
+			if call.Name == "write_file" {
+				result.Content = "Updated " + path
+			}
+			break
+		}
 		mode := os.FileMode(0o600)
 		if st, err := os.Stat(path); err == nil {
 			if !st.Mode().IsRegular() {
@@ -421,7 +490,22 @@ func (r *piRun) executePiLocal(ctx context.Context, call agentruntime.ToolCall) 
 			result.Content = "Updated " + path
 		}
 	case "ls":
-		entries, err := os.ReadDir(path)
+		var entries []os.DirEntry
+		var err error
+		if confinedRoot != "" {
+			confined, cErr := os.OpenRoot(confinedRoot)
+			if cErr != nil {
+				return result, cErr
+			}
+			defer confined.Close()
+			rel, rErr := filepath.Rel(confinedRoot, path)
+			if rErr != nil {
+				return result, rErr
+			}
+			entries, err = fs.ReadDir(confined.FS(), rel)
+		} else {
+			entries, err = os.ReadDir(path)
+		}
 		if err != nil {
 			return result, err
 		}
@@ -644,6 +728,11 @@ func applyPiFileEdits(path string, args map[string]any) (string, string, error) 
 	if err != nil {
 		return "", "", err
 	}
+	return applyPiFileEditsBytes(path, b, args)
+}
+
+func applyPiFileEditsBytes(path string, b []byte, args map[string]any) (string, string, error) {
+	var err error
 	orig := string(b)
 	crlf := strings.Contains(orig, "\r\n")
 	norm := strings.ReplaceAll(orig, "\r\n", "\n")

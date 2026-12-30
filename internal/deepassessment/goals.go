@@ -62,36 +62,99 @@ func isProceduralNonGoal(text string) bool {
 	return false
 }
 
-// SaveGoals stores decomposed verifiable goals for a task and bumps its change version.
-// It never alters Task.Criteria.
+var goalEchoTrimRe = regexp.MustCompile(`[\s\p{P}\p{S}]+`)
+
+func normalizeGoalComparisonKey(s string) string {
+	return goalEchoTrimRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "")
+}
+
+func isVerbatimObjectiveEcho(goalText, rawObjective string) bool {
+	objNorm := normalizeGoalComparisonKey(rawObjective)
+	goalNorm := normalizeGoalComparisonKey(goalText)
+	if objNorm == "" || goalNorm == "" || objNorm != goalNorm {
+		return false
+	}
+	// Multi-clause or lengthy task descriptions must be broken into concrete verifiable sub-goals
+	// rather than echoed verbatim as a sub-goal.
+	if utf8.RuneCountInString(strings.TrimSpace(rawObjective)) >= 28 ||
+		strings.ContainsAny(rawObjective, "\n；;。！？!?") {
+		return true
+	}
+	return false
+}
+
+// SaveGoals stores decomposed verifiable goals for a task and bumps its change version
+// when the effective goal set changes. Duplicate goal texts are deduplicated idempotently,
+// and verbatim echoes of a multi-clause/long task objective are rejected. It never alters Task.Criteria.
 func (s *Store) SaveGoals(taskID string, goals []AssessmentGoal) error {
 	if len(goals) == 0 || len(goals) > maxAssessmentGoals {
 		return fmt.Errorf("goals must contain 1 to %d items", maxAssessmentGoals)
 	}
+	rawObjective := ""
+	if existingTask, err := s.Get(taskID); err == nil && existingTask != nil {
+		rawObjective = existingTask.Objective
+	}
 	normalized := make([]AssessmentGoal, 0, len(goals))
-	seen := map[string]bool{}
+	seenID := map[string]bool{}
+	seenTextKey := map[string]int{}
 	for i, g := range goals {
-		id := strings.TrimSpace(g.ID)
-		if id == "" {
-			id = fmt.Sprintf("g%d", i+1)
-		}
-		if len(id) > 64 || strings.ContainsAny(id, " \t\r\n/\\") || seen[id] {
-			return fmt.Errorf("invalid or duplicate goal_id: %s", id)
-		}
-		seen[id] = true
 		text := strings.Join(strings.Fields(promptguard.Neutralize(g.Text)), " ")
 		if text == "" || utf8.RuneCountInString(text) > 2000 {
-			return fmt.Errorf("goal %s text is required (max 2000 characters)", id)
+			return fmt.Errorf("goal %d text is required (max 2000 characters)", i+1)
 		}
 		if isProceduralNonGoal(text) {
-			return fmt.Errorf("goal %s describes a reconnaissance step rather than a verifiable deliverable", id)
+			return fmt.Errorf("goal %q describes a reconnaissance step rather than a verifiable deliverable", Clip(text, 80))
+		}
+		if isVerbatimObjectiveEcho(text, rawObjective) {
+			return fmt.Errorf("goal %q echoes the overall task objective verbatim; decompose into concrete verifiable sub-goals", Clip(text, 80))
 		}
 		risk := strings.Join(strings.Fields(promptguard.Neutralize(g.RiskClass)), " ")
 		if utf8.RuneCountInString(risk) > 128 {
-			return fmt.Errorf("goal %s risk_class exceeds 128 characters", id)
+			return fmt.Errorf("goal risk_class exceeds 128 characters")
+		}
+		textKey := normalizeGoalComparisonKey(text)
+		if textKey != "" {
+			if prevIdx, dup := seenTextKey[textKey]; dup {
+				// Idempotent deduplication: keep the first entry and merge missing risk_class if provided.
+				if normalized[prevIdx].RiskClass == "" && risk != "" {
+					normalized[prevIdx].RiskClass = risk
+				}
+				continue
+			}
+		}
+		id := strings.TrimSpace(g.ID)
+		if id == "" {
+			id = fmt.Sprintf("g%d", len(normalized)+1)
+		}
+		if len(id) > 64 || strings.ContainsAny(id, " \t\r\n/\\") || seenID[id] {
+			return fmt.Errorf("invalid or duplicate goal_id: %s", id)
+		}
+		seenID[id] = true
+		if textKey != "" {
+			seenTextKey[textKey] = len(normalized)
 		}
 		normalized = append(normalized, AssessmentGoal{ID: id, Text: text, RiskClass: risk})
 	}
+	if len(normalized) == 0 {
+		return fmt.Errorf("goals must contain at least 1 valid item")
+	}
+
+	// Idempotency check: if stored goals already match byte-for-byte, return nil without bumping ChangeVersion.
+	if currentCov, covErr := s.Coverage(taskID); covErr == nil && len(currentCov.Goals) == len(normalized) {
+		same := true
+		for i := range normalized {
+			if currentCov.Goals[i].ID != normalized[i].ID ||
+				currentCov.Goals[i].Text != normalized[i].Text ||
+				currentCov.Goals[i].RiskClass != normalized[i].RiskClass {
+				same = false
+				break
+			}
+		}
+		if same {
+			return nil
+		}
+	}
+
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err

@@ -157,7 +157,26 @@ func (h *AgentHandler) DeepAssessmentOptions(c *gin.Context) {
 			projects = append(projects, gin.H{"id": p.ID, "name": p.Name, "default_agent_profile": p.DefaultAgentProfile})
 		}
 	}
-	c.JSON(200, gin.H{"models": models, "roles": roles, "projects": projects, "agent_profiles": agentProfiles})
+	sourceAssessments := []gin.H{}
+	if h.deepAssessments != nil && h.deepAssessments.Store != nil && security.SessionHasPermission(c, "assessments:read") {
+		if tasks, lErr := h.deepAssessments.Store.List(session.UserID, session.ScopeFor("assessments:read"), "", "", 100, 0, false); lErr == nil {
+			for _, item := range tasks {
+				sourceAssessments = append(sourceAssessments, gin.H{
+					"id":         item.ID,
+					"name":       item.Name,
+					"project_id": item.ProjectID,
+					"status":     item.Status,
+				})
+			}
+		}
+	}
+	c.JSON(200, gin.H{
+		"models":             models,
+		"roles":              roles,
+		"projects":           projects,
+		"agent_profiles":     agentProfiles,
+		"source_assessments": sourceAssessments,
+	})
 }
 
 func (h *AgentHandler) resolveAndPinPlaybookSnapshot(profileID, projectID string) (string, *config.PinnedPlaybookSnapshot, error) {
@@ -190,28 +209,29 @@ func (h *AgentHandler) resolveAndPinPlaybookSnapshot(profileID, projectID string
 
 func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 	var req struct {
-		Name               string              `json:"name"`
-		Objective          string              `json:"objective"`
-		Scope              string              `json:"scope"`
-		Criteria           string              `json:"criteria"`
-		ProjectID          string              `json:"project_id"`
-		CollectionID       string              `json:"collection_id"`
-		Role               string              `json:"role"`
-		Model              string              `json:"model"`
-		ModelProfile       string              `json:"model_profile"`
-		AgentProfile       string              `json:"agent_profile"`
-		Language           string              `json:"language"`
-		FallbackModels     []string            `json:"fallback_models"`
-		HITLPolicy         string              `json:"hitl_policy"`
-		NoiseProfile       string              `json:"noise_profile"`
-		CapabilityPolicy   string              `json:"capability_policy"`
-		NoYieldMinutes     int                 `json:"no_yield_minutes"`
-		NoYieldMinSeverity string              `json:"no_yield_min_severity"`
-		ProxyMode          string              `json:"proxy_mode"`
-		ProxyPolicy        *config.ProxyConfig `json:"proxy_policy"`
-		DecomposeGoals     *bool               `json:"decompose_goals"`
-		Concurrency        int                 `json:"concurrency"`
-		AutoResume         *bool               `json:"auto_resume"`
+		Name                string              `json:"name"`
+		Objective           string              `json:"objective"`
+		Scope               string              `json:"scope"`
+		Criteria            string              `json:"criteria"`
+		ProjectID           string              `json:"project_id"`
+		CollectionID        string              `json:"collection_id"`
+		SourceAssessmentIDs []string            `json:"source_assessment_ids"`
+		Role                string              `json:"role"`
+		Model               string              `json:"model"`
+		ModelProfile        string              `json:"model_profile"`
+		AgentProfile        string              `json:"agent_profile"`
+		Language            string              `json:"language"`
+		FallbackModels      []string            `json:"fallback_models"`
+		HITLPolicy          string              `json:"hitl_policy"`
+		NoiseProfile        string              `json:"noise_profile"`
+		CapabilityPolicy    string              `json:"capability_policy"`
+		NoYieldMinutes      int                 `json:"no_yield_minutes"`
+		NoYieldMinSeverity  string              `json:"no_yield_min_severity"`
+		ProxyMode           string              `json:"proxy_mode"`
+		ProxyPolicy         *config.ProxyConfig `json:"proxy_policy"`
+		DecomposeGoals      *bool               `json:"decompose_goals"`
+		Concurrency         int                 `json:"concurrency"`
+		AutoResume          *bool               `json:"auto_resume"`
 	}
 	if !deepAssessmentBody(c, &req) {
 		return
@@ -254,6 +274,10 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 		}
 	}
 	req.CollectionID = strings.TrimSpace(req.CollectionID)
+	if err := h.validateSourceAssessmentAccess(session.UserID, session.ScopeFor("assessments:read"), security.SessionHasPermission(c, "assessments:read"), "", req.ProjectID, req.SourceAssessmentIDs); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
 	if err := h.validateAssessmentAssetScope(assessmentActorFromSession(session), req.ProjectID, req.CollectionID); err != nil {
 		deepAssessmentError(c, err)
 		return
@@ -304,6 +328,7 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 		Criteria:            strings.TrimSpace(req.Criteria),
 		ProjectID:           req.ProjectID,
 		CollectionID:        strings.TrimSpace(req.CollectionID),
+		SourceAssessmentIDs: deepassessment.NormalizeSourceAssessmentIDs("", req.SourceAssessmentIDs),
 		Role:                req.Role,
 		Model:               req.Model,
 		ModelProfile:        strings.ToLower(strings.TrimSpace(req.ModelProfile)),
@@ -533,29 +558,30 @@ func (h *AgentHandler) DeleteDeepAssessment(c *gin.Context) {
 
 func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 	var req struct {
-		Revision           *int64               `json:"revision"`
-		CleanupConfirmed   bool                 `json:"cleanup_confirmed"`
-		Message            string               `json:"message"`
-		StepID             string               `json:"step_id"`
-		Reconciled         bool                 `json:"reconciled"`
-		Priority           int                  `json:"priority"`
-		AppendObjective    string               `json:"append_objective"`
-		AppendCriteria     string               `json:"append_criteria"`
-		AutoStart          *bool                `json:"auto_start"`
-		NewStep            *deepassessment.Step `json:"new_step"`
-		Concurrency        *int                 `json:"concurrency"`
-		Model              *string              `json:"model"`
-		ModelProfile       *string              `json:"model_profile"`
-		AgentProfile       *string              `json:"agent_profile"`
-		RefreshProfile     bool                 `json:"refresh_profile"`
-		Language           *string              `json:"language"`
-		FallbackModels     *[]string            `json:"fallback_models"`
-		NoiseProfile       *string              `json:"noise_profile"`
-		CapabilityPolicy   *string              `json:"capability_policy"`
-		NoYieldMinutes     *int                 `json:"no_yield_minutes"`
-		NoYieldMinSeverity *string              `json:"no_yield_min_severity"`
-		ProxyMode          *string              `json:"proxy_mode"`
-		ProxyPolicy        *config.ProxyConfig  `json:"proxy_policy"`
+		Revision            *int64               `json:"revision"`
+		CleanupConfirmed    bool                 `json:"cleanup_confirmed"`
+		Message             string               `json:"message"`
+		StepID              string               `json:"step_id"`
+		Reconciled          bool                 `json:"reconciled"`
+		Priority            int                  `json:"priority"`
+		AppendObjective     string               `json:"append_objective"`
+		AppendCriteria      string               `json:"append_criteria"`
+		AutoStart           *bool                `json:"auto_start"`
+		NewStep             *deepassessment.Step `json:"new_step"`
+		Concurrency         *int                 `json:"concurrency"`
+		Model               *string              `json:"model"`
+		ModelProfile        *string              `json:"model_profile"`
+		AgentProfile        *string              `json:"agent_profile"`
+		RefreshProfile      bool                 `json:"refresh_profile"`
+		Language            *string              `json:"language"`
+		FallbackModels      *[]string            `json:"fallback_models"`
+		NoiseProfile        *string              `json:"noise_profile"`
+		CapabilityPolicy    *string              `json:"capability_policy"`
+		NoYieldMinutes      *int                 `json:"no_yield_minutes"`
+		NoYieldMinSeverity  *string              `json:"no_yield_min_severity"`
+		ProxyMode           *string              `json:"proxy_mode"`
+		ProxyPolicy         *config.ProxyConfig  `json:"proxy_policy"`
+		SourceAssessmentIDs *[]string            `json:"source_assessment_ids"`
 	}
 	if !deepAssessmentBody(c, &req) {
 		return
@@ -711,15 +737,27 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 				clearPin = true
 			}
 		}
+		if req.SourceAssessmentIDs != nil {
+			if vErr := h.validateSourceAssessmentAccess(session.UserID, session.ScopeFor("assessments:read"), security.SessionHasPermission(c, "assessments:read"), id, t.ProjectID, *req.SourceAssessmentIDs); vErr != nil {
+				c.JSON(http.StatusForbidden, gin.H{"error": vErr.Error()})
+				return
+			}
+		}
+		var reopenSrcIDs []string
+		if req.SourceAssessmentIDs != nil {
+			reopenSrcIDs = *req.SourceAssessmentIDs
+		}
 		err = h.deepAssessments.ReopenTask(id, session.UserID, *req.Revision, deepassessment.ReopenInput{
-			AppendObjective: req.AppendObjective,
-			AppendCriteria:  req.AppendCriteria,
-			Guidance:        req.Message,
-			NewStep:         req.NewStep,
-			AutoStart:       autoStart,
-			AgentProfile:    req.AgentProfile,
-			PinnedProfile:   newPinned,
-			ClearPin:        clearPin,
+			AppendObjective:        req.AppendObjective,
+			AppendCriteria:         req.AppendCriteria,
+			Guidance:               req.Message,
+			NewStep:                req.NewStep,
+			AutoStart:              autoStart,
+			AgentProfile:           req.AgentProfile,
+			PinnedProfile:          newPinned,
+			ClearPin:               clearPin,
+			HasSourceAssessmentIDs: req.SourceAssessmentIDs != nil,
+			SourceAssessmentIDs:    reopenSrcIDs,
 		})
 	case "runtime-config":
 		if req.Model != nil && strings.TrimSpace(*req.Model) != "" {
@@ -745,6 +783,14 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		if req.FallbackModels != nil {
 			upd.HasFallbackModels = true
 			upd.FallbackModels = *req.FallbackModels
+		}
+		if req.SourceAssessmentIDs != nil {
+			if vErr := h.validateSourceAssessmentAccess(session.UserID, session.ScopeFor("assessments:read"), security.SessionHasPermission(c, "assessments:read"), id, t.ProjectID, *req.SourceAssessmentIDs); vErr != nil {
+				c.JSON(http.StatusForbidden, gin.H{"error": vErr.Error()})
+				return
+			}
+			upd.HasSourceAssessmentIDs = true
+			upd.SourceAssessmentIDs = *req.SourceAssessmentIDs
 		}
 		err = h.deepAssessments.UpdateRuntimeConfig(id, *req.Revision, upd)
 	case "pause", "cancel":

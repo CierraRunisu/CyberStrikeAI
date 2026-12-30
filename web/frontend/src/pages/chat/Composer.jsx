@@ -45,7 +45,9 @@ export default function Composer({
     onRemoveAttachment,
     uploading,
     archived = false,
-    onRestore
+    onRestore,
+    canAskSideQuestion = false,
+    onSendSideQuestion
 }) {
     const t = useT();
     const navigate = useNavigate();
@@ -197,10 +199,16 @@ export default function Composer({
         ? reasoningSummary(t, 'default', '')
         : reasoningSummary(t, model.mode, model.effort);
 
+    const isBtwDraft = Boolean(canAskSideQuestion && onSendSideQuestion && /^\s*\/btw(?:\s|$)/i.test(value || ''));
+
     const handleKeyDown = event => {
         if (event.key !== 'Enter' || event.shiftKey) return;
         if (event.nativeEvent?.isComposing) return;
         event.preventDefault();
+        if (isBtwDraft) {
+            onSendSideQuestion(value);
+            return;
+        }
         if (busy || blocked || roleDisabled || uploadingCount > 0) return;
         onSend();
     };
@@ -395,6 +403,17 @@ export default function Composer({
                                     <IconChevronDown size="small" />
                                 </Button>
                             </Popover>
+                            {isBtwDraft && (
+                                <Tooltip content={t('sideQuestion.composerHint')}>
+                                    <Button
+                                        theme="solid"
+                                        type="primary"
+                                        onClick={() => onSendSideQuestion(value)}
+                                    >
+                                        /btw
+                                    </Button>
+                                </Tooltip>
+                            )}
                             {sending ? (
                                 <Button
                                     type="danger"

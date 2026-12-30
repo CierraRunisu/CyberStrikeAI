@@ -76,6 +76,9 @@ func sessionHasRoutePermission(c *gin.Context, method, fullPath string) (string,
 }
 
 func permissionAlternativesForRequest(method, path string) []string {
+	if strings.HasPrefix(path, "/side-questions/") {
+		return []string{"chat:read", "assessments:read"}
+	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil
 	}
@@ -136,12 +139,18 @@ func permissionForRequest(method, fullPath string) string {
 		return "hitl:write"
 	case path == "/deep-assessments/:id/question" && method == http.MethodPost:
 		return "assessments:read"
+	case path == "/deep-assessments/:id/side-questions" || path == "/deep-assessments/:id/steps/:stepId/side-questions":
+		return "assessments:read"
 	case strings.HasPrefix(path, "/deep-assessments"):
 		return crudPermission(method, "assessments")
 	case strings.HasPrefix(path, "/agent-loop"), strings.HasPrefix(path, "/batch-tasks"):
 		return crudPermission(method, "tasks")
 	case path == "/usage/tokens":
 		return "dashboard:read"
+	case path == "/conversations/:id/side-questions":
+		return "chat:read"
+	case strings.HasPrefix(path, "/side-questions/"):
+		return "chat:read"
 	case strings.HasPrefix(path, "/conversations"), strings.HasPrefix(path, "/messages"), strings.HasPrefix(path, "/process-details"):
 		return crudPermission(method, "chat")
 	case strings.HasPrefix(path, "/monitor"):
@@ -170,6 +179,11 @@ func permissionForRequest(method, fullPath string) string {
 		return crudPermission(method, "audit")
 	case path == "/mcp":
 		return "mcp:execute"
+	case strings.HasPrefix(path, "/mcp-tokens"):
+		if method == http.MethodGet || method == http.MethodHead {
+			return "mcp:read"
+		}
+		return "mcp:write"
 	case strings.HasPrefix(path, "/external-mcp"):
 		if method == http.MethodGet || method == http.MethodHead {
 			return "mcp:read"
@@ -346,7 +360,7 @@ func isMutationMethod(method string) bool {
 }
 
 func isProcessGlobalMutationPath(path string) bool {
-	if strings.HasPrefix(path, "/config/operations") || strings.HasPrefix(path, "/config/backup") {
+	if strings.HasPrefix(path, "/config/operations") || strings.HasPrefix(path, "/config/backup") || strings.HasPrefix(path, "/config/compliance") {
 		return true
 	}
 	if strings.HasPrefix(path, "/system/update") {

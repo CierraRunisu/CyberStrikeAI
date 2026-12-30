@@ -475,9 +475,11 @@ func (r *deepAssessmentRuntime) Plan(ctx context.Context, t *deepassessment.Task
 	var p deepassessment.Proposal
 	err := r.generate(ctx, t, `你是深度测评的规划器。本轮是全新的 Pi 会话，决策只依赖持久态势、队列、事实和原始回执，不依赖前一轮对话。只规划，不执行探测。
 步骤就是意图：一句话的开放方向，大于命令、小于整个任务。若目标在预取的 linked_asset_preview 或 assessment_assets 中已有资产记录，将其资产 UUID 填入 asset_ids；若目标已在用户要求中给出但暂无资产记录，直接按目标地址规划意图并将 asset_ids 填为 []（切勿填入域名/URL，也切勿因暂无资产记录而提交空步骤）。来源事实填 source_ids；priority 为 1–1000，数字越小越优先，默认 100。方向先入队，执行并行数不会限制保存的方向总量。用户手动暂停的意图（user_paused=true 或 paused/pausing）只能由用户继续；不得退休、重命名或复制方向绕过暂停，其他可行意图照常推进。每条意图的 guidance 只约束该意图。
+若预取态势中包含 inherited_source_assessments（关联源测评只读上下文），请直接复用已验证的事实、历史发现及冷摘要（可用 assessment_graph/assessment_node 传入 source_assessment_id 只读深查），避免对已知资产与基础指纹做重复侦察。
+对照 pending_intents 与 blocked_or_failed_intents 中的 exhausted_reason / exhausted_hint 诊断上一段退出的真实原因：wall_clock_segment 或 max_turns 代表预算耗尽已落库阶段事实（应收窄后续粒度而非当作失败放弃），model_or_transport_error 代表传输异常（核对 trace 后可重派），scope_or_guard_blocked 代表越界或安全规则拦截（严禁原样重发）。
 资产范围与资产库是同一批记录。已关联项目或声明的目标地址会自动进入 linked_asset_preview 和攻击面图；直接使用这些资产 UUID，不要要求用户再手工添加。任务中新发现的同范围服务和端点会写回资产库，下一轮预取就能用。补充限制和项目排除名单里的地址不会自动加入。
 先用 assessment_intents 检查未执行及在跑方向，禁止换措辞重复派发。查看 observed/inferred 事实及真实回执；对照预取的 acceptance_items（或调用 assessment_acceptance）检查仍处于 missing 的验收项，优先规划能获取真实回执证据的验证方向。失败状态、负面推断、版本号不能自动证明方向封死。reported 漏洞需派另一条独立意图实际复现并提交 assessment_review_finding，不能只读报告自证。发现高价值入口应深入，覆盖统计用于验收而非浅测刷数。
-只在有材料性新事实、资产或不同验证机理时重新探索旧方向；已有步骤在跑或已完成且确实没有新方向时才提交空增量等待，禁止为保持运行编造方向。首次规划（当前尚无任何步骤）且目标明确时，必须至少生成 1 条可执行测试意图。强依赖方向保留在队列中等前置完成。
+只在有材料性新事实、资产或不同验证机理时重新探索旧方向；已有步骤在跑或已完成且确实没有新方向时才提交空增量等待，禁止为保持运行编造方向。首次规划（当前尚无任何步骤）且目标明确时，种子意图必须聚焦于「第一步侦察、入口测绘或既有源事实核验」，严禁把整个宏大总目标原样塞进单条意图。强依赖方向保留在队列中等前置完成。
 每次只增加 0 到 8 个具体、有边界的步骤（单次增量，不限制累计数量）。参考探索图与 Pi 历史摘要，先展开相关历史、核对原证据；source_ids 可引用启发本步骤的图节点 ID，留下复用链路。保留一条清楚的长期路线，按依赖逐步推进。可并行的步骤没有依赖；需要前一步结果的步骤必须 depends_on。每一步由完整 Pi Agent 执行，不要拆成单条命令。
 禁止仅修改标题后重复原步骤。对失败路径提出不同方案；不能让一个受阻方向遮蔽其他可行方向。只退休已失效的未执行或失败步骤，不能退休运行中或完成步骤。保留失败原因。对中断且效果不明的步骤不要自动重放。
 注意调度器的两条硬门禁：(1) pending 步骤仅在 depends_on 全部严格为 completed 时才会变为 ready=true 被派发（即使前置步骤在落入 blocked/failed 前已落库 fact，只要步骤状态不是 completed，下游就处于依赖死锁，绝不会自动执行）；若前置所需事实已具备或已改由新步骤提供，必须在 submit_plan 中用 rebind（[{"id":"待执行步骤ID","depends_on":["已完成或替代前置ID"]}]）原地更新该 pending 步骤的 depends_on，无需重发重复意图。(2) 调度器仅在全部步骤均为 completed 或 retired 时才进入独立验收；对已闭合、已由其他事实覆盖或决定放弃的 blocked/failed 步骤，必须放入 retire（若下游仍依赖它，同步用 rebind 解绑或一并 retire 下游），否则任务会挂起在「等待新进展」。
@@ -841,11 +843,26 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 			step.Guidance = current.Guidance
 		}
 	}
+	const workerSegmentSeconds = 900
+	stepRunStart := time.Now()
+	defer func() {
+		out.LastSegmentDurationSec = max(1, int64(time.Since(stepRunStart).Seconds()))
+	}()
+	maxStepTurns := cfg.Agent.MaxIterations
+	if maxStepTurns <= 0 {
+		maxStepTurns = 30
+	}
 	scopeContract := t.EffectiveScope()
 	if scopeContract == "" {
 		scopeContract = "none"
 	}
-	contract := fmt.Sprintf("Assessment mandate (authoritative user task):\nGoal: %s\nSupplementary restrictions/exclusions: %s\nAcceptance: %s\nThis step [%s]: %s\n%s", t.Objective, scopeContract, t.Criteria, step.ID, step.Title, step.Instruction)
+	budgetNotice := fmt.Sprintf("\n[Segment Wall-Clock & Turn Budget]\n- Current segment wall-clock budget: %ds (%dm); max turns: %d (attempt #%d).\n- Pace external commands accordingly (avoid starting uncalibrated multi-hour scans near segment timeout; use targeted wordlists/ports and persist intermediate discoveries immediately via assessment_fact / assessment_checkpoint).",
+		workerSegmentSeconds, workerSegmentSeconds/60, maxStepTurns, step.Attempts+1)
+	if step.ExhaustedReason != "" {
+		budgetNotice += fmt.Sprintf("\n- Previous segment ended with reason=%s (%s); continue from recorded receipts without repeating completed probes.",
+			step.ExhaustedReason, deepassessment.ExhaustedReasonHint(step.ExhaustedReason))
+	}
+	contract := fmt.Sprintf("Assessment mandate (authoritative user task):\nGoal: %s\nSupplementary restrictions/exclusions: %s\nAcceptance: %s\nThis step [%s]: %s\n%s%s", t.Objective, scopeContract, t.Criteria, step.ID, step.Title, step.Instruction, budgetNotice)
 	for _, note := range step.Guidance[max(0, len(step.Guidance)-12):] {
 		contract += "\nUser direction for this intent: " + note
 	}
@@ -1238,6 +1255,11 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 	out.Progress = fmt.Sprint(count)
 	if res != nil && res.Status == "yielded" {
 		out.Status = "yielded"
+		if segmentWrappingUp.Load() {
+			out.ExhaustedReason = deepassessment.ExhaustedWallClockSegment
+		} else {
+			out.ExhaustedReason = deepassessment.ExhaustedMaxTurns
+		}
 		current, _ := store.Get(t.ID)
 		if current != nil && current.Step(step.ID) != nil {
 			out.Summary = current.Step(step.ID).Summary
@@ -1262,6 +1284,11 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 	}
 	if out.Status == "continue" {
 		out.Status = "yielded"
+		if segmentWrappingUp.Load() {
+			out.ExhaustedReason = deepassessment.ExhaustedWallClockSegment
+		} else {
+			out.ExhaustedReason = deepassessment.ExhaustedWorkerContinue
+		}
 		finishStatus = "completed"
 		if err = h.db.UpdateAssistantMessageFinalize(assistant.ID, out.Summary, res.MCPExecutionIDs, ""); err != nil {
 			return out, err

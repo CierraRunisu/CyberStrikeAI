@@ -162,6 +162,7 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                 scope: String(values.scope || '').trim(),
                 criteria: String(values.criteria || '').trim(),
                 project_id: values.project_id || '',
+                source_assessment_ids: Array.isArray(values.source_assessment_ids) ? values.source_assessment_ids : [],
                 agent_profile: values.agent_profile || '',
                 role: values.role || '',
                 model: values.model || '',
@@ -199,6 +200,11 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
     const models = modelChannelOptions((options?.models || []).map(item => [item.id, item]));
     const roles = assessmentRoleOptions(options?.roles, t);
     const projects = (options?.projects || []).map(project => ({ value: project.id, label: project.name || project.id }));
+    const sourceAssessmentOptions = (Array.isArray(options?.source_assessments) ? options.source_assessments : [])
+        .map(item => ({
+            value: item.id,
+            label: `${item.name || item.id} (${String(item.id || '').slice(0, 8)})`
+        }));
     const playbooks = (Array.isArray(options?.agent_profiles) ? options.agent_profiles : [])
         .map(item => ({ value: item.id, label: item.name ? `${item.name} (${item.id})` : item.id }));
 
@@ -332,6 +338,17 @@ export default function CreateAssessmentDrawer({ visible, initialProjectId = '',
                             )}
                         </div>
                         {projectId && <ProjectAssetScope key={projectId} projectId={projectId} />}
+                        {sourceAssessmentOptions.length > 0 && (
+                            <Form.Select
+                                field="source_assessment_ids"
+                                label={t('deepAssessments.sourceAssessments.label')}
+                                multiple
+                                filter
+                                optionList={sourceAssessmentOptions}
+                                placeholder={t('deepAssessments.sourceAssessments.placeholder')}
+                                style={{ width: '100%' }}
+                            />
+                        )}
                         <Form.InputNumber
                             field="concurrency"
                             label={t('deepAssessments.concurrency', null, '并行步骤（1–16）')}
