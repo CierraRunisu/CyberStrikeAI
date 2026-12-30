@@ -97,18 +97,6 @@ const (
 	TaskTypePersist      TaskType = "persist"
 )
 
-// AllTaskTypes 全部 task_type，便于工具 schema 列出 enum
-func AllTaskTypes() []TaskType {
-	return []TaskType{
-		TaskTypeExec, TaskTypeShell,
-		TaskTypePwd, TaskTypeCd, TaskTypeLs, TaskTypePs, TaskTypeKillProc,
-		TaskTypeUpload, TaskTypeDownload, TaskTypeScreenshot,
-		TaskTypeSleep, TaskTypeExit, TaskTypeSelfDelete,
-		TaskTypePortFwd, TaskTypeSocksStart, TaskTypeSocksStop, TaskTypeLoadAssembly,
-		TaskTypePersist,
-	}
-}
-
 // IsDangerousTaskType 标记需要 HITL 二次确认的任务类型；
 // 与 internal/handler/hitl.go 现有的 tool_whitelist 概念呼应：白名单外 → 走审批。
 func IsDangerousTaskType(t TaskType) bool {

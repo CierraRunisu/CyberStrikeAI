@@ -200,13 +200,3 @@ func mimeFromImageFormat(format string) string {
 		return ""
 	}
 }
-
-// DecodeImageConfig 用于测试：确认文件可被解码。
-func DecodeImageConfig(path string) (image.Config, string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return image.Config{}, "", err
-	}
-	defer f.Close()
-	return image.DecodeConfig(f)
-}

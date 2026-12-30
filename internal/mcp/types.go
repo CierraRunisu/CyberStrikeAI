@@ -164,9 +164,6 @@ type ServerInfo struct {
 	Version string `json:"version"`
 }
 
-// ListToolsRequest 列出工具请求
-type ListToolsRequest struct{}
-
 // ListToolsResponse 列出工具响应
 type ListToolsResponse struct {
 	Tools []Tool `json:"tools"`

@@ -23,14 +23,6 @@ type DocumentReranker interface {
 	Rerank(ctx context.Context, query string, docs []*Document) ([]*Document, error)
 }
 
-// NopDocumentReranker 占位实现，便于测试或未启用重排时显式注入。
-type NopDocumentReranker struct{}
-
-// Rerank implements [DocumentReranker] as no-op.
-func (NopDocumentReranker) Rerank(_ context.Context, _ string, docs []*Document) ([]*Document, error) {
-	return docs, nil
-}
-
 var tiktokenEncMu sync.Mutex
 var tiktokenEncCache = map[string]*tiktoken.Tiktoken{}
 

@@ -8,7 +8,7 @@ export function cleanXmlText(value) {
     return String(value ?? '').replace(ILLEGAL_XML_CHARS, '');
 }
 
-export function escapeXml(value) {
+function escapeXml(value) {
     return cleanXmlText(value)
         .replaceAll('&', '&amp;')
         .replaceAll('<', '&lt;')
@@ -83,13 +83,13 @@ function toneColor(tone, active, dark) {
     return dark ? '#6f829e' : '#647792';
 }
 
-export function isDarkTheme() {
+function isDarkTheme() {
     if (typeof document === 'undefined') return false;
     return document.documentElement.getAttribute('data-theme') === 'dark'
         || document.body?.getAttribute('theme-mode') === 'dark';
 }
 
-export function sanitizeFilename(name, fallback = 'relationship-graph') {
+function sanitizeFilename(name, fallback = 'relationship-graph') {
     const cleaned = cleanXmlText(name)
         .trim()
         .replace(/[<>:"/\\|?*]+/g, '-')

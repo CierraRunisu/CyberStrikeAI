@@ -4,7 +4,7 @@
  */
 import { translate } from './messages.js';
 
-export const AUTH_STORAGE_KEY = 'cyberstrike-auth';
+const AUTH_STORAGE_KEY = 'cyberstrike-auth';
 
 export function readStoredAuth() {
     try {

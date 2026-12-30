@@ -34,7 +34,7 @@ export function newRuleId() {
     return `rule-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function byteLength(text) {
+function byteLength(text) {
     return new TextEncoder().encode(String(text || '')).length;
 }
 

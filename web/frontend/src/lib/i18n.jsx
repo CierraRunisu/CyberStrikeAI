@@ -16,7 +16,7 @@ const DEFAULT_LANG = 'zh-CN';
 const RESOURCE_PREFIX = '/static/i18n';
 const cache = new Map();
 
-export function detectLanguage() {
+function detectLanguage() {
     try {
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored && LANGUAGES.some(item => item.id === stored)) return stored;

@@ -11,7 +11,7 @@ export function useAgentProfiles() {
     return { profiles, ready: Boolean(resource.data), loading: resource.loading, enabled };
 }
 
-export function agentProfileModeLabel(mode, t) {
+function agentProfileModeLabel(mode, t) {
     switch (mode) {
         case 'plan_execute': return t('chat.agentModePlanExecuteLabel', null, 'Plan-Execute');
         case 'supervisor': return t('agentProfiles.modeSupervisor', null, 'Supervisor');

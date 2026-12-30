@@ -1026,16 +1026,6 @@ type CallsTimelineBucket struct {
 	Blocked    int
 }
 
-// truncateCallsTimelineBucket 将时间截断到趋势图桶边界（本地时区，与 handler 侧 truncateToBucket 一致）
-func truncateCallsTimelineBucket(t time.Time, dailyBuckets bool) time.Time {
-	t = t.In(time.Local)
-	if dailyBuckets {
-		y, m, d := t.Date()
-		return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-	}
-	return t.Truncate(time.Hour)
-}
-
 // LoadCallsTimeline 按时间范围加载调用趋势（since 起至今，含边界）
 func (db *DB) LoadCallsTimeline(since time.Time, dailyBuckets bool) ([]CallsTimelineBucket, error) {
 	var query string

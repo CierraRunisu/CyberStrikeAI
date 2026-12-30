@@ -10,8 +10,3 @@ import (
 func EnsureKnowledgeEmbeddingsSchema(db *sql.DB) error {
 	return database.EnsureKnowledgeSchema(db)
 }
-
-// ensureKnowledgeEmbeddingsSubIndexesColumn is retained for compatibility.
-func ensureKnowledgeEmbeddingsSubIndexesColumn(db *sql.DB) error {
-	return EnsureKnowledgeEmbeddingsSchema(db)
-}

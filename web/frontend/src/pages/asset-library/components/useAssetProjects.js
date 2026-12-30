@@ -15,7 +15,7 @@ export function useAssetProjects() {
     };
 }
 
-export async function fetchAssetProjects() {
+async function fetchAssetProjects() {
     const projects = [];
     const limit = 500;
     let total;

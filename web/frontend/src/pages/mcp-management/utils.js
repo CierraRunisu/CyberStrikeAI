@@ -1,6 +1,6 @@
 /** MCP 管理页共用展示映射。 */
 
-export const CONNECTION_STATUS = {
+const CONNECTION_STATUS = {
     connected: { color: 'green', label: '已连接' },
     connecting: { color: 'blue', label: '连接中' },
     disconnected: { color: 'amber', label: '未连接' },
@@ -31,9 +31,3 @@ export function sourceLabel(tool, t) {
     return tool.is_external ? t('mcp.originExternal', { name: tool.external_mcp || t('mcp.originUnknown') }) : t('mcp.originInternal');
 }
 
-export function parseToolListInput(text) {
-    return String(text || '')
-        .split(/[\n,;]/)
-        .map(item => item.trim())
-        .filter(Boolean);
-}

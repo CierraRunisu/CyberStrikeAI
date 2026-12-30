@@ -904,35 +904,6 @@ func finalizeApprovedHitlArguments(arguments string, argsObj map[string]interfac
 	return arguments, argsObj, nil
 }
 
-func (h *AgentHandler) handleHITLToolCall(runCtx context.Context, cancelRun context.CancelCauseFunc, conversationID, assistantMessageID string, data map[string]interface{}, sendEventFunc func(eventType, message string, data interface{})) {
-	if h.hitlManager == nil {
-		return
-	}
-	toolName, _ := data["toolName"].(string)
-	toolCallID, _ := data["toolCallId"].(string)
-	d, err := h.waitHITLApproval(runCtx, cancelRun, conversationID, assistantMessageID, toolName, toolCallID, data, sendEventFunc)
-	if err != nil || d == nil || d.Decision == "reject" {
-		return
-	}
-	rawArgs, _ := data["arguments"].(string)
-	argsObj, _ := data["argumentsObj"].(map[string]interface{})
-	updated, updatedObj, pinErr := finalizeApprovedHitlArguments(rawArgs, argsObj, data, d)
-	if pinErr != nil {
-		data["hitlRejected"] = true
-		data["hitlRejectReason"] = pinErr.Error()
-		if cancelRun != nil {
-			cancelRun(pinErr)
-		}
-		return
-	}
-	if updated != "" {
-		data["arguments"] = updated
-	}
-	if updatedObj != nil {
-		data["argumentsObj"] = updatedObj
-	}
-}
-
 func (h *AgentHandler) ListHITLPending(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if page < 1 {

@@ -48,11 +48,6 @@ func NewClient(cfg *config.OpenAIConfig, httpClient *http.Client, logger *zap.Lo
 	}
 }
 
-// UpdateConfig 动态更新OpenAI配置。
-func (c *Client) UpdateConfig(cfg *config.OpenAIConfig) {
-	c.config = cfg
-}
-
 // ChatCompletion 调用 /chat/completions 接口。
 func (c *Client) ChatCompletion(ctx context.Context, payload interface{}, out interface{}) error {
 	if c == nil {

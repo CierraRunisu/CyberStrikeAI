@@ -4,7 +4,7 @@ import { currentLanguage } from './messages.js';
 
 export const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
 
-export const SEVERITY_COLOR = {
+const SEVERITY_COLOR = {
     critical: 'red',
     high: 'orange',
     medium: 'amber',
@@ -20,7 +20,7 @@ export const SEVERITY_LABEL = {
     info: '信息'
 };
 
-export const STATUS_COLOR = {
+const STATUS_COLOR = {
     running: 'blue',
     pending: 'amber',
     queued: 'amber',
@@ -94,17 +94,6 @@ export function formatNumber(value, locale = currentLanguage()) {
     return number.toLocaleString(locale);
 }
 
-export function formatDuration(seconds) {
-    const value = Number(seconds);
-    if (!Number.isFinite(value) || value < 0) return '—';
-    if (value < 1) return `${Math.round(value * 1000)} ms`;
-    if (value < 60) return `${value.toFixed(1)} s`;
-    const minutes = Math.floor(value / 60);
-    const rest = Math.round(value % 60);
-    if (minutes < 60) return `${minutes}m ${rest}s`;
-    return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
 export function formatPercent(value, digits = 1) {
     const number = Number(value);
     if (!Number.isFinite(number)) return '—';
@@ -124,10 +113,3 @@ export function truncate(text, length = 120) {
     return value.length > length ? `${value.slice(0, length)}…` : value;
 }
 
-export function humanizeKey(key) {
-    return String(key || '')
-        .replace(/[_-]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .replace(/^\w/, match => match.toUpperCase());
-}

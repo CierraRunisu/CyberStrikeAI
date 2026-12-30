@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,49 +70,6 @@ func TestProcessScope_BackgroundSurvivesToolButEndsWithTask(t *testing.T) {
 	requireProcessGone(t, pid)
 	if _, err := StartManagedBackground(taskCtx, "sh", "sleep 300", ""); !errors.Is(err, ErrProcessScopeClosed) {
 		t.Fatalf("closed task accepted a new process: %v", err)
-	}
-}
-
-func TestProcessScope_AgentBackgroundReturnsPromptlyAndIsOwned(t *testing.T) {
-	for _, useFlag := range []bool{false, true} {
-		t.Run(fmt.Sprint(useFlag), func(t *testing.T) {
-			scope := NewProcessScope()
-			t.Cleanup(func() { _ = scope.Close() })
-			ctx := WithProcessScope(context.Background(), scope)
-			pidFile := filepath.Join(t.TempDir(), "pid")
-			command := fmt.Sprintf("echo $$ > %q; sleep 300", pidFile)
-			if !useFlag {
-				command += " &"
-			}
-			stream, err := NewStreamingShell().ExecuteStreaming(ctx, &ShellExecuteRequest{Command: command, RunInBackendGround: useFlag})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer stream.Close()
-			done := make(chan error, 1)
-			go func() {
-				for {
-					_, err := stream.Recv()
-					if err != nil {
-						done <- err
-						return
-					}
-				}
-			}()
-			select {
-			case err := <-done:
-				if !errors.Is(err, io.EOF) {
-					t.Fatal(err)
-				}
-			case <-time.After(time.Second):
-				t.Fatal("background launch waited for job completion")
-			}
-			pid := readTestPID(t, pidFile)
-			if err := scope.Close(); err != nil {
-				t.Fatal(err)
-			}
-			requireProcessGone(t, pid)
-		})
 	}
 }
 

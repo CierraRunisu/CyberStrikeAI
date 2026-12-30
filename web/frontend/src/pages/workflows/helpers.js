@@ -30,7 +30,7 @@ export const RUN_STATUS = {
     pending: { color: 'amber' }
 };
 
-export function runStatusLabel(status, t = translate) {
+function runStatusLabel(status, t = translate) {
     switch (String(status || '')) {
         case 'running': return t('tasks.statusRunning', null, '执行中');
         case 'awaiting_hitl': return t('workflows.run.statusAwaitingHitl', null, '等待审批');
@@ -58,7 +58,7 @@ export function graphTemplate(t = translate) {
     };
 }
 
-export const PACKAGE_ERROR_KEYS = {
+const PACKAGE_ERROR_KEYS = {
     WFPKG_FILE_REQUIRED: 'workflows.package.errors.fileRequired',
     WFPKG_FILE_TOO_LARGE: 'workflows.package.errors.fileTooLarge',
     WFPKG_UNSUPPORTED_FORMAT: 'workflows.package.errors.unsupportedFormat',
@@ -100,7 +100,7 @@ export function packageActionHint(action, t = translate) {
     }
 }
 
-export const CONFLICT_ACTIONS = {
+const CONFLICT_ACTIONS = {
     none: ['create'],
     identical: ['keep_existing'],
     id_conflict: ['keep_existing', 'overwrite', 'rename']
@@ -110,7 +110,7 @@ export function allowedActions(conflictState) {
     return (CONFLICT_ACTIONS[conflictState] || []).slice();
 }
 
-export function parseGraph(raw) {
+function parseGraph(raw) {
     if (!raw || !String(raw).trim()) {
         return { graph: null, error: translate('workflows.graph.empty', null, '图定义不能为空') };
     }
@@ -168,7 +168,7 @@ export function errorProp(error, fallback = translate('common.loadFailed', null,
     return { message: errText(error, fallback) };
 }
 
-export function packageErrorCode(error) {
+function packageErrorCode(error) {
     const body = error?.payload?.error;
     if (body && typeof body === 'object' && typeof body.code === 'string') return body.code;
     return '';

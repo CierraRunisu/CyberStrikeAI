@@ -23,14 +23,6 @@ func NewService(db *database.DB, cfg *config.Config, logger *zap.Logger) *Servic
 	return &Service{db: db, cfg: cfg, logger: logger}
 }
 
-// RetentionDays returns configured retention; 0 means keep forever.
-func (s *Service) RetentionDays() int {
-	if s == nil || s.cfg == nil {
-		return config.HitlConfig{}.RetentionDaysEffective()
-	}
-	return s.cfg.Hitl.RetentionDaysEffective()
-}
-
 // PurgeExpired deletes decided HITL log rows older than retention_days when configured.
 func (s *Service) PurgeExpired() {
 	if s == nil || s.db == nil || s.cfg == nil {

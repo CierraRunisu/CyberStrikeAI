@@ -1,7 +1,7 @@
 import { api, getAuthToken } from '../../lib/http';
 import { translate } from '../../lib/messages.js';
 
-export function newIdempotencyKey(prefix = 'op') {
+function newIdempotencyKey(prefix = 'op') {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return `${prefix}-${crypto.randomUUID()}`;
     }

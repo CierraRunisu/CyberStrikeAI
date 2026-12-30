@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bufio"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -241,12 +240,4 @@ func (l *lineLogger) flush() {
 	}
 	l.line = l.line[:0]
 	l.full = false
-}
-
-func scanOutput(stream io.Reader, logger *lineLogger) {
-	reader := bufio.NewReaderSize(stream, 8192)
-	_, _ = io.Copy(logger, reader)
-	logger.mu.Lock()
-	defer logger.mu.Unlock()
-	logger.flush()
 }

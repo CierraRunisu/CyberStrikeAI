@@ -86,12 +86,6 @@ func readHITLDecisionFromDB(db *database.DB, runID string) (HITLDecision, bool, 
 	}
 }
 
-func waitWorkflowHITLDecision(ctx context.Context, db *database.DB, runID string) (HITLDecision, error) {
-	ch := registerHITLWaiter(runID)
-	defer unregisterHITLWaiter(runID, ch)
-	return waitWorkflowHITLDecisionWithChannel(ctx, db, runID, ch)
-}
-
 func waitWorkflowHITLDecisionWithChannel(ctx context.Context, db *database.DB, runID string, ch chan HITLDecision) (HITLDecision, error) {
 	if d, ok, err := readHITLDecisionFromDB(db, runID); err != nil {
 		return HITLDecision{}, err

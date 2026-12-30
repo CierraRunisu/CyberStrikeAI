@@ -40,7 +40,7 @@ const STATUS_TAG_COLOR = {
     orphaned: 'grey'
 };
 
-export function normalizeStatus(status) {
+function normalizeStatus(status) {
     return String(status || '').trim().toLowerCase();
 }
 

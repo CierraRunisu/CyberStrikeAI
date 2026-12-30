@@ -2,7 +2,6 @@ package multiagent
 
 import (
 	"context"
-	"errors"
 	"strings"
 )
 
@@ -23,11 +22,6 @@ func (e *humanRejectError) Error() string {
 
 func NewHumanRejectError(reason string) error {
 	return &humanRejectError{reason: strings.TrimSpace(reason)}
-}
-
-func IsHumanRejectError(err error) bool {
-	var target *humanRejectError
-	return errors.As(err, &target)
 }
 
 func WithHITLToolInterceptor(ctx context.Context, fn HITLToolInterceptor) context.Context {

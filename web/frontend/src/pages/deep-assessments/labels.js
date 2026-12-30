@@ -31,7 +31,7 @@ export const STATUS_LABEL = {
 
 export const ACTIVE_STATUSES = ['running', 'pausing', 'cancelling'];
 export const TERMINAL_STATUSES = ['completed', 'cancelled', 'stopped_no_yield'];
-export const REVIEW_STATUSES = ['needs_review', 'uncertain', 'cleanup_unconfirmed'];
+const REVIEW_STATUSES = ['needs_review', 'uncertain', 'cleanup_unconfirmed'];
 
 export const KIND_LABEL = {
     goal: '目标',
@@ -78,7 +78,7 @@ export const STATE_LABEL = {
     unverified: '持有待验证'
 };
 
-export const EVENT_LABEL = {
+const EVENT_LABEL = {
     started: '开始/继续测评',
     reopened: '原地重开/继续测评',
     runtime_config: '热更新运行配置',
@@ -111,10 +111,10 @@ export const EVENT_LABEL = {
     reconciled: '已确认核对'
 };
 
-export const CONFIDENCE_LABEL = { observed: '已观察', inferred: '推断' };
+const CONFIDENCE_LABEL = { observed: '已观察', inferred: '推断' };
 export const CONFIDENCE_COLOR = { observed: 'green', inferred: 'amber' };
 
-export const ACCEPTANCE_LABEL = {
+const ACCEPTANCE_LABEL = {
     has_evidence: '已有证据',
     missing: '缺证据',
     needs_review: '待人工复核'
@@ -213,14 +213,6 @@ export function countsProgress(counts, total) {
     const size = Number.isFinite(total) && total > 0 ? total : Object.values(safeCounts).reduce((sum, value) => sum + Number(value || 0), 0);
     const percent = size > 0 ? Math.round((done / size) * 100) : 0;
     return { done, total: size, percent: Math.min(100, Math.max(0, percent)) };
-}
-
-export function stepsProgress(task) {
-    const counts = {};
-    (task?.steps || []).forEach(step => {
-        counts[step.status] = (counts[step.status] || 0) + 1;
-    });
-    return countsProgress(counts, (task?.steps || []).length);
 }
 
 export function formatElapsed(seconds, t) {

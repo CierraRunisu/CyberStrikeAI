@@ -10,7 +10,7 @@ import { queueRetestAutosend } from '../../lib/retest';
 const { Text } = Typography;
 const MAX_PROMPT = 20000;
 
-export function retestPromptDraft(vuln, t) {
+function retestPromptDraft(vuln, t) {
     // 不传 vars，保留 {{vulnerability_id}} 等占位符由服务端在创建分支时解析。
     const base = t('vulnerabilityRetest.defaultPrompt', null,
         '请帮我对漏洞 {{vulnerability_id}} 进行验证，确认是否已修复。完成后更新该漏洞状态。');

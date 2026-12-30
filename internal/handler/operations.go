@@ -10,7 +10,6 @@ import (
 
 	"cyberstrike-ai/internal/assetenrich"
 	"cyberstrike-ai/internal/audit"
-	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/egressgw"
@@ -20,9 +19,10 @@ import (
 	"cyberstrike-ai/internal/sandbox"
 	"cyberstrike-ai/internal/security"
 	"cyberstrike-ai/internal/webresearch"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
-	"time"
 )
 
 type OperationsHandler struct {
@@ -510,12 +510,6 @@ func (h *OperationsHandler) record(c *gin.Context, action, message string, detai
 	if h.Config.audit != nil {
 		h.Config.audit.Record(c, audit.Entry{Category: "operations", Action: action, Message: message, Result: "success", Detail: detail})
 	}
-}
-
-// identityForRuntime establishes ownership from host context, never from model output.
-func identityForRuntime(ctx context.Context, conversation string) evidence.Identity {
-	p, _ := authctx.PrincipalFromContext(ctx)
-	return evidence.Identity{OwnerID: p.UserID, ConversationID: conversation, ProjectID: mcp.MCPProjectIDFromContext(ctx), ExecutionID: mcp.MCPExecutionIDFromContext(ctx)}
 }
 
 func (h *OperationsHandler) SandboxStatus(c *gin.Context) {

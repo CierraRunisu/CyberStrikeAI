@@ -33,16 +33,6 @@ func SkillsRootFromConfig(skillsDir string, configPath string) string {
 	return skillsDir
 }
 
-// DirLister lists skill package directory names under SkillsRoot.
-type DirLister struct {
-	SkillsRoot string
-}
-
-// ListSkills returns skill package directory names that contain SKILL.md.
-func (d DirLister) ListSkills() ([]string, error) {
-	return ListSkillDirNames(d.SkillsRoot)
-}
-
 // ListSkillDirNames returns subdirectory names under skillsRoot that contain SKILL.md.
 func ListSkillDirNames(skillsRoot string) ([]string, error) {
 	if _, err := os.Stat(skillsRoot); os.IsNotExist(err) {

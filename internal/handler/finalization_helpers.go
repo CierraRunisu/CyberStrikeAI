@@ -70,22 +70,6 @@ func (h *AgentHandler) decideAgentRunForDeliveryAndCleanup(
 	return agentfinalizer.FromRunResult(h.db, result, input), cancelled
 }
 
-func (h *AgentHandler) decideAgentRunForDelivery(
-	conversationID string,
-	assistantMessageID string,
-	agentMode string,
-	result *multiagent.RunResult,
-	mcpExecutionIDs []string,
-) agentfinalizer.Decision {
-	return agentfinalizer.FromRunResult(h.db, result, agentfinalizer.Input{
-		ConversationID:           conversationID,
-		AssistantMessageID:       assistantMessageID,
-		AgentMode:                agentMode,
-		MCPExecutionIDs:          mcpExecutionIDs,
-		RequireExecutionEvidence: false,
-	})
-}
-
 func (h *AgentHandler) persistFinalizationDecision(
 	conversationID string,
 	assistantMessageID string,
@@ -105,51 +89,6 @@ func (h *AgentHandler) persistFinalizationDecision(
 		return
 	}
 	_, _ = h.db.Exec("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?", finalizationBlockedMessage(decision), time.Now(), assistantMessageID)
-}
-
-func (h *AgentHandler) finalizeCandidateForDelivery(
-	conversationID string,
-	assistantMessageID string,
-	agentMode string,
-	response string,
-	mcpExecutionIDs []string,
-	awaitingHITL bool,
-	reasoningContent string,
-) agentfinalizer.Decision {
-	return h.finalizeCandidateForDeliveryWithPolicy(conversationID, assistantMessageID, agentMode, response, mcpExecutionIDs, awaitingHITL, reasoningContent, false)
-}
-
-func (h *AgentHandler) finalizeCandidateForDeliveryWithPolicy(
-	conversationID string,
-	assistantMessageID string,
-	agentMode string,
-	response string,
-	mcpExecutionIDs []string,
-	awaitingHITL bool,
-	reasoningContent string,
-	requireExecutionEvidence bool,
-) agentfinalizer.Decision {
-	decision := agentfinalizer.Decide(h.db, agentfinalizer.Input{
-		Response:                 response,
-		ConversationID:           conversationID,
-		AssistantMessageID:       assistantMessageID,
-		AgentMode:                agentMode,
-		MCPExecutionIDs:          mcpExecutionIDs,
-		AwaitingHITL:             awaitingHITL,
-		RequireExecutionEvidence: requireExecutionEvidence,
-	})
-	if assistantMessageID == "" || h.db == nil {
-		return decision
-	}
-	_ = h.db.AddProcessDetail(assistantMessageID, conversationID, "finalization_check", finalizationCheckMessage(decision), decision)
-	if decision.Finalizable {
-		if err := h.db.UpdateAssistantMessageFinalize(assistantMessageID, decision.FinalText, mcpExecutionIDs, reasoningContent); err != nil && h.logger != nil {
-			h.logger.Warn("更新最终助手消息失败", zap.Error(err), zap.String("conversationId", conversationID), zap.String("agentMode", agentMode))
-		}
-		return decision
-	}
-	_, _ = h.db.Exec("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?", finalizationBlockedMessage(decision), time.Now(), assistantMessageID)
-	return decision
 }
 
 func finalizationCheckMessage(d agentfinalizer.Decision) string {

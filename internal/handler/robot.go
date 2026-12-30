@@ -1388,16 +1388,6 @@ type wecomXML struct {
 	Encrypt      string `xml:"Encrypt"` // 加密模式下消息在此
 }
 
-// wecomReplyXML 被动回复 XML（仅用于兼容，当前使用手动构造 XML）
-type wecomReplyXML struct {
-	XMLName      xml.Name `xml:"xml"`
-	ToUserName   string   `xml:"ToUserName"`
-	FromUserName string   `xml:"FromUserName"`
-	CreateTime   int64    `xml:"CreateTime"`
-	MsgType      string   `xml:"MsgType"`
-	Content      string   `xml:"Content"`
-}
-
 // wecomRequireToken 企业微信回调必须配置 Token；未配置时拒绝请求，防止未授权触发 Agent。
 func (h *RobotHandler) wecomRequireToken(c *gin.Context) (string, bool) {
 	token := strings.TrimSpace(h.config.Robots.Wecom.Token)

@@ -192,30 +192,6 @@ func formatBodySyncLinksBlock(edges []*database.ProjectFactEdge) string {
 	return b.String()
 }
 
-// ResolveFactLinksForUpsert 合并显式 links、links_text 与 body 解析结果。
-func ResolveFactLinksForUpsert(explicit []database.ProjectFactEdgeFromInput, linksText *string, body string, explicitSet bool) ([]database.ProjectFactEdgeFromInput, bool, error) {
-	if explicitSet {
-		if len(explicit) > 0 {
-			return explicit, true, nil
-		}
-		if linksText != nil {
-			parsed, err := ParseFactLinksText(*linksText)
-			if err != nil {
-				return nil, true, err
-			}
-			if parsed == nil {
-				return []database.ProjectFactEdgeFromInput{}, true, nil
-			}
-			return parsed, true, nil
-		}
-		return []database.ProjectFactEdgeFromInput{}, true, nil
-	}
-	if parsed := ParseLinksFromBody(body); len(parsed) > 0 {
-		return parsed, true, nil
-	}
-	return nil, false, nil
-}
-
 // MergeLinkFromInputsUnique 合并多组 from 入边输入并去重。
 func MergeLinkFromInputsUnique(groups ...[]database.ProjectFactEdgeFromInput) []database.ProjectFactEdgeFromInput {
 	seen := map[string]struct{}{}
@@ -230,29 +206,6 @@ func MergeLinkFromInputsUnique(groups ...[]database.ProjectFactEdgeFromInput) []
 				continue
 			}
 			if err := database.ValidateFactKey(in.From); err != nil {
-				continue
-			}
-			seen[sig] = struct{}{}
-			out = append(out, in)
-		}
-	}
-	return out
-}
-
-// MergeLinkInputsUnique 合并多组 link 输入并去重（内部出边写入用）。
-func MergeLinkInputsUnique(groups ...[]database.ProjectFactEdgeInput) []database.ProjectFactEdgeInput {
-	seen := map[string]struct{}{}
-	var out []database.ProjectFactEdgeInput
-	for _, g := range groups {
-		for _, in := range g {
-			sig := in.Type + "\x00" + in.To
-			if _, ok := seen[sig]; ok {
-				continue
-			}
-			if err := database.ValidateProjectFactEdgeType(in.Type); err != nil {
-				continue
-			}
-			if err := database.ValidateFactKey(in.To); err != nil {
 				continue
 			}
 			seen[sig] = struct{}{}

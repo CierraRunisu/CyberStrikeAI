@@ -138,31 +138,6 @@ func parseStableTagsFromLsRemote(out string) []string {
 	return tags
 }
 
-// ListStableTags queries the update source for published stable semantic version tags
-// (vX.Y.Z), sorted newest-first, without modifying the working tree.
-func ListStableTags(ctx context.Context, opts Options) (string, []string, error) {
-	root, err := opts.installRoot()
-	if err != nil {
-		return "", nil, err
-	}
-	repo := opts.repoURL()
-	if !ValidRemoteURL(repo) {
-		return "", nil, fmt.Errorf("配置的更新源仓库地址不合法")
-	}
-	proxy := strings.TrimSpace(opts.Proxy)
-	if proxy != "" && !ValidProxyURL(proxy) {
-		return "", nil, fmt.Errorf("配置的更新代理地址不合法（只允许 http/https/socks5/socks5h://host:port）")
-	}
-	tags, err := queryStableTags(ctx, root, repo, proxy)
-	if err != nil {
-		return "", nil, err
-	}
-	if len(tags) == 0 {
-		return "", []string{}, nil
-	}
-	return tags[0], tags, nil
-}
-
 func queryStableTags(ctx context.Context, root, source, proxy string) ([]string, error) {
 	out, err := gitNetworkCmd(ctx, root, proxy, source, "ls-remote", "--tags", source)
 	if err != nil {

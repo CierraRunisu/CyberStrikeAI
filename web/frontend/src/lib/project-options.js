@@ -1,4 +1,4 @@
-export function isArchivedProject(project) {
+function isArchivedProject(project) {
     return (project?.status || 'active') === 'archived';
 }
 

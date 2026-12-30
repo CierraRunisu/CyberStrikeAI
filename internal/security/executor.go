@@ -1107,13 +1107,6 @@ func finalizeBoundedOutput(collector *boundedOutputCollector, maxBytes int, tee 
 	return out
 }
 
-func limitOutputString(s string, maxBytes int, spill tooloutput.SpillOpts) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		return s
-	}
-	return tooloutput.BoundWithSpill(s, maxBytes, spill)
-}
-
 func truncateStringBytes(s string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""

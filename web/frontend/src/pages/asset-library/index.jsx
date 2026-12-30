@@ -28,7 +28,7 @@ import './page.css';
 
 const { Text } = Typography;
 
-export function buildAssetQuery(filters, page, pageSize) {
+function buildAssetQuery(filters, page, pageSize) {
     let query = {
         page,
         page_size: pageSize,

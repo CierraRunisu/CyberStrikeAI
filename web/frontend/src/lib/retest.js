@@ -2,7 +2,7 @@
  * 漏洞复测的跨页交接：漏洞页创建分支后写入待发送提示词，
  * 聊天页加载到对应分支时取出并自动发送；sessionStorage 使刷新后仍可恢复。
  */
-export const RETEST_AUTOSEND_KEY = 'csai-retest-autosend';
+const RETEST_AUTOSEND_KEY = 'csai-retest-autosend';
 
 function readEntry() {
     try {

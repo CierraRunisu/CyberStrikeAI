@@ -5,7 +5,7 @@ import { errText } from '../../lib/api-error-text.js';
 export { errText };
 export { FACT_CATEGORIES, categoryLabel, categoryOptionsFor } from '../../lib/project-categories.js';
 
-export const CONFIDENCE_OPTIONS = [
+const CONFIDENCE_OPTIONS = [
     { value: 'tentative' },
     { value: 'confirmed' },
     { value: 'deprecated' }
@@ -84,14 +84,6 @@ export const EDGE_TYPE_HINTS = ['discovered_on', 'depends_on', 'leads_to', 'enab
 export function errorProp(error, fallback = translate('common.loadFailed', null, '加载失败')) {
     if (!error) return null;
     return { message: errText(error, fallback) };
-}
-
-export function factKeyOf(record) {
-    return record?.fact_key || record?.key || record?.id || '';
-}
-
-export function isDeprecated(record) {
-    return String(record?.confidence || '').toLowerCase() === 'deprecated';
 }
 
 /** 关系边（入边）文本框：每行 `type: source_fact_key`。 */

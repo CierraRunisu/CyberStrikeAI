@@ -22,7 +22,7 @@ function systemPrefersDark() {
         : false;
 }
 
-export function resolveTheme(preference) {
+function resolveTheme(preference) {
     if (preference === 'dark' || preference === 'light') return preference;
     return systemPrefersDark() ? 'dark' : 'light';
 }

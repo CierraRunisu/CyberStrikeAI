@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"cyberstrike-ai/internal/processguard"
+
 	"github.com/google/uuid"
 )
 
@@ -76,11 +77,6 @@ func terminateProcessGroup(rootPID int, cmd *exec.Cmd) {
 		}
 	}
 	processguard.KillDetachedDescendants(pid, tok, syscall.SIGKILL)
-}
-
-// terminateCmdTree 尽力终止 cmd 及其进程组（Unix 下 Setsid 后 PGID == 首进程 PID）。
-func terminateCmdTree(cmd *exec.Cmd) {
-	terminateProcessGroup(0, cmd)
 }
 
 // stopProcessGroup gives the whole job (including detached descendants) a grace period to release resources.

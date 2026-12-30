@@ -5,19 +5,19 @@
 
 import { translate } from '../../../lib/messages.js';
 
-export const DEFAULT_PORTS = {
+const DEFAULT_PORTS = {
     http: 80, https: 443, ssh: 22, ftp: 21, smtp: 25, rdp: 3389,
     mysql: 3306, postgresql: 5432, redis: 6379, mongodb: 27017
 };
 
-export const PROTOCOL_BY_PORT = Object.entries(DEFAULT_PORTS)
+const PROTOCOL_BY_PORT = Object.entries(DEFAULT_PORTS)
     .reduce((acc, [protocol, port]) => ({ ...acc, [port]: protocol }), {});
 
-export function defaultPortForProtocol(protocol) {
+function defaultPortForProtocol(protocol) {
     return DEFAULT_PORTS[String(protocol || '').toLowerCase()] || 0;
 }
 
-export function protocolForPort(port) {
+function protocolForPort(port) {
     return PROTOCOL_BY_PORT[Number(port)] || '';
 }
 

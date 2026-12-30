@@ -39,11 +39,6 @@ func FormatCommandFailureFromErr(err error, output string) string {
 	return fmt.Sprintf("命令执行失败: %v\n输出: %s", err, output)
 }
 
-// ExecuteFailureStatusLine 流式 execute 结束时追加的单行状态（输出正文已在流中推送过）。
-func ExecuteFailureStatusLine(exitCode int) string {
-	return fmt.Sprintf("\n命令执行失败: exit status %d", exitCode)
-}
-
 // IsCommandFailureResult 判断工具结果正文是否表示命令非零退出（用于 execute / exec 对齐 isError）。
 func IsCommandFailureResult(content string) bool {
 	return strings.Contains(content, "命令执行失败:")

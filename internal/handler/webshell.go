@@ -160,14 +160,6 @@ func quoteShellSinglePosix(p string) string {
 	return "'" + strings.ReplaceAll(p, "'", "'\\''") + "'"
 }
 
-// quoteWebshellPath 按目标 OS 选择转义方案：Linux 用 POSIX 单引号，Windows 用 cmd 双引号
-func quoteWebshellPath(path, osTag string) string {
-	if resolveWebshellOS(osTag, "") == "windows" {
-		return quoteCmdPath(path)
-	}
-	return quoteShellSinglePosix(path)
-}
-
 // buildWindowsPowerShellWrite 构造 Windows 端把 base64 内容一次性写入目标路径的 cmd 命令。
 // 外层走 cmd.exe 的 powershell 调用，PowerShell 脚本里只用单引号字符串，避免嵌套引号陷阱。
 func buildWindowsPowerShellWrite(path, b64 string) string {

@@ -11,13 +11,10 @@ import (
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/openai"
 	"cyberstrike-ai/internal/project"
+
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
-
-func CompleteBackgroundStep(ctx context.Context, oa config.OpenAIConfig, msgs []agent.ChatMessage, tools []agent.Tool, maxTokens int, logger *zap.Logger) (*agent.ChatMessage, int, error) {
-	return CompleteBackgroundStepWithRuntime(ctx, config.AgentRuntimeConfig{}, oa, msgs, tools, maxTokens, logger)
-}
 
 // Generate one proposal only. The caller owns tool execution,
 // approvals, retries, budgets and transcript persistence; the SDK cannot execute here.

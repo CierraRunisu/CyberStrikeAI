@@ -833,44 +833,6 @@ func (s *Server) GetExecution(id string) (*ToolExecution, bool) {
 	return nil, false
 }
 
-// loadHistoricalData 从数据库加载历史数据
-func (s *Server) loadHistoricalData() {
-	if s.storage == nil {
-		return
-	}
-
-	// 加载历史执行记录（最近1000条）
-	executions, err := s.storage.LoadToolExecutions()
-	if err != nil {
-		s.logger.Warn("加载历史执行记录失败", zap.Error(err))
-	} else {
-		s.mu.Lock()
-		for _, exec := range executions {
-			// 只加载最近 maxExecutionsInMemory 条，避免内存占用过大
-			if len(s.executions) < s.maxExecutionsInMemory {
-				s.executions[exec.ID] = exec
-			} else {
-				break
-			}
-		}
-		s.mu.Unlock()
-		s.logger.Info("加载历史执行记录", zap.Int("count", len(executions)))
-	}
-
-	// 加载历史统计信息
-	stats, err := s.storage.LoadToolStats()
-	if err != nil {
-		s.logger.Warn("加载历史统计信息失败", zap.Error(err))
-	} else {
-		s.mu.Lock()
-		for k, v := range stats {
-			s.stats[k] = v
-		}
-		s.mu.Unlock()
-		s.logger.Info("加载历史统计信息", zap.Int("count", len(stats)))
-	}
-}
-
 // GetAllExecutions 获取所有执行记录（合并内存和数据库）
 func (s *Server) GetAllExecutions() []*ToolExecution {
 	if s.storage != nil {

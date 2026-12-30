@@ -84,7 +84,7 @@ export async function listProjects() {
 }
 
 /** 探活令牌：随机串，避免固定回显被外层包装误判。 */
-export function probeToken() {
+function probeToken() {
     return `__CSAI_PROBE_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}__`;
 }
 

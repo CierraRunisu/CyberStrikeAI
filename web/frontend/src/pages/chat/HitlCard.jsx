@@ -8,7 +8,7 @@ import { prettyJson } from './stream';
 
 const { Text } = Typography;
 
-export function parseHitlItem(item) {
+function parseHitlItem(item) {
     if (!item) return null;
     let payload = item.payload;
     if (typeof payload === 'string') {

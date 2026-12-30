@@ -9,7 +9,7 @@ import './c2-shared.css';
 
 const { Text } = Typography;
 
-export const LISTENER_TYPES = [
+const LISTENER_TYPES = [
     { value: 'http_beacon' },
     { value: 'https_beacon' },
     { value: 'tcp_reverse' },
@@ -38,8 +38,6 @@ export function listenerStatusLabel(t, status) {
         default: return status || '—';
     }
 }
-
-export const HEARTBEAT_TYPES = new Set(['http_beacon', 'https_beacon', 'websocket']);
 
 export const ONELINER_KINDS = {
     tcp_reverse: [
@@ -115,9 +113,7 @@ export function sessionStatusOptions(t) {
 }
 
 /** 任务/事件轮询间隔：需求要求 5 秒轮询。 */
-export const POLL_INTERVAL = 5000;
-
-export const TIME_PRESETS = [
+const TIME_PRESETS = [
     { value: '15m', ms: 15 * 60 * 1000 },
     { value: '1h', ms: 60 * 60 * 1000 },
     { value: '24h', ms: 24 * 60 * 60 * 1000 },
@@ -179,13 +175,6 @@ export function TimeText({ value }) {
             {relativeTime(value, t)}
         </span>
     );
-}
-
-export function truncateMiddle(text, max = 42) {
-    const value = String(text || '');
-    if (value.length <= max) return value;
-    const side = Math.floor((max - 1) / 2);
-    return `${value.slice(0, side)}…${value.slice(value.length - side)}`;
 }
 
 export const LISTENER_STATUS_COLOR = { running: 'green', stopped: 'grey', error: 'red' };

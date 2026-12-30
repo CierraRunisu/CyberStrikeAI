@@ -4,22 +4,6 @@ import (
 	"cyberstrike-ai/internal/database"
 )
 
-// ApplyFactOutgoingLinks 替换某事实的出边（links 为 nil 时不修改）。
-func ApplyFactOutgoingLinks(db *database.DB, projectID, sourceFactKey, sourceConversationID string, links []database.ProjectFactEdgeInput) error {
-	if links == nil {
-		return nil
-	}
-	return db.ReplaceOutgoingProjectFactEdges(projectID, sourceFactKey, sourceConversationID, links)
-}
-
-// ResolveFactLinkInputs 合并 links 数组与 links_text 文本（数组优先）。
-func ResolveFactLinkInputs(links []database.ProjectFactEdgeFromInput, linksText string) ([]database.ProjectFactEdgeFromInput, error) {
-	if len(links) > 0 {
-		return links, nil
-	}
-	return ParseFactLinksText(linksText)
-}
-
 // ApplyFactIncomingLinks 替换某事实的入边（links 为 nil 时不修改）。
 func ApplyFactIncomingLinks(db *database.DB, projectID, targetFactKey string, links []database.ProjectFactEdgeFromInput) error {
 	if links == nil {
@@ -58,14 +42,6 @@ func PersistFactLinksFromParsed(db *database.DB, projectID, factKey, sourceConve
 		return nil
 	}
 	return PersistFactIncomingLinks(db, projectID, factKey, parsed.Incoming, syncBody)
-}
-
-// PersistFactOutgoingLinks 写入出边（图连线等低层 API；body 同步请用 PersistFactIncomingLinks）。
-func PersistFactOutgoingLinks(db *database.DB, projectID, sourceFactKey, sourceConversationID string, links []database.ProjectFactEdgeInput, syncBody bool) error {
-	if links == nil {
-		return nil
-	}
-	return ApplyFactOutgoingLinks(db, projectID, sourceFactKey, sourceConversationID, links)
 }
 
 // LinkCountMap 项目内各 fact 的入/出边计数。

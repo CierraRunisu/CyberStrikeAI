@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"cyberstrike-ai/internal/config"
+
 	"github.com/google/uuid"
 )
 
@@ -180,23 +181,4 @@ func (c *Client) RedactDiagnostic(ctx context.Context, text string) string {
 		pairs = append(pairs, v, "[REDACTED]")
 	}
 	return strings.NewReplacer(pairs...).Replace(text)
-}
-
-// headersRoundTripper 为经过 Agent ChatModel 的请求注入渠道自定义请求头。
-type headersRoundTripper struct {
-	base http.RoundTripper
-	cfg  *config.OpenAIConfig
-}
-
-func (rt *headersRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	base := http.DefaultTransport
-	if rt != nil && rt.base != nil {
-		base = rt.base
-	}
-	if rt == nil || req == nil {
-		return base.RoundTrip(req)
-	}
-	cloned := req.Clone(req.Context())
-	applyCustomHeaders(cloned, rt.cfg)
-	return base.RoundTrip(cloned)
 }

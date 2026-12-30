@@ -224,7 +224,7 @@ func TestExecuteGraph_linearStartOutput(t *testing.T) {
 	}
 	state := newWorkflowLocalState(map[string]interface{}{"message": "ping"}, "run-linear")
 	args := RunArgs{DB: db}
-	if err := executeGraph(ctx, args, "run-linear", "test-wf", 1, g, state); err != nil {
+	if _, err := invokeGraph(ctx, args, "run-linear", "test-wf", 1, g, state, false); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	if got := state.Outputs["result"]; got != "ping" {

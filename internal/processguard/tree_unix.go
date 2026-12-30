@@ -17,12 +17,6 @@ import (
 // that call setsid() (and even get reparented to PID 1) can still be identified and reaped.
 const ProcScopeTokenEnv = "CSAI_PROC_SCOPE_TOKEN"
 
-type procNode struct {
-	pid  int
-	ppid int
-	pgid int
-}
-
 // KillDetachedDescendants sends sig to any live process that belongs to rootPID's
 // descendant tree or carries CSAI_PROC_SCOPE_TOKEN=scopeToken, even if it detached
 // from rootPID's process group via setsid(). Returns the number of extra PIDs signaled.

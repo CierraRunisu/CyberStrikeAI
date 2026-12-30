@@ -267,30 +267,6 @@ func (b *PayloadBuilder) GetPayloadStoragePath() string {
 	return abs
 }
 
-// GetSupportedOSArch 返回支持的操作系统和架构列表
-func GetSupportedOSArch() map[string][]string {
-	return map[string][]string{
-		"linux":   {"amd64", "arm64", "386", "arm"},
-		"windows": {"amd64", "arm64", "386"},
-		"darwin":  {"amd64", "arm64"},
-	}
-}
-
-// ValidateOSArch 验证 OS/Arch 组合是否可编译
-func ValidateOSArch(os, arch string) bool {
-	supported := GetSupportedOSArch()
-	arches, ok := supported[strings.ToLower(os)]
-	if !ok {
-		return false
-	}
-	for _, a := range arches {
-		if a == strings.ToLower(arch) {
-			return true
-		}
-	}
-	return false
-}
-
 // detectExternalIP returns the first non-loopback IPv4 address, or "" if none found.
 func detectExternalIP() string {
 	ifaces, err := net.Interfaces()

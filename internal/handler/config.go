@@ -2699,49 +2699,6 @@ func updateVisionConfig(doc *yaml.Node, cfg config.VisionConfig) {
 	}
 }
 
-func updateOpenAIConfig(doc *yaml.Node, cfg config.OpenAIConfig) {
-	root := doc.Content[0]
-	openaiNode := ensureMap(root, "openai")
-	if cfg.Provider != "" {
-		setStringInMap(openaiNode, "provider", cfg.Provider)
-	}
-	setStringInMap(openaiNode, "api_key", cfg.APIKey)
-	setStringInMap(openaiNode, "base_url", cfg.BaseURL)
-	setStringInMap(openaiNode, "model", cfg.Model)
-	if cfg.ImageInput != "" {
-		setStringInMap(openaiNode, "image_input", cfg.ImageInput)
-	} else {
-		removeKeyFromMap(openaiNode, "image_input")
-	}
-	setStringMapInMap(openaiNode, "headers", cfg.Headers)
-	if cfg.MaxTotalTokens > 0 {
-		setIntInMap(openaiNode, "max_total_tokens", cfg.MaxTotalTokens)
-	}
-	if cfg.ContextWindow > 0 {
-		setIntInMap(openaiNode, "context_window", cfg.ContextWindow)
-	} else {
-		removeKeyFromMap(openaiNode, "context_window")
-	}
-	if profile := config.NormalizeContextProfile(cfg.ContextProfile); profile != "" {
-		setStringInMap(openaiNode, "context_profile", profile)
-	} else {
-		removeKeyFromMap(openaiNode, "context_profile")
-	}
-	rn := ensureMap(openaiNode, "reasoning")
-	if strings.TrimSpace(cfg.Reasoning.Mode) != "" {
-		setStringInMap(rn, "mode", cfg.Reasoning.Mode)
-	}
-	if strings.TrimSpace(cfg.Reasoning.Effort) != "" {
-		setStringInMap(rn, "effort", cfg.Reasoning.Effort)
-	}
-	if cfg.Reasoning.AllowClientReasoning != nil {
-		setBoolInMap(rn, "allow_client_reasoning", *cfg.Reasoning.AllowClientReasoning)
-	}
-	if strings.TrimSpace(cfg.Reasoning.Profile) != "" {
-		setStringInMap(rn, "profile", cfg.Reasoning.Profile)
-	}
-}
-
 func updateAIConfig(doc *yaml.Node, cfg config.AIConfig) error {
 	root := doc.Content[0]
 	aiNode := ensureMap(root, "ai")
@@ -3270,34 +3227,6 @@ func setIntInMap(mapNode *yaml.Node, key string, value int) {
 	valueNode.Value = fmt.Sprintf("%d", value)
 }
 
-func findBoolInMap(mapNode *yaml.Node, key string) *bool {
-	if mapNode == nil || mapNode.Kind != yaml.MappingNode {
-		return nil
-	}
-
-	for i := 0; i < len(mapNode.Content); i += 2 {
-		if i+1 >= len(mapNode.Content) {
-			break
-		}
-		keyNode := mapNode.Content[i]
-		valueNode := mapNode.Content[i+1]
-
-		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == key {
-			if valueNode.Kind == yaml.ScalarNode {
-				if valueNode.Value == "true" {
-					result := true
-					return &result
-				} else if valueNode.Value == "false" {
-					result := false
-					return &result
-				}
-			}
-			return nil
-		}
-	}
-	return nil
-}
-
 func setBoolInMap(mapNode *yaml.Node, key string, value bool) {
 	_, valueNode := ensureKeyValue(mapNode, key)
 	valueNode.Kind = yaml.ScalarNode
@@ -3322,14 +3251,6 @@ func setFloatInMap(mapNode *yaml.Node, key string, value float64) {
 	} else {
 		valueNode.Value = fmt.Sprintf("%g", value)
 	}
-}
-
-// getExternalMCPTools 获取外部MCP工具列表（公共方法）
-func (h *ConfigHandler) getExternalMCPTools(ctx context.Context) []ToolConfigInfo {
-	if h.externalMCPMgr == nil {
-		return nil
-	}
-	return h.getExternalMCPToolsWithManager(ctx, h.externalMCPMgr, h.pickToolDescription)
 }
 
 // getExternalMCPToolsWithManager 获取外部 MCP 工具（不持有 config 锁，供 GetTools 等热路径使用）
@@ -3387,11 +3308,6 @@ func (h *ConfigHandler) parseExternalToolName(fullName string) (mcpName, toolNam
 		return fullName[:idx], fullName[idx+2:]
 	}
 	return "", ""
-}
-
-// calculateExternalToolEnabled 计算外部工具的启用状态
-func (h *ConfigHandler) calculateExternalToolEnabled(mcpName, toolName string, configs map[string]config.ExternalMCPServerConfig) bool {
-	return h.calculateExternalToolEnabledWithManager(mcpName, toolName, configs, h.externalMCPMgr)
 }
 
 func (h *ConfigHandler) calculateExternalToolEnabledWithManager(

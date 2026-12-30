@@ -27,12 +27,3 @@ func waitReconnect(ctx context.Context, backoff *time.Duration) bool {
 		return true
 	}
 }
-
-func bumpBackoff(backoff *time.Duration) {
-	if *backoff < reconnectMax {
-		*backoff *= 2
-		if *backoff > reconnectMax {
-			*backoff = reconnectMax
-		}
-	}
-}

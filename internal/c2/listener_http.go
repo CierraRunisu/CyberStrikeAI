@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	mrand "math/rand"
 	"net"
 	"net/http"
 	"os"
@@ -577,21 +576,4 @@ func (l *HTTPBeaconListener) isPlaintextClient(r *http.Request) bool {
 	return strings.Contains(ct, "application/json") ||
 		strings.Contains(accept, "application/json") ||
 		strings.Contains(r.UserAgent(), "curl/")
-}
-
-// ApplyJitter 给定基础 sleep + jitter 百分比，返回随机抖动后的 duration
-// 公开给 listener_websocket / payload 模板共用，避免重复实现
-func ApplyJitter(baseSec, jitterPercent int) time.Duration {
-	if baseSec <= 0 {
-		return 0
-	}
-	if jitterPercent <= 0 {
-		return time.Duration(baseSec) * time.Second
-	}
-	if jitterPercent > 100 {
-		jitterPercent = 100
-	}
-	delta := mrand.Intn(2*jitterPercent+1) - jitterPercent // [-j, +j]
-	factor := 1.0 + float64(delta)/100.0
-	return time.Duration(float64(baseSec)*factor) * time.Second
 }

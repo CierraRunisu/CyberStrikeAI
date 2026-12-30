@@ -51,9 +51,3 @@ func EmptyResponseContinueBackoff(attempt int, mw *config.AgentTuningConfig) tim
 	}
 	return transientRetryBackoff(attempt, maxBackoff)
 }
-
-// FormatEmptyResponseContinueUserMessage 系统自动续跑时注入的 user 轮次（不写入 messages 表气泡）。
-func FormatEmptyResponseContinueUserMessage() string {
-	return strings.TrimSpace(`【系统自动续跑 / Auto resume】
-上一轮 Agent 会话未产出可见助手正文（可能流式中断或仅完成工具调用）。请基于已有轨迹与工具结果继续推进，并给出阶段性总结；勿重复已完成步骤。`)
-}

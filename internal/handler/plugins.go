@@ -532,10 +532,6 @@ func pluginRecordError(c *gin.Context, err error) {
 	pluginError(c, http.StatusInternalServerError, "plugin_storage_error")
 }
 
-func pluginRuntimeUnavailable(c *gin.Context) {
-	pluginError(c, http.StatusNotImplemented, "plugin_runtime_unavailable")
-}
-
 func pluginError(c *gin.Context, status int, code string) {
 	c.JSON(status, gin.H{"error": code})
 }

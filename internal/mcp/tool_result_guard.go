@@ -13,14 +13,6 @@ type ToolResultSpillConfig struct {
 	ExecutionID    string
 }
 
-// NormalizeToolResultForStorage returns the canonical result used by both the
-// agent-facing response and monitor persistence. When maxBytes is exceeded the
-// full text is spilled under the reduction cache tree and replaced with a
-// <persisted-output> notice that includes the file path.
-func NormalizeToolResultForStorage(result *ToolResult, maxBytes int) *ToolResult {
-	return NormalizeToolResultForStorageWithSpill(result, maxBytes, ToolResultSpillConfig{})
-}
-
 // NormalizeToolResultForStorageWithSpill is NormalizeToolResultForStorage with
 // an explicit spill location (conversation/execution scoped).
 func NormalizeToolResultForStorageWithSpill(result *ToolResult, maxBytes int, spill ToolResultSpillConfig) *ToolResult {

@@ -11,7 +11,7 @@ import { translate } from '../lib/messages.js';
 import { toastError, toastSuccess, toastWarning } from './ui';
 import './xterm-shell.css';
 
-export const XTERM_DARK_THEME = {
+const XTERM_DARK_THEME = {
     background: '#0d1117',
     foreground: '#e6edf3',
     cursor: '#58a6ff',

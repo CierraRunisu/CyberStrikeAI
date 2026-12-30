@@ -7,7 +7,6 @@ const enc = encodeURIComponent;
 
 /* ------------------------------- 监听器 ------------------------------- */
 export const listListeners = query => api.get('/c2/listeners', query);
-export const getListener = id => api.get(`/c2/listeners/${enc(id)}`);
 export const createListener = body => api.post('/c2/listeners', body);
 export const updateListener = (id, body) => api.put(`/c2/listeners/${enc(id)}`, body);
 export const deleteListener = id => api.del(`/c2/listeners/${enc(id)}`);
@@ -48,7 +47,6 @@ export const subscribeEvents = handlers => getStream('/c2/events/stream', null, 
 
 /* ------------------------------ 流量伪装 ------------------------------ */
 export const listProfiles = () => api.get('/c2/profiles');
-export const getProfile = id => api.get(`/c2/profiles/${enc(id)}`);
 export const createProfile = body => api.post('/c2/profiles', body);
 export const updateProfile = (id, body) => api.put(`/c2/profiles/${enc(id)}`, body);
 export const deleteProfile = id => api.del(`/c2/profiles/${enc(id)}`);

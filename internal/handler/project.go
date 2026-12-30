@@ -447,20 +447,6 @@ func (h *ProjectHandler) applyFactLinksAfterUpsert(projectID string, fact *datab
 	return nil
 }
 
-func (h *ProjectHandler) replaceFactEvidence(fact *database.ProjectFact, assets, executions *[]string) error {
-	if fact == nil || (assets == nil && executions == nil) {
-		return nil
-	}
-	assetIDs, executionIDs := []string{}, []string{}
-	if assets != nil {
-		assetIDs = *assets
-	}
-	if executions != nil {
-		executionIDs = *executions
-	}
-	return h.db.ReplaceProjectFactEvidence(fact.ID, fact.ProjectID, assetIDs, executionIDs, assets != nil, executions != nil)
-}
-
 func (h *ProjectHandler) factVisibility(c *gin.Context) database.FactVisibility {
 	session, ok := security.CurrentSession(c)
 	if !ok || strings.TrimSpace(session.UserID) == "" {

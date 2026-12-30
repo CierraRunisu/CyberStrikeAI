@@ -4,9 +4,6 @@
  */
 import { translate } from '../../../lib/messages.js';
 
-export const ASSET_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
-export const ASSET_DEFAULT_PAGE_SIZE = 20;
-
 const STATUS_VALUES = ['active', 'inactive'];
 const ENVIRONMENT_VALUES = ['production', 'staging', 'testing', 'development', 'other'];
 const CRITICALITY_VALUES = ['critical', 'high', 'medium', 'low'];
@@ -157,13 +154,6 @@ export const IMPORT_HEADER_ALIASES = {
 export const MAX_IMPORT_ROWS = 100000;
 
 /** 导出列（CSV 全字段）；表头文案由 exportColumns 按当前语言生成。 */
-export const EXPORT_COLUMNS = [
-    'target', 'host', 'ip', 'domain', 'port', 'protocol', 'title', 'server',
-    'project', 'responsible_person', 'department', 'business_system', 'environment',
-    'criticality', 'country', 'province', 'city', 'source', 'status', 'tags',
-    'risk_level', 'vulnerability_count', 'first_seen_at', 'last_seen_at', 'last_scan_at'
-];
-
 export function exportColumns(t = translate) {
     return [
         ['target', t('assets.target', null, '目标')],

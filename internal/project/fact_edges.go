@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"cyberstrike-ai/internal/database"
-	"cyberstrike-ai/internal/projectprompt"
 )
 
 // PathGraphCategories 攻击路径视图包含的事实分类。
@@ -421,9 +420,4 @@ func FormatFactIncomingLinksText(edges []*database.ProjectFactEdge) string {
 		b.WriteString(e.SourceFactKey)
 	}
 	return b.String()
-}
-
-// FactEdgeRecordingGuidance 写入边时的 Agent 规范。
-func FactEdgeRecordingGuidance() string {
-	return projectprompt.FactEdgeRecordingGuidance()
 }

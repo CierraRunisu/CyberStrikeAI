@@ -752,15 +752,6 @@ func (h *ChatUploadsHandler) resolveConversationArtifactVirtualPath(relativePath
 	return full, nil
 }
 
-func chatUploadItemIsInternal(item ChatUploadFileItem) bool {
-	return item.Source == chatUploadSourceReduction ||
-		item.Source == chatUploadSourceWorkspace ||
-		item.Source == chatUploadSourceConversation ||
-		strings.HasPrefix(item.RelativePath, reductionVirtualPrefix) ||
-		strings.HasPrefix(item.RelativePath, workspaceVirtualPrefix) ||
-		strings.HasPrefix(item.RelativePath, artifactVirtualPrefix)
-}
-
 func (h *ChatUploadsHandler) resolveListedFilePath(item ChatUploadFileItem) (string, error) {
 	switch {
 	case item.Source == chatUploadSourceReduction || strings.HasPrefix(item.RelativePath, reductionVirtualPrefix):

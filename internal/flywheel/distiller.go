@@ -795,16 +795,6 @@ func deriveCleanMethodologySubtitle(rawTitle, label string, scope RedactionScope
 	return clipRunes(clean, 42)
 }
 
-func buildDeterministicFallbackDraft(
-	targetKind, polarity, category, vulnType string,
-	toolNames, techTags []string,
-	sanitizedMaterial string,
-	v *database.Vulnerability,
-	q *database.VulnerabilityQuality,
-) distilledDraftLLM {
-	return buildDeterministicFallbackDraftWithScope(targetKind, polarity, category, vulnType, toolNames, techTags, sanitizedMaterial, v, q, RedactionScope{})
-}
-
 func buildDeterministicFallbackDraftWithScope(
 	targetKind, polarity, category, vulnType string,
 	toolNames, techTags []string,

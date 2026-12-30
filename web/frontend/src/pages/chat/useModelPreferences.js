@@ -5,9 +5,7 @@ import { resolveEffectiveVision } from '../../lib/model-channel';
 
 export const REASONING_MODES = ['default', 'off', 'on', 'auto'];
 export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const MODEL_PROFILES = ['inherit', 'eco', 'max', 'test'];
-
-export function modelProfileFromReasoning(mode, effort, overrideBlocked = false) {
+function modelProfileFromReasoning(mode, effort, overrideBlocked = false) {
     if (overrideBlocked) return 'inherit';
     if (mode === 'off') return 'test';
     if (effort === 'low') return 'test';

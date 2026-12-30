@@ -215,14 +215,3 @@ func taskToAttackPhase(taskType string) string {
 		return "execution"
 	}
 }
-
-// SetupC2HITLBridgeWithAgent 设置 HITL 桥接器
-// 这个函数将由 App 调用，注入必要的依赖
-func SetupC2HITLBridgeWithAgent(db *database.DB, logger *zap.Logger) c2.HITLBridge {
-	return &C2HITLBridge{
-		db:        db,
-		logger:    logger,
-		timeout:   5 * time.Minute,
-		getConvID: func() string { return "" },
-	}
-}

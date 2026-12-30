@@ -74,18 +74,6 @@ func ValidateGraphJSON(ctx context.Context, graphJSON string) error {
 	return err
 }
 
-func hasTerminalNode(idx *graphIndex) bool {
-	for id, node := range idx.nodes {
-		if len(idx.outgoing[id]) == 0 {
-			return true
-		}
-		if strings.EqualFold(node.Type, "end") || strings.EqualFold(node.Type, "output") {
-			return true
-		}
-	}
-	return false
-}
-
 func (e *Engine) getOrCompile(ctx context.Context, workflowID string, version int, g *graphDef) (*compiledArtifact, error) {
 	key := cacheKey(workflowID, version)
 	e.mu.RLock()

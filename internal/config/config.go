@@ -2863,12 +2863,6 @@ type RetrievalConfig struct {
 	PostRetrieve PostRetrieveConfig `yaml:"post_retrieve,omitempty" json:"post_retrieve,omitempty"`
 }
 
-// RolesConfig 角色配置（已废弃，使用 map[string]RoleConfig 替代）
-// 保留此类型以兼容旧代码，但建议直接使用 map[string]RoleConfig
-type RolesConfig struct {
-	Roles map[string]RoleConfig `yaml:"roles,omitempty" json:"roles,omitempty"`
-}
-
 // RoleConfig 单个角色配置
 type RoleConfig struct {
 	Name            string   `yaml:"name" json:"name"`                                             // 角色名称

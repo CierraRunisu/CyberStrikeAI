@@ -88,60 +88,6 @@ func DecryptAESGCM(keyB64, encB64 string) ([]byte, error) {
 	return pt, nil
 }
 
-// EncryptAESGCMWithAAD encrypts with additional authenticated data bound to context (e.g. session_id).
-// Prevents cross-session replay: ciphertext from session A cannot be fed to session B.
-func EncryptAESGCMWithAAD(keyB64 string, plaintext []byte, aad []byte) (string, error) {
-	key, err := decodeKey(keyB64)
-	if err != nil {
-		return "", err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
-	}
-	ct := gcm.Seal(nil, nonce, plaintext, aad)
-	out := append(nonce, ct...)
-	return base64.StdEncoding.EncodeToString(out), nil
-}
-
-// DecryptAESGCMWithAAD decrypts with AAD verification.
-func DecryptAESGCMWithAAD(keyB64, encB64 string, aad []byte) ([]byte, error) {
-	key, err := decodeKey(keyB64)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := base64.StdEncoding.DecodeString(encB64)
-	if err != nil {
-		return nil, errors.New("ciphertext base64 invalid")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	nonceSize := gcm.NonceSize()
-	if len(raw) < nonceSize+16 {
-		return nil, errors.New("ciphertext too short")
-	}
-	nonce, ct := raw[:nonceSize], raw[nonceSize:]
-	pt, err := gcm.Open(nil, nonce, ct, aad)
-	if err != nil {
-		return nil, errors.New("aead open failed (key mismatch, tampered, or AAD mismatch)")
-	}
-	return pt, nil
-}
-
 func decodeKey(keyB64 string) ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(keyB64)
 	if err != nil {

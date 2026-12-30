@@ -1,0 +1,3 @@
+# Generated frontend bundle and prebuilt plugin packages (tracked for zero-Node runtime & self-update)
+web/static/app/** linguist-generated=true
+plugins/**/dist/** linguist-generated=true

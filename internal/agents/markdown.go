@@ -184,21 +184,6 @@ func IsOrchestratorLikeMarkdown(filename string, kind string) bool {
 	return ok
 }
 
-// WantsMarkdownOrchestrator 保存前判断是否会把该文件作为主代理。
-func WantsMarkdownOrchestrator(filename string, kindField string, raw string) bool {
-	if IsOrchestratorLikeMarkdown(filename, kindField) {
-		return true
-	}
-	if strings.TrimSpace(raw) == "" {
-		return false
-	}
-	fm, _, err := parseMarkdownAgentRaw(filename, raw)
-	if err != nil {
-		return false
-	}
-	return IsOrchestratorMarkdown(filename, fm)
-}
-
 // SplitFrontMatter 分离 YAML front matter 与正文（--- ... ---）。
 func SplitFrontMatter(content string) (frontYAML string, body string, err error) {
 	s := strings.TrimSpace(content)
@@ -722,15 +707,6 @@ func ParseMarkdownSubAgent(filename string, content string) (config.MultiAgentSu
 	return subAgentFromFrontMatter(filename, fm, body)
 }
 
-// LoadMarkdownSubAgents 读取目录下所有子代理 .md（不含主代理）。
-func LoadMarkdownSubAgents(dir string) ([]config.MultiAgentSubConfig, error) {
-	load, err := LoadMarkdownAgentsDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	return load.SubAgents, nil
-}
-
 // FileAgent 单个 Markdown 文件及其解析结果。
 type FileAgent struct {
 	Filename       string
@@ -783,18 +759,6 @@ func MergeYAMLAndMarkdown(yamlSubs []config.MultiAgentSubConfig, mdSubs []config
 		out = append(out, m)
 	}
 	return out
-}
-
-// EffectiveSubAgents 供多代理运行时使用。
-func EffectiveSubAgents(yamlSubs []config.MultiAgentSubConfig, agentsDir string) ([]config.MultiAgentSubConfig, error) {
-	md, err := LoadMarkdownSubAgents(agentsDir)
-	if err != nil {
-		return nil, err
-	}
-	if len(md) == 0 {
-		return yamlSubs, nil
-	}
-	return MergeYAMLAndMarkdown(yamlSubs, md), nil
 }
 
 // BuildMarkdownFile 根据配置序列化为可写回磁盘的 Markdown。

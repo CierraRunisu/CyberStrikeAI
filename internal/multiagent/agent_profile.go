@@ -44,12 +44,6 @@ func modelProfileOverride(ctx context.Context) (string, bool) {
 	return v, ok
 }
 
-// ResolveEffectiveModelProfile 按优先级解析模型认知分层档位：
-// 运行上下文显式指定 > 对话保存的选择 > 剧本默认策略 > 项目 scope_json.default_model_profile > inherit。
-func ResolveEffectiveModelProfile(ctx context.Context, db *database.DB, conversationID, projectID string, profile *agents.OrchestratorMarkdown) string {
-	return ResolveEffectiveModelProfileWithReasoning(ctx, db, conversationID, projectID, profile, nil, false)
-}
-
 // ResolveEffectiveModelProfileWithReasoning 按优先级解析模型认知分层档位：
 // 运行上下文显式指定 > 本轮思考强度自动映射（未手动锁定具体 AI 通道且通道允许客户端推理覆盖时） > 对话保存的选择 > 剧本默认策略 > 项目 scope_json.default_model_profile > inherit。
 func ResolveEffectiveModelProfileWithReasoning(ctx context.Context, db *database.DB, conversationID, projectID string, profile *agents.OrchestratorMarkdown, intent *reasoning.ClientIntent, allowClientReasoning bool) string {

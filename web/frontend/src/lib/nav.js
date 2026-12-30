@@ -95,10 +95,9 @@ export const NAV_SECTIONS = [
 ];
 
 /** 扁平页签列表，用于标题解析和导航高亮。 */
-export const NAV_PAGES = NAV_TREE.flatMap(item => (item.children ? item.children.map(child => ({ ...child, parent: item.id })) : [item]));
+const NAV_PAGES = NAV_TREE.flatMap(item => (item.children ? item.children.map(child => ({ ...child, parent: item.id })) : [item]));
 
 export function findPage(id) {
     return NAV_PAGES.find(item => item.id === id) || NAV_TREE.find(item => item.id === id) || null;
 }
 
-export const DEFAULT_PAGE = 'dashboard';

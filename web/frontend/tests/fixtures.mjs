@@ -149,6 +149,8 @@ function makeReads(session) {
         '/api/hitl/pending': { items: [], total: 0, page: 1, pageSize: 20 },
         '/api/external-mcp/stats': { total: 0, enabled: 0, connected: 0, disabled: 0 },
         '/api/external-mcp': { servers: {} },
+        '/api/mcp-tokens': { tokens: [] },
+        '/api/mcp-tokens/audit': { items: [] },
         '/api/config/tools': { tools: [], total: 0, page: 1, page_size: 20 },
         '/api/config': { ai: { default_channel: '', channels: {} }, tools: [], knowledge: { enabled: false }, c2: { enabled: false } },
         '/api/tool-guard': { enabled: true, rules: [] },

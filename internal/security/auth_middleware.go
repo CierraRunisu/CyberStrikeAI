@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"cyberstrike-ai/internal/authctx"
-	"cyberstrike-ai/internal/database"
 
 	"github.com/gin-gonic/gin"
 )
@@ -67,52 +66,6 @@ func RequirePermission(permission string) gin.HandlerFunc {
 			"error":      "权限不足",
 			"permission": permission,
 		})
-	}
-}
-
-func RequireAnyPermission(permissions ...string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		for _, permission := range permissions {
-			if SessionHasPermission(c, permission) {
-				c.Next()
-				return
-			}
-		}
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-			"error":       "权限不足",
-			"permissions": permissions,
-		})
-	}
-}
-
-func RequireResourcePermission(db *database.DB, permission, resourceType, paramName string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if !SessionHasPermission(c, permission) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"error":      "权限不足",
-				"permission": permission,
-			})
-			return
-		}
-		if db == nil {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "资源鉴权服务不可用"})
-			return
-		}
-		resourceID := strings.TrimSpace(c.Param(paramName))
-		if resourceID == "" {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "资源 ID 不能为空"})
-			return
-		}
-		session, ok := CurrentSession(c)
-		if !ok || !db.UserCanAccessResource(session.UserID, session.Scope, resourceType, resourceID) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"error":         "无权访问该资源",
-				"resource_type": resourceType,
-				"resource_id":   resourceID,
-			})
-			return
-		}
-		c.Next()
 	}
 }
 

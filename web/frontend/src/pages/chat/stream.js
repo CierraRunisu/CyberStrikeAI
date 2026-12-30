@@ -415,10 +415,6 @@ export function applyStreamEvent(state, event) {
     return state;
 }
 
-export function isLiveStreaming(live) {
-    return Boolean(live) && live.status === 'streaming';
-}
-
 // Labels are getters so the badge follows the active language on every render.
 export const LIVE_STATUS_META = {
     streaming: { get label() { return translate('chat.liveStatus.streaming', null, '生成中'); }, color: 'blue' },

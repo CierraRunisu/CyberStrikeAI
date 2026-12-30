@@ -115,8 +115,6 @@ type ManualAgentContinuationInput struct {
 	Prompt         string
 }
 
-func DefaultTaskCenterAgentPrompt() string { return defaultTaskCenterPrompt }
-
 type AgentResultConsumptionView struct {
 	Consumed                  bool     `json:"consumed"`
 	TaskID                    string   `json:"task_id"`

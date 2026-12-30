@@ -29,15 +29,6 @@ func workflowRuntimeFrom(ctx context.Context) *workflowRuntime {
 	return rt
 }
 
-func newWorkflowRuntime(args RunArgs, runID string, idx *graphIndex, inputs map[string]interface{}) *workflowRuntime {
-	return &workflowRuntime{
-		args:  args,
-		runID: runID,
-		idx:   idx,
-		state: newWorkflowLocalState(inputs, runID),
-	}
-}
-
 // RunArgs is the execution context for a role-bound workflow run.
 type RunArgs struct {
 	DB                 *database.DB

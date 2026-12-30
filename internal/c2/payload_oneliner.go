@@ -3,7 +3,6 @@ package c2
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"cyberstrike-ai/internal/database"
@@ -202,9 +201,4 @@ func GenerateOneliner(in OnelinerInput) (string, error) {
 		), nil
 	}
 	return "", fmt.Errorf("unsupported oneliner kind: %s", in.Kind)
-}
-
-// urlEncodeForShell URL 编码字符串，避免特殊字符在 shell 中破坏转义
-func urlEncodeForShell(s string) string {
-	return url.QueryEscape(s)
 }

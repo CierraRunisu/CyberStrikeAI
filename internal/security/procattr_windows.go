@@ -41,11 +41,6 @@ func terminateProcessGroup(rootPID int, cmd *exec.Cmd) {
 	}
 }
 
-// terminateCmdTree 使用 taskkill /F /T 终止进程及其子进程（Windows 上 Process.Kill 无法保证杀掉 python 等孙进程）。
-func terminateCmdTree(cmd *exec.Cmd) {
-	terminateProcessGroup(0, cmd)
-}
-
 func stopProcessGroup(pid int, cmd *exec.Cmd) {
 	// Windows has no portable SIGTERM equivalent for arbitrary console jobs.
 	terminateProcessGroup(pid, cmd)

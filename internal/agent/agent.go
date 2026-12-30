@@ -154,21 +154,6 @@ func (cm ChatMessage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(aux)
 }
 
-// OpenAIRequest OpenAI API请求
-type OpenAIRequest struct {
-	Model    string        `json:"model"`
-	Messages []ChatMessage `json:"messages"`
-	Tools    []Tool        `json:"tools,omitempty"`
-	Stream   bool          `json:"stream,omitempty"`
-}
-
-// OpenAIResponse OpenAI API响应
-type OpenAIResponse struct {
-	ID      string   `json:"id"`
-	Choices []Choice `json:"choices"`
-	Error   *Error   `json:"error,omitempty"`
-}
-
 // Choice 选择
 type Choice struct {
 	Message      MessageWithTools `json:"message"`
@@ -905,18 +890,4 @@ func (a *Agent) CancelRunningMCPToolsForConversation(conversationID, note string
 		}
 	}
 	return cancelled
-}
-
-// extractQuotedToolName 尝试从错误信息中提取被引用的工具名称
-func extractQuotedToolName(errMsg string) string {
-	start := strings.Index(errMsg, "\"")
-	if start == -1 {
-		return ""
-	}
-	rest := errMsg[start+1:]
-	end := strings.Index(rest, "\"")
-	if end == -1 {
-		return ""
-	}
-	return rest[:end]
 }

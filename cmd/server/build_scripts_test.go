@@ -257,8 +257,8 @@ func TestContainerModeCLIAndVersionSync(t *testing.T) {
 		t.Fatalf("unexpected synced config:\n%s", got)
 	}
 
-	handled, code := updateCommandIfNeeded(linkCfg, false, true, false)
+	handled, code := updateCommandWithOptions(linkCfg, false, true, false, false)
 	if !handled || code != 1 {
-		t.Fatalf("updateCommandIfNeeded in container mode = (%v, %d), want (true, 1)", handled, code)
+		t.Fatalf("updateCommandWithOptions in container mode = (%v, %d), want (true, 1)", handled, code)
 	}
 }

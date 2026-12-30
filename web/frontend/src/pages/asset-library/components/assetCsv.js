@@ -26,7 +26,7 @@ function normalizeHeader(value) {
         .replace(/[\s_\-/.（）()]+/g, '');
 }
 
-export function columnForHeader(value) {
+function columnForHeader(value) {
     const normalized = normalizeHeader(value);
     if (!normalized) return '';
     return IMPORT_COLUMNS.find(column => (IMPORT_HEADER_ALIASES[column] || [])
@@ -34,7 +34,7 @@ export function columnForHeader(value) {
 }
 
 /** RFC4180 风格 CSV 解析（支持引号、转义引号、CRLF/BOM）。 */
-export function parseCsv(text) {
+function parseCsv(text) {
     const source = String(text ?? '').replace(/^\uFEFF/, '');
     const rows = [];
     let row = [];

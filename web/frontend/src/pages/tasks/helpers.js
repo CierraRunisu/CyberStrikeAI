@@ -3,7 +3,7 @@
 import { formatDateTime } from '../../lib/format.js';
 import { translate } from '../../lib/messages.js';
 
-export const QUEUE_STATUS = {
+const QUEUE_STATUS = {
     pending: { color: 'amber' },
     running: { color: 'blue' },
     paused: { color: 'grey' },
@@ -25,9 +25,6 @@ const HITL_POLICY_VALUES = ['', 'off', 'human', 'audit_agent', 'review_edit'];
 const SCHEDULE_MODE_VALUES = ['manual', 'cron'];
 
 export const AGENT_MODES = AGENT_MODE_VALUES.map(value => ({ value }));
-export const HITL_POLICIES = HITL_POLICY_VALUES.map(value => ({ value }));
-export const SCHEDULE_MODES = SCHEDULE_MODE_VALUES.map(value => ({ value }));
-
 export const QUEUE_STATUS_FILTERS = [
     { value: 'all', key: 'common.allStatuses' },
     { value: 'pending', key: 'tasks.statusPending' },
@@ -80,7 +77,7 @@ export function hitlPolicyOptions(t = translate) {
     return HITL_POLICY_VALUES.map(value => ({ value, label: hitlPolicyLabel(value, t) }));
 }
 
-export function scheduleModeLabel(mode, t = translate) {
+function scheduleModeLabel(mode, t = translate) {
     switch (String(mode || 'manual')) {
         case 'cron': return t('tasks.scheduleModeCron', null, 'Cron 调度');
         default: return t('batchImportModal.scheduleModeManual', null, '手工执行');
@@ -91,7 +88,7 @@ export function scheduleModeOptions(t = translate) {
     return SCHEDULE_MODE_VALUES.map(value => ({ value, label: scheduleModeLabel(value, t) }));
 }
 
-export function taskStatusLabel(status, t = translate) {
+function taskStatusLabel(status, t = translate) {
     switch (String(status || '')) {
         case 'pending': return t('tasks.statusPending', null, '待执行');
         case 'running': return t('tasks.statusRunning', null, '执行中');

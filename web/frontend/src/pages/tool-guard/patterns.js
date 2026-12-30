@@ -21,7 +21,7 @@ function escapeLiteral(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function isDomain(value) {
+function isDomain(value) {
     const parts = value.split('.');
     return value.length <= 253 && parts.length > 1 && !/^\d+$/.test(parts.at(-1))
         && parts.every(part => /^[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?$/u.test(part));

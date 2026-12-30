@@ -1,7 +1,7 @@
 import { api } from '../../lib/http';
 import { translate } from '../../lib/messages.js';
 
-export const PROVIDER_META = {
+const PROVIDER_META = {
     arl: {
         id: 'arl',
         version: '2.6.3',
@@ -68,7 +68,7 @@ export function taskStatusMeta(status) {
     return TASK_STATUS_META[key] || { color: 'grey', label: status || translate('tasks.unknown', null, '未知') };
 }
 
-export const SYNC_STATUS_META = {
+const SYNC_STATUS_META = {
     waiting: { color: 'grey', get label() { return translate('asmScan.status.syncWaiting', null, '等待完成'); } },
     pending: { color: 'cyan', get label() { return translate('asmScan.status.syncPending', null, '待本地化'); } },
     syncing: { color: 'blue', get label() { return translate('asmScan.status.syncing', null, '本地化中'); } },
@@ -82,7 +82,7 @@ export function syncStatusMeta(status) {
     return SYNC_STATUS_META[key] || { color: 'grey', label: status || translate('tasks.unknown', null, '未知') };
 }
 
-export const CONTINUATION_STATUS_META = {
+const CONTINUATION_STATUS_META = {
     waiting: { color: 'cyan', get label() { return translate('asmScan.status.contWaiting', null, '等待扫描与本地化'); } },
     ready: { color: 'blue', get label() { return translate('asmScan.status.contReady', null, '就绪待投递'); } },
     queued: { color: 'blue', get label() { return translate('asmScan.status.contQueued', null, '等待当前回合空闲'); } },
@@ -100,7 +100,7 @@ export function continuationStatusMeta(status) {
     return CONTINUATION_STATUS_META[key] || { color: 'grey', label: status || translate('tasks.unknown', null, '未知') };
 }
 
-export const RESOURCE_STATUS_META = {
+const RESOURCE_STATUS_META = {
     connected: { color: 'green', get label() { return translate('asmScan.status.resConnected', null, '连接正常'); } },
     ok: { color: 'green', get label() { return translate('asmScan.status.resConnected', null, '连接正常'); } },
     error: { color: 'red', get label() { return translate('asmScan.status.resError', null, '连接异常'); } },
@@ -114,7 +114,7 @@ export function resourceStatusMeta(status, enabled = true) {
     return RESOURCE_STATUS_META[key] || { color: 'grey', label: status || translate('asmScan.status.resUnknown', null, '未测试') };
 }
 
-export const PRESET_META = {
+const PRESET_META = {
     quick_discovery: { color: 'cyan', get badge() { return translate('asmScan.preset.quickDiscovery', null, '低负载'); } },
     information_collection: { color: 'blue', get badge() { return translate('asmScan.preset.informationCollection', null, '信息收集'); } },
     vulnerability_assessment: { color: 'orange', get badge() { return translate('asmScan.preset.vulnerabilityAssessment', null, '漏洞巡检'); } },

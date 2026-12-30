@@ -3,8 +3,6 @@ package project
 import (
 	"fmt"
 	"strings"
-
-	"cyberstrike-ai/internal/projectprompt"
 )
 
 // 事实 category 常量（写入 upsert_project_fact 的 category 字段）。
@@ -115,11 +113,6 @@ const envFactBodyTemplate = `## 摘要
 
 ## 关联
 - 相关 fact_key: <可选>`
-
-// FactRecordingGuidanceBlock 写入系统提示：要求事实沉淀攻击链上下文而非仅结论。
-func FactRecordingGuidanceBlock() string {
-	return projectprompt.FactRecordingGuidanceBlock()
-}
 
 // SparseBodyWarning 攻击链类事实 body 不足时的工具返回提示（不阻断保存）。
 func SparseBodyWarning(category, factKey string) string {

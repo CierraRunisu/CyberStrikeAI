@@ -108,7 +108,7 @@ func TestGenerateDraftFromLLMUsesOpenAICompatibleEndpoint(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	result, err := GenerateDraftFromLLM(context.Background(), DraftRequest{
+	result, err := GenerateDraftFromLLMWithRuntime(context.Background(), config.AgentRuntimeConfig{}, DraftRequest{
 		Prompt:         "对目标做端口扫描并输出报告",
 		AvailableTools: []DraftTool{{Key: "nmap", Name: "nmap", Enabled: true}},
 	}, config.OpenAIConfig{APIKey: "test-key", BaseURL: srv.URL, Model: "test-model"})
@@ -135,7 +135,7 @@ func TestGenerateDraftFromLLMReturnsErrorOnMalformedJSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := GenerateDraftFromLLM(context.Background(), DraftRequest{
+	_, err := GenerateDraftFromLLMWithRuntime(context.Background(), config.AgentRuntimeConfig{}, DraftRequest{
 		Prompt: "随便生成一个工作流，要求所有节点都用到输出变量",
 		Options: DraftOptions{
 			IncludeObjective: true,

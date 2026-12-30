@@ -16,6 +16,7 @@ import (
 	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/monitor"
 	"cyberstrike-ai/internal/security"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -199,11 +200,6 @@ func (h *MonitorHandler) monitorRetentionDays() int {
 	return config.MonitorConfig{}.RetentionDaysEffective()
 }
 
-func (h *MonitorHandler) loadExecutions() []*mcp.ToolExecution {
-	executions, _ := h.loadExecutionsWithPagination(1, 1000, "", "")
-	return executions
-}
-
 func (h *MonitorHandler) loadExecutionListWithPagination(page, pageSize int, status, toolName string, access database.RBACListAccess) ([]*mcp.ToolExecution, int) {
 	if h.db == nil {
 		allExecutions := filterToolExecutionsForAccess(h.mcpServer.GetAllExecutions(), access, h.db)
@@ -352,78 +348,6 @@ func (h *MonitorHandler) monitorExecutionAllowed(c *gin.Context, id string) bool
 		}
 	}
 	return h.db != nil && h.db.UserCanAccessToolExecution(access.UserID, access.Scope, id)
-}
-
-func (h *MonitorHandler) loadExecutionsWithPagination(page, pageSize int, status, toolName string) ([]*mcp.ToolExecution, int) {
-	if h.db == nil {
-		allExecutions := h.mcpServer.GetAllExecutions()
-		// 如果指定了状态筛选或工具筛选，先进行筛选
-		if status != "" || toolName != "" {
-			filtered := make([]*mcp.ToolExecution, 0)
-			for _, exec := range allExecutions {
-				matchStatus := status == "" || exec.Status == status
-				// 支持部分匹配（模糊搜索）
-				matchTool := toolNameFilterMatches(exec.ToolName, toolName)
-				if matchStatus && matchTool {
-					filtered = append(filtered, exec)
-				}
-			}
-			allExecutions = filtered
-		}
-		total := len(allExecutions)
-		offset := (page - 1) * pageSize
-		end := offset + pageSize
-		if end > total {
-			end = total
-		}
-		if offset >= total {
-			return []*mcp.ToolExecution{}, total
-		}
-		return allExecutions[offset:end], total
-	}
-
-	offset := (page - 1) * pageSize
-	executions, err := h.db.LoadToolExecutionsWithPagination(offset, pageSize, status, toolName)
-	if err != nil {
-		h.logger.Warn("从数据库加载执行记录失败，回退到内存数据", zap.Error(err))
-		allExecutions := h.mcpServer.GetAllExecutions()
-		// 如果指定了状态筛选或工具筛选，先进行筛选
-		if status != "" || toolName != "" {
-			filtered := make([]*mcp.ToolExecution, 0)
-			for _, exec := range allExecutions {
-				matchStatus := status == "" || exec.Status == status
-				// 支持部分匹配（模糊搜索）
-				matchTool := toolNameFilterMatches(exec.ToolName, toolName)
-				if matchStatus && matchTool {
-					filtered = append(filtered, exec)
-				}
-			}
-			allExecutions = filtered
-		}
-		total := len(allExecutions)
-		offset := (page - 1) * pageSize
-		end := offset + pageSize
-		if end > total {
-			end = total
-		}
-		if offset >= total {
-			return []*mcp.ToolExecution{}, total
-		}
-		return allExecutions[offset:end], total
-	}
-
-	// 获取总数（考虑状态筛选和工具筛选）
-	total, err := h.db.CountToolExecutions(status, toolName)
-	if err != nil {
-		h.logger.Warn("获取执行记录总数失败", zap.Error(err))
-		// 回退：使用已加载的记录数估算
-		total = offset + len(executions)
-		if len(executions) == pageSize {
-			total = offset + len(executions) + 1
-		}
-	}
-
-	return executions, total
 }
 
 func (h *MonitorHandler) loadStatsSummary(topN int) (*MonitorStatsSummary, []*mcp.ToolStats) {

@@ -261,10 +261,6 @@ func GenerateDraftFromNaturalLanguage(ctx context.Context, req DraftRequest) (*D
 	}, nil
 }
 
-func GenerateDraftFromLLM(ctx context.Context, req DraftRequest, oa config.OpenAIConfig) (*DraftResult, error) {
-	return GenerateDraftFromLLMWithRuntime(ctx, config.AgentRuntimeConfig{}, req, oa)
-}
-
 func GenerateDraftFromLLMWithRuntime(ctx context.Context, runtime config.AgentRuntimeConfig, req DraftRequest, oa config.OpenAIConfig) (*DraftResult, error) {
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {

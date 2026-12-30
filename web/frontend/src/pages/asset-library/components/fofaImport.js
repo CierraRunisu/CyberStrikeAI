@@ -24,7 +24,7 @@ function firstValue(row, fields, names) {
 }
 
 /** 把一条检索结果转换成 /assets/import 可接受的资产对象。 */
-export function fofaRowToAsset(row, fields, provider = 'fofa') {
+function fofaRowToAsset(row, fields, provider = 'fofa') {
     const port = Number.parseInt(cellValue(row, fields, 'port'), 10);
     const rawIP = firstValue(row, fields, ['ip', 'ip_str']);
     const ip = isIPv4(rawIP) || isIPv6(rawIP) ? rawIP.toLowerCase() : '';

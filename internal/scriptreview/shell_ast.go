@@ -23,12 +23,6 @@ type RelatedScript struct {
 	Content string `json:"content"`
 }
 
-type astClause struct {
-	tokens []word
-	offset int
-	raw    string
-}
-
 // splitSafeCdChain splits a shell command of the form `cd <static_dir> && <script_cmd>`
 // (allowing multiple leading `cd` clauses chained by `&&`) without allowing arbitrary
 // side-effecting compound commands (`cat file; python run.py` still requires human review).

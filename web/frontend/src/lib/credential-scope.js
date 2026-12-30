@@ -6,7 +6,7 @@ const EXCLUSION_LINE_RE = /(排除|禁止|严禁|不得|exclude|out[- ]of[- ]sco
 const AUTH_ENDPOINT_RE = /(login|signin|sign-in|sso|oauth|auth|session|token|cas|passport)/i;
 const DECLARED_URL_RE = /https?:\/\/[^\s"'<>，。；！？、)）\]】]+/gi;
 
-export function splitCredentialScopeText(raw) {
+function splitCredentialScopeText(raw) {
     const text = String(raw ?? '');
     if (!text.trim()) return [];
     const out = [];
