@@ -689,6 +689,7 @@ test.describe('chat composer settings', () => {
             const menu = page.locator('.chat-reasoning-mode-menu');
             await expect(popover).toBeVisible();
             await expect(popover.getByRole('combobox')).toHaveCount(1);
+            await expect(popover.getByRole('combobox', { name: label('deepAssessments.modelProfile.label'), exact: true })).toHaveCount(0);
             await expect(channel).toHaveAttribute('aria-labelledby', /\S+/);
             await expect(popover.getByRole('combobox', { name: label('chat.hitlModeLabel'), exact: true })).toHaveCount(0);
             await channel.click();

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"cyberstrike-ai/internal/agentfinalizer"
+	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/multiagent"
 	"github.com/gin-gonic/gin"
 	"net/http"
@@ -13,6 +14,10 @@ func (h *AgentHandler) runSingleJSON(taskCtx, baseCtx context.Context, cancelWit
 	taskCtx = multiagent.WithHITLToolInterceptor(taskCtx, func(ctx context.Context, toolName, arguments string) (string, error) {
 		return h.interceptHITLForAgentTool(ctx, cancelWithCause, prep.ConversationID, prep.AssistantMessageID, nil, toolName, arguments)
 	})
+	taskCtx = multiagent.WithExplicitAIChannel(taskCtx, req.AIChannelID)
+	if req.ModelProfile != nil {
+		taskCtx = multiagent.WithModelProfile(taskCtx, config.NormalizeModelProfile(*req.ModelProfile))
+	}
 
 	if h.config == nil {
 		respond(http.StatusInternalServerError, gin.H{"error": "服务器配置未加载"})

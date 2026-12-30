@@ -10,6 +10,7 @@ import (
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/mcp/builtin"
+	"cyberstrike-ai/internal/modeltier"
 	"cyberstrike-ai/internal/security"
 
 	"github.com/gin-gonic/gin"
@@ -155,14 +156,25 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 			h.logger.Warn("更新对话编排配置失败", zap.String("conversationId", conversationID), zap.String("agentProfile", *profilePersist), zap.Error(err))
 		}
 	}
+	mp := ""
 	if req.ModelProfile != nil {
-		mp := config.NormalizeModelProfile(*req.ModelProfile)
-		if mp == "inherit" {
+		mp = config.NormalizeModelProfile(*req.ModelProfile)
+		if mp == modeltier.ProfileInherit {
 			mp = ""
 		}
-		if err := h.db.SetConversationModelProfile(conversationID, mp); err != nil {
-			h.logger.Warn("更新对话模型分层策略失败", zap.String("conversationId", conversationID), zap.String("modelProfile", mp), zap.Error(err))
+	} else if strings.TrimSpace(req.AIChannelID) == "" && req.Reasoning != nil {
+		allowClient := true
+		if h.config != nil {
+			if oa, _, ok := h.config.ResolveAIChannel(""); ok {
+				allowClient = oa.Reasoning.AllowClientReasoningEffective()
+			}
 		}
+		if allowClient {
+			mp = modeltier.ProfileFromReasoning(req.Reasoning.Mode, req.Reasoning.Effort)
+		}
+	}
+	if err := h.db.SetConversationModelProfile(conversationID, mp); err != nil {
+		h.logger.Warn("更新对话模型分层策略失败", zap.String("conversationId", conversationID), zap.String("modelProfile", mp), zap.Error(err))
 	}
 
 	agentHistoryMessages, err := h.loadHistoryFromAgentTrace(conversationID)

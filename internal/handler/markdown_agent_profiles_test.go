@@ -209,6 +209,27 @@ func TestAgentProfilePersistenceAcrossProjectConversationAndBatchQueue(t *testin
 		t.Fatalf("conversation after explicit profile: %+v", conv)
 	}
 
+	// Thinking intensity automatically activates and resets conversation model_profile when following default channel.
+	if _, err := ah.prepareMultiAgentSession(&ChatRequest{
+		ConversationID: prep.ConversationID,
+		Message:        "ultra reasoning turn",
+		Reasoning:      &ChatReasoningRequest{Mode: "on", Effort: "max"},
+	}, makeCtx(), "multi_agent_stream"); err != nil {
+		t.Fatal(err)
+	}
+	if mp, err := db.GetConversationModelProfile(prep.ConversationID); err != nil || mp != "max" {
+		t.Fatalf("expected model_profile=max from ultra reasoning, got %q (err=%v)", mp, err)
+	}
+	if _, err := ah.prepareMultiAgentSession(&ChatRequest{
+		ConversationID: prep.ConversationID,
+		Message:        "reset to default reasoning",
+	}, makeCtx(), "multi_agent_stream"); err != nil {
+		t.Fatal(err)
+	}
+	if mp, err := db.GetConversationModelProfile(prep.ConversationID); err != nil || mp != "" {
+		t.Fatalf("expected model_profile reset to empty on default reasoning, got %q (err=%v)", mp, err)
+	}
+
 	// Batch queue persists agentProfile in SQLite across fresh manager reload.
 	q, err := ah.batchTaskManager.CreateBatchQueue("Q", "", "supervisor", "manual", "", proj.ID, nil, 1, []string{"t1"})
 	if err != nil {

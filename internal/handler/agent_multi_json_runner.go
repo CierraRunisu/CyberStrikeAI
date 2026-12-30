@@ -17,6 +17,10 @@ func (h *AgentHandler) runMultiJSON(taskCtx, baseCtx context.Context, cancelWith
 	taskCtx = multiagent.WithHITLToolInterceptor(taskCtx, func(ctx context.Context, toolName, arguments string) (string, error) {
 		return h.interceptHITLForAgentTool(ctx, cancelWithCause, prep.ConversationID, prep.AssistantMessageID, nil, toolName, arguments)
 	})
+	taskCtx = multiagent.WithExplicitAIChannel(taskCtx, req.AIChannelID)
+	if req.ModelProfile != nil {
+		taskCtx = multiagent.WithModelProfile(taskCtx, config.NormalizeModelProfile(*req.ModelProfile))
+	}
 	runCfg, _, err := h.configForAIChannel(req.AIChannelID)
 	if err != nil {
 		respond(http.StatusBadRequest, gin.H{"error": err.Error()})

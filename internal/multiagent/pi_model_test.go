@@ -12,6 +12,7 @@ import (
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/config"
+	"cyberstrike-ai/internal/reasoning"
 	"go.uber.org/zap"
 )
 
@@ -455,5 +456,71 @@ func TestPiModelOpenCodeGoHeaders(t *testing.T) {
 		if got := h(""); len(got) != 1 || got["User-Agent"] != "fixture" {
 			t.Fatal("non-Go channel gained an automatic routing ID")
 		}
+	}
+}
+
+func TestThinkingIntensityAutoActivatesTierRoutingAndRespectsExplicitChannel(t *testing.T) {
+	t.Cleanup(agentruntime.CloseIdleWorkers)
+	cfg := piTestConfig(t)
+
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-high":
+			piReply(w, "", "", nil, "routed:high")
+		case "Bearer sk-mid":
+			piReply(w, "", "", nil, "routed:mid")
+		case "Bearer sk-low":
+			piReply(w, "", "", nil, "routed:low")
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer gateway.Close()
+
+	cfg.AI = config.AIConfig{
+		DefaultChannel: "ch-mid",
+		Channels: map[string]config.AIChannelConfig{
+			"ch-high": {Name: "Flagship", Provider: "openai_compatible", BaseURL: gateway.URL + "/v1", APIKey: "sk-high", Model: "model-high", Tier: "high"},
+			"ch-mid":  {Name: "Balanced", Provider: "openai_compatible", BaseURL: gateway.URL + "/v1", APIKey: "sk-mid", Model: "model-mid", Tier: "mid"},
+			"ch-low":  {Name: "Fast", Provider: "openai_compatible", BaseURL: gateway.URL + "/v1", APIKey: "sk-low", Model: "model-low", Tier: "low"},
+		},
+	}
+	cfg.ApplyDefaultAIChannel()
+	cfg.MultiAgent.Skills.Disable = true
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	for _, tc := range []struct {
+		name            string
+		explicitChannel string
+		intent          *reasoning.ClientIntent
+		want            string
+	}{
+		{"default follows default channel", "", nil, "routed:mid"},
+		{"off activates low fast tier", "", &reasoning.ClientIntent{Mode: "off"}, "routed:low"},
+		{"low effort activates low fast tier", "", &reasoning.ClientIntent{Mode: "on", Effort: "low"}, "routed:low"},
+		{"medium effort activates mid tier", "", &reasoning.ClientIntent{Mode: "on", Effort: "medium"}, "routed:mid"},
+		{"ultra effort activates high flagship tier", "", &reasoning.ClientIntent{Mode: "on", Effort: "max"}, "routed:high"},
+		{"explicit channel is preserved even on ultra effort", "ch-low", &reasoning.ClientIntent{Mode: "on", Effort: "max"}, "routed:low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runCfg := *cfg
+			if tc.explicitChannel != "" {
+				oa, _, ok := cfg.ResolveAIChannel(tc.explicitChannel)
+				if !ok {
+					t.Fatalf("resolve %s failed", tc.explicitChannel)
+				}
+				runCfg.OpenAI = oa
+			}
+			runCtx := WithExplicitAIChannel(ctx, tc.explicitChannel)
+			res, err := RunSingleAgent(runCtx, &runCfg, &runCfg.MultiAgent, piTestAgent(&runCfg, nil), nil, zap.NewNop(), "", "", "Say ok", nil, nil, nil, tc.intent, "")
+			if err != nil {
+				t.Fatalf("RunSingleAgent error: %v", err)
+			}
+			if res == nil || res.Response != tc.want {
+				t.Fatalf("got response %+v, want %q", res, tc.want)
+			}
+		})
 	}
 }

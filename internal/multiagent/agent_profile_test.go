@@ -7,6 +7,8 @@ import (
 
 	"cyberstrike-ai/internal/agents"
 	"cyberstrike-ai/internal/config"
+	"cyberstrike-ai/internal/modeltier"
+	"cyberstrike-ai/internal/reasoning"
 )
 
 func TestSelectAgentProfile(t *testing.T) {
@@ -50,5 +52,42 @@ func TestResolveAgentProfileIDPrefersExplicitOverride(t *testing.T) {
 	}
 	if got := ResolveAgentProfileID(context.Background(), nil, "c", "p"); got != "" {
 		t.Fatalf("no db: %q", got)
+	}
+}
+
+func TestResolveEffectiveModelProfileWithReasoning(t *testing.T) {
+	playbook := &agents.OrchestratorMarkdown{
+		AgentName:      "red-team",
+		PlaybookPolicy: &config.PlaybookPolicyConfig{DefaultModelProfile: "eco"},
+	}
+
+	// Default / unset effort falls through to playbook policy.
+	if got := ResolveEffectiveModelProfileWithReasoning(context.Background(), nil, "", "", playbook, &reasoning.ClientIntent{Mode: "default"}, true); got != modeltier.ProfileEco {
+		t.Fatalf("expected playbook fallback eco, got %q", got)
+	}
+
+	// Reasoning effort automatically activates matching tier profile when following default channel.
+	if got := ResolveEffectiveModelProfileWithReasoning(context.Background(), nil, "", "", playbook, &reasoning.ClientIntent{Mode: "on", Effort: "max"}, true); got != modeltier.ProfileMax {
+		t.Fatalf("expected max from ultra effort, got %q", got)
+	}
+	if got := ResolveEffectiveModelProfileWithReasoning(context.Background(), nil, "", "", playbook, &reasoning.ClientIntent{Mode: "on", Effort: "low"}, true); got != modeltier.ProfileTest {
+		t.Fatalf("expected test from low effort, got %q", got)
+	}
+	if got := ResolveEffectiveModelProfileWithReasoning(context.Background(), nil, "", "", nil, &reasoning.ClientIntent{Mode: "on", Effort: "high"}, true); got != modeltier.ProfileEco {
+		t.Fatalf("expected eco from high effort, got %q", got)
+	}
+
+	// Explicit AI channel or blocked client reasoning suppresses automatic tier override.
+	pinnedCtx := WithExplicitAIChannel(context.Background(), "custom-deepseek")
+	if got := ResolveEffectiveModelProfileWithReasoning(pinnedCtx, nil, "", "", nil, &reasoning.ClientIntent{Mode: "on", Effort: "max"}, true); got != modeltier.ProfileInherit {
+		t.Fatalf("expected inherit when explicit AI channel pinned, got %q", got)
+	}
+	if got := ResolveEffectiveModelProfileWithReasoning(context.Background(), nil, "", "", nil, &reasoning.ClientIntent{Mode: "on", Effort: "max"}, false); got != modeltier.ProfileInherit {
+		t.Fatalf("expected inherit when client reasoning blocked, got %q", got)
+	}
+
+	// Explicit WithModelProfile takes highest precedence.
+	if got := ResolveEffectiveModelProfileWithReasoning(WithModelProfile(context.Background(), "test"), nil, "", "", playbook, &reasoning.ClientIntent{Mode: "on", Effort: "max"}, true); got != modeltier.ProfileTest {
+		t.Fatalf("expected explicit WithModelProfile test, got %q", got)
 	}
 }

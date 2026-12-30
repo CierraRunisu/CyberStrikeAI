@@ -259,6 +259,10 @@ func (h *AgentHandler) MultiAgentLoopStream(c *gin.Context) {
 		taskCtxLoop = multiagent.WithHITLToolInterceptor(taskCtxLoop, func(ctx context.Context, toolName, arguments string) (string, error) {
 			return h.interceptHITLForAgentTool(ctx, cancelWithCause, conversationID, assistantMessageID, sendEvent, toolName, arguments)
 		})
+		taskCtxLoop = multiagent.WithExplicitAIChannel(taskCtxLoop, req.AIChannelID)
+		if req.ModelProfile != nil {
+			taskCtxLoop = multiagent.WithModelProfile(taskCtxLoop, config.NormalizeModelProfile(*req.ModelProfile))
+		}
 
 		result, runErr = multiagent.RunMultiAgent(
 			prep.withChatImages(taskCtxLoop, curFinalMessage),

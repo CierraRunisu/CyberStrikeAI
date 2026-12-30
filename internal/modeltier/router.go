@@ -69,6 +69,56 @@ func EffectiveModelProfile(overrides ...string) string {
 	return ProfileInherit
 }
 
+// ProfileFromReasoning maps a user-selected reasoning mode/effort (thinking intensity)
+// to the corresponding cognitive model routing profile when no explicit modelProfile is specified:
+//   - mode="off" or effort in {"minimal","low"} -> ProfileTest (fast lightweight tier across stages)
+//   - effort in {"medium","high"}               -> ProfileEco  (role-tiered routing: HIGH plan / MID exec / LOW recon)
+//   - effort in {"xhigh","max"}                 -> ProfileMax  (flagship HIGH tier across all stages)
+//   - default / unset effort                    -> ""          (no override; inherit playbook/project/default channel)
+func ProfileFromReasoning(mode, effort string) string {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "off" {
+		return ProfileTest
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal", "low":
+		return ProfileTest
+	case "medium", "high":
+		return ProfileEco
+	case "xhigh", "max":
+		return ProfileMax
+	default:
+		return ""
+	}
+}
+
+// SingleAgentTier resolves the target cognitive channel tier for single-agent chat turns
+// when automatic tier routing is active.
+func SingleAgentTier(mode, effort, effectiveProfile string) string {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "off" {
+		return TierLow
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal", "low":
+		return TierLow
+	case "medium":
+		return TierMid
+	case "high", "xhigh", "max":
+		return TierHigh
+	}
+	switch config.NormalizeModelProfile(effectiveProfile) {
+	case ProfileTest:
+		return TierLow
+	case ProfileEco:
+		return TierMid
+	case ProfileMax:
+		return TierHigh
+	default:
+		return ""
+	}
+}
+
 // SamePhysicalChannel matches multiagent.SamePhysicalAIChannel so multi-key accounts remain distinct
 // while identical physical endpoints are deduplicated across tiers and fallback lists.
 func SamePhysicalChannel(a, b config.OpenAIConfig) bool {

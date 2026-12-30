@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/agentfinalizer"
+	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/multiagent"
 
@@ -246,6 +247,10 @@ func (h *AgentHandler) SingleAgentLoopStream(c *gin.Context) {
 		taskCtxLoop = multiagent.WithHITLToolInterceptor(taskCtxLoop, func(ctx context.Context, toolName, arguments string) (string, error) {
 			return h.interceptHITLForAgentTool(ctx, cancelWithCause, conversationID, assistantMessageID, sendEvent, toolName, arguments)
 		})
+		taskCtxLoop = multiagent.WithExplicitAIChannel(taskCtxLoop, req.AIChannelID)
+		if req.ModelProfile != nil {
+			taskCtxLoop = multiagent.WithModelProfile(taskCtxLoop, config.NormalizeModelProfile(*req.ModelProfile))
+		}
 
 		result, runErr = multiagent.RunSingleAgent(
 			prep.withChatImages(taskCtxLoop, curFinalMessage),

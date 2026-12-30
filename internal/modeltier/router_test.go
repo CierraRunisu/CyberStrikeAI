@@ -109,3 +109,34 @@ func TestResolveCandidatesEcoMaxTestAndSmoothCollapse(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileFromReasoningAndSingleAgentTier(t *testing.T) {
+	cases := []struct {
+		mode        string
+		effort      string
+		wantProfile string
+		wantTier    string
+	}{
+		{"default", "", "", ""},
+		{"auto", "", "", ""},
+		{"on", "", "", ""},
+		{"off", "", ProfileTest, TierLow},
+		{"off", "max", ProfileTest, TierLow},
+		{"on", "minimal", ProfileTest, TierLow},
+		{"on", "low", ProfileTest, TierLow},
+		{"on", "medium", ProfileEco, TierMid},
+		{"auto", "high", ProfileEco, TierHigh},
+		{"on", "xhigh", ProfileMax, TierHigh},
+		{"auto", "max", ProfileMax, TierHigh},
+	}
+	for _, tc := range cases {
+		gotProfile := ProfileFromReasoning(tc.mode, tc.effort)
+		if gotProfile != tc.wantProfile {
+			t.Fatalf("ProfileFromReasoning(%q, %q) = %q, want %q", tc.mode, tc.effort, gotProfile, tc.wantProfile)
+		}
+		gotTier := SingleAgentTier(tc.mode, tc.effort, gotProfile)
+		if gotTier != tc.wantTier {
+			t.Fatalf("SingleAgentTier(%q, %q, %q) = %q, want %q", tc.mode, tc.effort, gotProfile, gotTier, tc.wantTier)
+		}
+	}
+}

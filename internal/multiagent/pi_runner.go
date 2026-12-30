@@ -77,11 +77,37 @@ func runPiSingle(ctx context.Context, cfg *config.Config, ag *agent.Agent, db *d
 	if ag == nil {
 		return nil, fmt.Errorf("Pi agent is nil")
 	}
+	runCfg := cfg
+	var singleFallbacks []config.OpenAIConfig
+	explicitChannel := ExplicitAIChannel(ctx)
+	explicitModelProfile, hasExplicitModelProfile := modelProfileOverride(ctx)
+	hasExplicitModelProfile = hasExplicitModelProfile && strings.TrimSpace(explicitModelProfile) != ""
+	allowClientReasoning := cfg != nil && cfg.OpenAI.Reasoning.AllowClientReasoningEffective()
+	if (explicitChannel == "" || hasExplicitModelProfile) && ((allowClientReasoning && intent != nil) || hasExplicitModelProfile) {
+		var mode, effort string
+		if allowClientReasoning && intent != nil {
+			mode, effort = intent.Mode, intent.Effort
+		}
+		effectiveProfile := ResolveEffectiveModelProfileWithReasoning(ctx, db, conversationID, projectID, nil, intent, allowClientReasoning)
+		if singleTier := modeltier.SingleAgentTier(mode, effort, effectiveProfile); singleTier != "" {
+			prof := effectiveProfile
+			if prof == modeltier.ProfileInherit {
+				prof = modeltier.ProfileEco
+			}
+			if cands, cErr := modeltier.ResolveCandidates(cfg, modeltier.ResolveOptions{
+				Profile:           prof,
+				RequestedTier:     singleTier,
+				ExplicitChannelID: explicitChannel,
+			}); cErr == nil && len(cands) > 0 {
+				runCfg, singleFallbacks = cloneConfigWithCandidates(cfg, cands)
+			}
+		}
+	}
 	instruction := ag.SystemInstruction()
 	prompt := project.AppendSystemPromptBlock(instruction, extra)
-	prompt = project.AppendVisionImageAnalysisIfReady(prompt, cfg.VisionReady())
-	return (&piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt,
-		systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent}).run(ctx, message)
+	prompt = project.AppendVisionImageAnalysisIfReady(prompt, runCfg.VisionReady())
+	return (&piRun{cfg: runCfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt,
+		systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent, fallbackOverride: singleFallbacks}).run(ctx, message)
 }
 
 func piToolSchema(properties map[string]any, required ...string) map[string]any {
@@ -185,8 +211,29 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		catalog = append(catalog, id+": "+sub.Description)
 	}
 	instruction, meta := resolveMainOrchestratorInstruction(mode, ma, profile)
+	explicitChannel := ExplicitAIChannel(ctx)
+	explicitModelProfile, hasExplicitModelProfile := modelProfileOverride(ctx)
+	hasExplicitModelProfile = hasExplicitModelProfile && strings.TrimSpace(explicitModelProfile) != ""
+	allowClientReasoning := cfg != nil && cfg.OpenAI.Reasoning.AllowClientReasoningEffective()
+	canTierRoute := explicitChannel == "" || hasExplicitModelProfile
+	effectiveModelProfile := ResolveEffectiveModelProfileWithReasoning(ctx, db, conversationID, projectID, profile, intent, allowClientReasoning)
+	mainCfg := cfg
+	var mainFallbacks []config.OpenAIConfig
+	if canTierRoute && effectiveModelProfile != modeltier.ProfileInherit {
+		mainTier := modeltier.TierHigh
+		if profile != nil && profile.ModelTier != "" {
+			mainTier = profile.ModelTier
+		}
+		if cands, cErr := modeltier.ResolveCandidates(cfg, modeltier.ResolveOptions{
+			Profile:           effectiveModelProfile,
+			RequestedTier:     mainTier,
+			ExplicitChannelID: explicitChannel,
+		}); cErr == nil && len(cands) > 0 {
+			mainCfg, mainFallbacks = cloneConfigWithCandidates(cfg, cands)
+		}
+	}
 	prompt := project.AppendSystemPromptBlock(instruction, extra)
-	prompt = project.AppendVisionImageAnalysisIfReady(prompt, cfg.VisionReady())
+	prompt = project.AppendVisionImageAnalysisIfReady(prompt, mainCfg.VisionReady())
 	prompt += "\n\nAvailable specialists:\n" + strings.Join(catalog, "\n") + "\nUse task to delegate a concrete objective. Each child receives only the tools permitted for it and this conversation. Verify evidence before reporting completion."
 	if mode == "plan_execute" {
 		prompt += "\nCreate a concrete plan using the available task-board tools or a concise plan in text. Delegate one step at a time to executor using task, examine the result, update the plan, and replan when evidence requires it. Finish with the verified deliverable."
@@ -198,21 +245,6 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 	sessionKey := mode
 	if profile != nil && !profile.IsDefault {
 		sessionKey = mode + ":" + profile.AgentName
-	}
-	effectiveModelProfile := ResolveEffectiveModelProfile(ctx, db, conversationID, projectID, profile)
-	mainCfg := cfg
-	var mainFallbacks []config.OpenAIConfig
-	if effectiveModelProfile != modeltier.ProfileInherit {
-		mainTier := modeltier.TierHigh
-		if profile != nil && profile.ModelTier != "" {
-			mainTier = profile.ModelTier
-		}
-		if cands, cErr := modeltier.ResolveCandidates(cfg, modeltier.ResolveOptions{
-			Profile:       effectiveModelProfile,
-			RequestedTier: mainTier,
-		}); cErr == nil && len(cands) > 0 {
-			mainCfg, mainFallbacks = cloneConfigWithCandidates(cfg, cands)
-		}
 	}
 	main := &piRun{cfg: mainCfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt, systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent, sessionKey: sessionKey, maxTurns: resolveMaxIterations(mainCfg, orchestratorMaxIterations), fallbackOverride: mainFallbacks}
 	str := map[string]any{"type": "string"}
@@ -291,14 +323,15 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		parentNames := main.availableCatalog
 		childCfg := cfg
 		var childFallbacks []config.OpenAIConfig
-		if effectiveModelProfile != modeltier.ProfileInherit {
+		if canTierRoute && effectiveModelProfile != modeltier.ProfileInherit {
 			subTier := sub.ModelTier
 			if subTier == "" {
 				subTier = modeltier.DefaultSpecialistTier(id)
 			}
 			if cands, cErr := modeltier.ResolveCandidates(cfg, modeltier.ResolveOptions{
-				Profile:       effectiveModelProfile,
-				RequestedTier: subTier,
+				Profile:           effectiveModelProfile,
+				RequestedTier:     subTier,
+				ExplicitChannelID: explicitChannel,
 			}); cErr == nil && len(cands) > 0 {
 				childCfg, childFallbacks = cloneConfigWithCandidates(cfg, cands)
 			}

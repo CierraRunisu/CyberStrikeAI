@@ -10,10 +10,26 @@ import (
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/modeltier"
 	"cyberstrike-ai/internal/project"
+	"cyberstrike-ai/internal/reasoning"
 )
 
 type agentProfileKey struct{}
 type modelProfileKey struct{}
+type explicitAIChannelKey struct{}
+
+// WithExplicitAIChannel 记录本次运行是否由调用方显式指定了单一 AI 通道（非「跟随默认通道」）。
+func WithExplicitAIChannel(ctx context.Context, channelID string) context.Context {
+	return context.WithValue(ctx, explicitAIChannelKey{}, strings.TrimSpace(channelID))
+}
+
+// ExplicitAIChannel 返回调用方显式指定的 AI 通道 ID；跟随默认通道时返回空字符串。
+func ExplicitAIChannel(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(explicitAIChannelKey{}).(string)
+	return strings.TrimSpace(v)
+}
 
 // WithModelProfile 为本次运行显式指定模型认知分层策略（inherit | eco | max | test）。
 func WithModelProfile(ctx context.Context, modelProfile string) context.Context {
@@ -31,9 +47,18 @@ func modelProfileOverride(ctx context.Context) (string, bool) {
 // ResolveEffectiveModelProfile 按优先级解析模型认知分层档位：
 // 运行上下文显式指定 > 对话保存的选择 > 剧本默认策略 > 项目 scope_json.default_model_profile > inherit。
 func ResolveEffectiveModelProfile(ctx context.Context, db *database.DB, conversationID, projectID string, profile *agents.OrchestratorMarkdown) string {
-	var ctxOverride, convPref, playbookPref, projPref string
+	return ResolveEffectiveModelProfileWithReasoning(ctx, db, conversationID, projectID, profile, nil, false)
+}
+
+// ResolveEffectiveModelProfileWithReasoning 按优先级解析模型认知分层档位：
+// 运行上下文显式指定 > 本轮思考强度自动映射（未手动锁定具体 AI 通道且通道允许客户端推理覆盖时） > 对话保存的选择 > 剧本默认策略 > 项目 scope_json.default_model_profile > inherit。
+func ResolveEffectiveModelProfileWithReasoning(ctx context.Context, db *database.DB, conversationID, projectID string, profile *agents.OrchestratorMarkdown, intent *reasoning.ClientIntent, allowClientReasoning bool) string {
+	var ctxOverride, reasoningPref, convPref, playbookPref, projPref string
 	if v, ok := modelProfileOverride(ctx); ok && strings.TrimSpace(v) != "" {
 		ctxOverride = v
+	}
+	if ExplicitAIChannel(ctx) == "" && allowClientReasoning && intent != nil {
+		reasoningPref = modeltier.ProfileFromReasoning(intent.Mode, intent.Effort)
 	}
 	if db != nil {
 		if cid := strings.TrimSpace(conversationID); cid != "" {
@@ -48,7 +73,7 @@ func ResolveEffectiveModelProfile(ctx context.Context, db *database.DB, conversa
 	if profile != nil && profile.PlaybookPolicy != nil {
 		playbookPref = profile.PlaybookPolicy.DefaultModelProfile
 	}
-	return modeltier.EffectiveModelProfile(ctxOverride, convPref, playbookPref, projPref)
+	return modeltier.EffectiveModelProfile(ctxOverride, reasoningPref, convPref, playbookPref, projPref)
 }
 
 // WithAgentProfile 为本次运行显式指定编排配置（主代理 ID），优先于对话与项目上的设置。
