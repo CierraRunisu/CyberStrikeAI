@@ -213,24 +213,24 @@ type FlywheelTrendPoint struct {
 
 // FlywheelOverviewStats renders the top-level Data Flywheel dashboard summary.
 type FlywheelOverviewStats struct {
-	DraftCandidates      int                  `json:"draft_candidates"`
-	PublishedCandidates  int                  `json:"published_candidates"`
-	RejectedCandidates   int                  `json:"rejected_candidates"`
-	BoostedItems         int                  `json:"boosted_items"`
-	NeedsReviewItems     int                  `json:"needs_review_items"`
-	ActiveFingerprints   int                  `json:"active_fingerprints"`
-	TrackedToolOutcomes  int                  `json:"tracked_tool_outcomes"`
-	EvalCaseCount        int                  `json:"eval_case_count"`
-	EvalRunCount         int                  `json:"eval_run_count"`
-	DatasetExportCount   int                  `json:"dataset_export_count"`
-	ConfirmedFindings    int                  `json:"confirmed_findings"`
-	FalsePosFindings     int                  `json:"false_positive_findings"`
+	DraftCandidates          int                  `json:"draft_candidates"`
+	PublishedCandidates      int                  `json:"published_candidates"`
+	RejectedCandidates       int                  `json:"rejected_candidates"`
+	BoostedItems             int                  `json:"boosted_items"`
+	NeedsReviewItems         int                  `json:"needs_review_items"`
+	ActiveFingerprints       int                  `json:"active_fingerprints"`
+	TrackedToolOutcomes      int                  `json:"tracked_tool_outcomes"`
+	EvalCaseCount            int                  `json:"eval_case_count"`
+	EvalRunCount             int                  `json:"eval_run_count"`
+	DatasetExportCount       int                  `json:"dataset_export_count"`
+	ConfirmedFindings        int                  `json:"confirmed_findings"`
+	FalsePosFindings         int                  `json:"false_positive_findings"`
 	OverallPrecisionRate     float64              `json:"overall_precision_rate"`
 	InitialBackfillCompleted bool                 `json:"initial_backfill_completed"`
 	LastBackfillAt           *time.Time           `json:"last_backfill_at,omitempty"`
 	TopItems                 []FlywheelItemMetric `json:"top_items"`
-	ReviewItems          []FlywheelItemMetric `json:"review_items"`
-	Trends               []FlywheelTrendPoint `json:"trends"`
+	ReviewItems              []FlywheelItemMetric `json:"review_items"`
+	Trends                   []FlywheelTrendPoint `json:"trends"`
 }
 
 func normalizeJSONOrDefault(raw, fallback string) string {

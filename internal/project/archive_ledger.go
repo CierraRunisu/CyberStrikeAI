@@ -76,15 +76,15 @@ type ConversationLedgerCommitOptions struct {
 
 // ConversationLedgerCommitResult 返回账本写入与归档结果。
 type ConversationLedgerCommitResult struct {
-	ConversationID string                `json:"conversation_id"`
-	ProjectID      string                `json:"project_id"`
-	Archived       bool                  `json:"archived"`
-	ArchivedAt     *time.Time            `json:"archived_at,omitempty"`
-	Digest         string                `json:"digest,omitempty"`
-	FactsCreated   int                   `json:"facts_created"`
-	FactsUpdated   int                   `json:"facts_updated"`
-	EdgesCreated   int                   `json:"edges_created"`
-	FactKeys       []string              `json:"fact_keys"`
+	ConversationID string                 `json:"conversation_id"`
+	ProjectID      string                 `json:"project_id"`
+	Archived       bool                   `json:"archived"`
+	ArchivedAt     *time.Time             `json:"archived_at,omitempty"`
+	Digest         string                 `json:"digest,omitempty"`
+	FactsCreated   int                    `json:"facts_created"`
+	FactsUpdated   int                    `json:"facts_updated"`
+	EdgesCreated   int                    `json:"edges_created"`
+	FactKeys       []string               `json:"fact_keys"`
 	Conversation   *database.Conversation `json:"conversation,omitempty"`
 }
 
@@ -745,14 +745,14 @@ type AssessmentCoverageSyncInput struct {
 }
 
 type AssessmentCoverageEntry struct {
-	Surface     string
-	RiskArea    string
-	Outcome     string // no_issue_found | ruled_out | not_applicable
-	Reason      string
-	ExecutionID string
-	StepID      string
+	Surface        string
+	RiskArea       string
+	Outcome        string // no_issue_found | ruled_out | not_applicable
+	Reason         string
+	ExecutionID    string
+	StepID         string
 	ConversationID string
-	UpdatedAt   time.Time
+	UpdatedAt      time.Time
 }
 
 type AssessmentClosedHypothesis struct {

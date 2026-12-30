@@ -25,12 +25,12 @@ for (const kind of ['sub', 'orchestrator']) {
         const name = drawer.getByPlaceholder(label('agentsPage.catalog.example'));
         await expect(name).toHaveValue(filename);
         await expect(name).toBeDisabled();
-        await expect(drawer.locator('textarea:visible')).toHaveValue(instruction);
+        await expect(drawer.locator('textarea#instruction')).toHaveValue(instruction);
         if (kind === 'sub') await expect(drawer.getByPlaceholder('toolName, mcp::tool')).toHaveValue(tools.join(', '));
         else await expect(drawer.getByPlaceholder('toolName, mcp::tool')).toHaveCount(0);
         expect(mockApi.calls('GET', file)).toHaveLength(1);
         const revised = '# Second draft\n\n**Edited**';
-        await drawer.locator('textarea:visible').fill(revised);
+        await drawer.locator('textarea#instruction').fill(revised);
         await saveButton(drawer).click();
         await expect(drawer).toBeHidden();
         await expect.poll(() => mockApi.calls('GET', path).length).toBeGreaterThan(reads);
@@ -38,7 +38,7 @@ for (const kind of ['sub', 'orchestrator']) {
         expect(mockApi.writes()[0]).toMatchObject({ method: 'PUT', path: file });
         expect(mockApi.writes()[0].body).toEqual({
             ...metadata, name: row.name, description: row.description, kind, tools: tools || [], instruction: revised,
-            mode: kind === 'sub' ? '' : 'deep', subagents: [], default: false
+            mode: kind === 'sub' ? '' : 'deep', model_tier: '', subagents: [], default: false
         });
     });
 }
@@ -56,10 +56,10 @@ test('failed reads never open a blank editor and failed saves keep the draft', a
     mockApi.respond('GET', file, { json: { ...row, instruction: 'Original' } });
     mockApi.fail('PUT', file, 'Write failed');
     await editButton(main).click();
-    await drawer.locator('textarea:visible').fill('Keep this draft');
+    await drawer.locator('textarea#instruction').fill('Keep this draft');
     await saveButton(drawer).click();
     await expect(page.getByText('Write failed')).toBeVisible();
-    await expect(drawer.locator('textarea:visible')).toHaveValue('Keep this draft');
+    await expect(drawer.locator('textarea#instruction')).toHaveValue('Keep this draft');
     expect(mockApi.writes()).toHaveLength(1);
     expect(mockApi.writes()[0].method).toBe('PUT');
 });
@@ -79,13 +79,13 @@ test('new agents still use POST and can be reopened for editing', async ({ page,
     await saveButton(drawer).click();
     await expect(drawer.getByText(label('agentsPage.instructionRequired'))).toBeVisible();
     expect(mockApi.writes()).toEqual([]);
-    await drawer.locator('textarea:visible').fill('New text');
+    await drawer.locator('textarea#instruction').fill('New text');
     await saveButton(drawer).click();
     await expect(drawer).toBeHidden();
     expect(mockApi.writes()).toHaveLength(1);
-    expect(mockApi.writes()[0]).toMatchObject({ method: 'POST', path, body: { ...row, instruction: 'New text', mode: '', subagents: [], default: false } });
+    expect(mockApi.writes()[0]).toMatchObject({ method: 'POST', path, body: { ...row, instruction: 'New text', mode: '', model_tier: '', subagents: [], default: false } });
     await editButton(main).click();
-    await expect(drawer.locator('textarea:visible')).toHaveValue('New text');
+    await expect(drawer.locator('textarea#instruction')).toHaveValue('New text');
 });
 
 test('creates a scoped orchestrator profile alongside the fixed default and shows load warnings', async ({ page, mockApi }) => {
@@ -110,7 +110,7 @@ test('creates a scoped orchestrator profile alongside the fixed default and show
     await drawer.locator('.semi-select').filter({ hasText: label('agentsPage.catalog.subagentsAll') }).click();
     await page.getByRole('option', { name: 'Recon (recon)' }).click();
     await page.keyboard.press('Escape');
-    await drawer.locator('textarea:visible').fill('Coordinate web testing');
+    await drawer.locator('textarea#instruction').fill('Coordinate web testing');
     await drawer.getByRole('button', { name: label('common.save'), exact: true }).click();
     await expect(drawer).toBeHidden();
     expect(mockApi.writes()).toHaveLength(1);

@@ -40,18 +40,18 @@ type RedactionReport struct {
 }
 
 var (
-	reAuthHeader   = regexp.MustCompile(`(?im)\b(Authorization|Proxy-Authorization|X-Api-Key|X-Auth-Token|X-Access-Token)\s*:\s*([^\r\n]+)`)
-	reCookieHeader = regexp.MustCompile(`(?im)\b(Cookie|Set-Cookie)\s*:\s*([^\r\n]+)`)
-	reJWT          = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
-	reCloudKeys    = regexp.MustCompile(`\b(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|LTAI[A-Za-z0-9]{12,24}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,})\b`)
-	rePEMBlock     = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reSecretKV     = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|auth_token|id_token|api_key|apikey|access_token|refresh_token|client_secret|private_key|session_id|jsessionid|phpsessid)\b(\s*[:=]\s*["']?)([^\s"'&;,}\]\r\n]{3,})`)
+	reAuthHeader    = regexp.MustCompile(`(?im)\b(Authorization|Proxy-Authorization|X-Api-Key|X-Auth-Token|X-Access-Token)\s*:\s*([^\r\n]+)`)
+	reCookieHeader  = regexp.MustCompile(`(?im)\b(Cookie|Set-Cookie)\s*:\s*([^\r\n]+)`)
+	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	reCloudKeys     = regexp.MustCompile(`\b(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|LTAI[A-Za-z0-9]{12,24}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,})\b`)
+	rePEMBlock      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reSecretKV      = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|auth_token|id_token|api_key|apikey|access_token|refresh_token|client_secret|private_key|session_id|jsessionid|phpsessid)\b(\s*[:=]\s*["']?)([^\s"'&;,}\]\r\n]{3,})`)
 	reBearerInline  = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*`)
 	reBenchmarkFlag = regexp.MustCompile(`(?i)(?:(?:flag|ctf|xben|csai_canary|dasctf|hgame|vnctf|rctf|sctf|picoctf|htb)\{[^}\r\n]{4,160}\}|\{[a-z0-9_-]{2,26}_[0-9a-f]{24}\})`)
 	reIPv4          = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`)
-	reEmail        = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b`)
-	reURLHost      = regexp.MustCompile(`(?i)\bhttps?://([A-Za-z0-9.-]+)(:\d+)?`)
-	reDomainToken  = regexp.MustCompile(`\b([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)\b`)
+	reEmail         = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b`)
+	reURLHost       = regexp.MustCompile(`(?i)\bhttps?://([A-Za-z0-9.-]+)(:\d+)?`)
+	reDomainToken   = regexp.MustCompile(`\b([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)\b`)
 )
 
 // Public specification/reference domains and common code/file extensions that are NOT target hostnames.

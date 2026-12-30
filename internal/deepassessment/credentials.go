@@ -157,16 +157,16 @@ func (s *Store) SaveCredential(taskID, credID string, revision int64, in Credent
 
 	now := time.Now().UTC()
 	out := CredentialSummary{
-		ID:          strings.TrimSpace(credID),
-		TaskID:      taskID,
-		Label:       in.Label,
-		RoleTag:     in.RoleTag,
-		AuthKind:    in.AuthKind,
+		ID:           strings.TrimSpace(credID),
+		TaskID:       taskID,
+		Label:        in.Label,
+		RoleTag:      in.RoleTag,
+		AuthKind:     in.AuthKind,
 		Username:     in.Username,
 		TargetScope:  in.TargetScope,
 		TargetScopes: normScopes,
 		Notes:        in.Notes,
-		UpdatedAt:   now,
+		UpdatedAt:    now,
 	}
 
 	if out.ID == "" {

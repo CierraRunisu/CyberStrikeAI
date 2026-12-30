@@ -40,17 +40,17 @@ type Task struct {
 	Criteria       string                    `json:"criteria"`
 	// AcceptanceMode is "per_item" only when this task was created with its own
 	// acceptance lines. Older tasks leave it empty and keep the previous verdict rule.
-	AcceptanceMode         string              `json:"acceptance_mode,omitempty"`
-	NoiseProfile           string              `json:"noise_profile,omitempty"`
-	CapabilityPolicy       string              `json:"capability_policy,omitempty"`
-	FallbackModels         []string            `json:"fallback_models,omitempty"`
-	NoYieldMinutes         int                 `json:"no_yield_minutes,omitempty"`
-	NoYieldMinSeverity     string              `json:"no_yield_min_severity,omitempty"`
-	NoYieldBaselineSeconds int64               `json:"no_yield_baseline_seconds,omitempty"`
-	ProxyMode              string              `json:"proxy_mode,omitempty"`
-	ProxyPolicy            *config.ProxyConfig `json:"proxy_policy,omitempty"`
-	DecomposeGoals         bool                `json:"decompose_goals,omitempty"`
-	GoalsDecomposed        bool                `json:"goals_decomposed,omitempty"`
+	AcceptanceMode         string                         `json:"acceptance_mode,omitempty"`
+	NoiseProfile           string                         `json:"noise_profile,omitempty"`
+	CapabilityPolicy       string                         `json:"capability_policy,omitempty"`
+	FallbackModels         []string                       `json:"fallback_models,omitempty"`
+	NoYieldMinutes         int                            `json:"no_yield_minutes,omitempty"`
+	NoYieldMinSeverity     string                         `json:"no_yield_min_severity,omitempty"`
+	NoYieldBaselineSeconds int64                          `json:"no_yield_baseline_seconds,omitempty"`
+	ProxyMode              string                         `json:"proxy_mode,omitempty"`
+	ProxyPolicy            *config.ProxyConfig            `json:"proxy_policy,omitempty"`
+	DecomposeGoals         bool                           `json:"decompose_goals,omitempty"`
+	GoalsDecomposed        bool                           `json:"goals_decomposed,omitempty"`
 	Role                   string                         `json:"role"`
 	Model                  string                         `json:"model"`
 	ModelProfile           string                         `json:"model_profile,omitempty"`
@@ -58,21 +58,21 @@ type Task struct {
 	PinnedProfileSHA256    string                         `json:"pinned_profile_sha256,omitempty"`
 	PinnedProfile          *config.PinnedPlaybookSnapshot `json:"pinned_profile,omitempty"`
 	Language               string                         `json:"language,omitempty"`
-	HITLPolicy             string              `json:"hitl_policy"`
-	Concurrency            int                 `json:"concurrency"`
-	MaxRounds              int                 `json:"max_rounds,omitempty"`
-	RemainingSeconds       int64               `json:"remaining_seconds,omitempty"`
-	Rounds                 int                 `json:"rounds"`
-	Status                 string              `json:"status"`
-	Revision               int64               `json:"revision"`
-	Strategy               string              `json:"strategy"`
-	Summary                string              `json:"summary"`
-	Question               string              `json:"question"`
-	Guidance               []string            `json:"guidance"`
-	Steps                  []Step              `json:"steps"`
-	CreatedAt              time.Time           `json:"created_at"`
-	UpdatedAt              time.Time           `json:"updated_at"`
-	RunStartedAt           *time.Time          `json:"run_started_at,omitempty"`
+	HITLPolicy             string                         `json:"hitl_policy"`
+	Concurrency            int                            `json:"concurrency"`
+	MaxRounds              int                            `json:"max_rounds,omitempty"`
+	RemainingSeconds       int64                          `json:"remaining_seconds,omitempty"`
+	Rounds                 int                            `json:"rounds"`
+	Status                 string                         `json:"status"`
+	Revision               int64                          `json:"revision"`
+	Strategy               string                         `json:"strategy"`
+	Summary                string                         `json:"summary"`
+	Question               string                         `json:"question"`
+	Guidance               []string                       `json:"guidance"`
+	Steps                  []Step                         `json:"steps"`
+	CreatedAt              time.Time                      `json:"created_at"`
+	UpdatedAt              time.Time                      `json:"updated_at"`
+	RunStartedAt           *time.Time                     `json:"run_started_at,omitempty"`
 }
 
 type Step struct {

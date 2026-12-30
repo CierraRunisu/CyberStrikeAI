@@ -311,13 +311,13 @@ func (h *AgentHandler) CreateDeepAssessment(c *gin.Context) {
 		PinnedProfileSHA256: pinnedSHA,
 		PinnedProfile:       pinnedSnap,
 		Language:            language,
-		HITLPolicy:         req.HITLPolicy,
-		Concurrency:        req.Concurrency,
-		Status:             "draft",
-		Steps:              []deepassessment.Step{},
-		Guidance:           []string{},
-		CreatedAt:          now,
-		UpdatedAt:          now,
+		HITLPolicy:          req.HITLPolicy,
+		Concurrency:         req.Concurrency,
+		Status:              "draft",
+		Steps:               []deepassessment.Step{},
+		Guidance:            []string{},
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 	if suppliedCriteria != "" && suppliedCriteria != strings.TrimSpace(req.Objective) {
 		t.AcceptanceMode = deepassessment.AcceptanceModePerItem

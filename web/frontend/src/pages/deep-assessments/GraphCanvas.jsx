@@ -137,6 +137,13 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
                 autounselectify: true
             });
             unbindWheel = bindGraphCardWheel(layer, cy);
+            let width = cy.width();
+            let height = cy.height();
+            const syncSize = () => {
+                cy.resize();
+                width = cy.width();
+                height = cy.height();
+            };
             const selectedNode = () => cy.$id(controlsRef.current.selectedId)[0];
             const updateCards = () => {
                 cancelAnimationFrame(frame);
@@ -168,10 +175,12 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
                 });
                 if (locate && locate !== centeredRequest && selected?.id() === locate.id) {
                     centeredRequest = locate;
+                    syncSize();
                     const zoom = Math.max(cy.zoom(), 1);
                     cy.zoom(zoom).center(selected);
                 } else if (!selected && (showAll !== previousShowAll
                     || (!selectedId && overview && previousSelection?.hidden()))) {
+                    syncSize();
                     fitGraph(cy);
                 }
                 previousSelection = selected;
@@ -254,8 +263,6 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
                 else if (event.target.isNode()) controlsRef.current.onSelect(event.target.id());
             });
 
-            let width = cy.width();
-            let height = cy.height();
             resize = new ResizeObserver(() => {
                 const previousWidth = width;
                 const previousHeight = height;

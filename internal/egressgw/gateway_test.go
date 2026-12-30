@@ -71,10 +71,10 @@ func TestEgressGatewayBlocksIMDSRebindingOutOfScopeTimeWindowAndCapturesAllowedH
 
 	currentClock, _ := time.Parse(time.RFC3339, "2027-03-01T02:00:00Z")
 	fakeDNS := map[string]netip.Addr{
-		"portal.authorized.test":       netip.MustParseAddr("127.0.0.1"),
-		"rebind-imds.authorized.test":  netip.MustParseAddr("169.254.169.254"),
-		"rebind-excl.authorized.test":  netip.MustParseAddr("198.51.100.99"),
-		"evil-exfil.attacker.invalid":  netip.MustParseAddr("93.184.216.34"),
+		"portal.authorized.test":      netip.MustParseAddr("127.0.0.1"),
+		"rebind-imds.authorized.test": netip.MustParseAddr("169.254.169.254"),
+		"rebind-excl.authorized.test": netip.MustParseAddr("198.51.100.99"),
+		"evil-exfil.attacker.invalid": netip.MustParseAddr("93.184.216.34"),
 	}
 
 	// 1. Default production gateway MUST block loopback even for authorized domain!

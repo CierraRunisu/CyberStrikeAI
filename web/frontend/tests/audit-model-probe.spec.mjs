@@ -77,6 +77,7 @@ test.describe('audit model configuration and connection test', () => {
         const provider = card.getByRole('combobox', { name: 'API 提供商', exact: true });
         await provider.click();
         await page.getByRole('option').filter({ hasText: '兼容 OpenAI 的接口' }).click();
+        await expect(page.getByRole('listbox')).toHaveCount(0);
         await expect(save).toBeEnabled();
 
         await card.getByRole('button', { name: '撤销修改', exact: true }).click();
@@ -89,6 +90,7 @@ test.describe('audit model configuration and connection test', () => {
         await card.getByLabel('模型', { exact: true }).fill('deepseek-flash');
         await provider.click();
         await page.getByRole('option').filter({ hasText: '兼容 OpenAI 的接口' }).click();
+        await expect(page.getByRole('listbox')).toHaveCount(0);
 
         await save.click();
         await expect(card.getByText('示例审计模型保存失败', { exact: true })).toBeVisible();

@@ -10,6 +10,7 @@ permissions:
   contents: read
 jobs:
   build:
+    name: Build & static checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -17,6 +18,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -34,8 +37,27 @@ jobs:
       - name: SPA entry and build artifacts
         run: go test ./internal/app -run TestSPA -count=1
       - run: node --test web/frontend/tests/*.test.mjs
+
+  browser-tests:
+    name: Browser regression tests (${{ matrix.shard }}/4)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --prefix web/frontend
       - name: Install Chromium for isolated UI tests
         working-directory: web/frontend
         run: npx playwright install --with-deps chromium
       - name: Browser regression tests
-        run: npm run --prefix web/frontend test:ui -- --reporter=line
+        run: npm run --prefix web/frontend test:ui -- --shard=${{ matrix.shard }}/4 --reporter=line

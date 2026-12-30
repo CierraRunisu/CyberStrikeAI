@@ -310,10 +310,10 @@ func (h *TerminalHandler) WatchTerminalSessionWS(c *gin.Context) {
 
 	// Send initial session state JSON frame + historical ANSI buffer binary frame.
 	if initJSON, mErr := json.Marshal(map[string]any{
-		"type":            "session_state",
-		"session":         h.enrichViews([]termsession.SessionSummary{initialSum})[0],
-		"viewer_user_id":  session.UserID,
-		"can_takeover":    canTakeover,
+		"type":           "session_state",
+		"session":        h.enrichViews([]termsession.SessionSummary{initialSum})[0],
+		"viewer_user_id": session.UserID,
+		"can_takeover":   canTakeover,
 	}); mErr == nil {
 		_ = conn.WriteMessage(websocket.TextMessage, initJSON)
 	}

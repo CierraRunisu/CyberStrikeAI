@@ -45,13 +45,13 @@ type ScopeBinding struct {
 
 // Options configures the host-embedded controlled egress gateway.
 type Options struct {
-	ListenAddr       string // Default "0.0.0.0:0" (ephemeral high port, protected by 256-bit token auth)
-	DB               *database.DB
-	Evidence         *evidence.Store
-	Governor         *project.NoiseGovernor
-	AllowPrivateHTTP func() bool
-	NoiseResolver    func(ctx context.Context, binding ScopeBinding) string
-	UpstreamProxy    func(ctx context.Context, binding ScopeBinding) string
+	ListenAddr           string // Default "0.0.0.0:0" (ephemeral high port, protected by 256-bit token auth)
+	DB                   *database.DB
+	Evidence             *evidence.Store
+	Governor             *project.NoiseGovernor
+	AllowPrivateHTTP     func() bool
+	NoiseResolver        func(ctx context.Context, binding ScopeBinding) string
+	UpstreamProxy        func(ctx context.Context, binding ScopeBinding) string
 	LookupNetIP          func(ctx context.Context, host string) ([]netip.Addr, error)
 	Now                  func() time.Time
 	allowLoopbackForTest bool // unexported: strictly for in-package unit tests against httptest servers
@@ -72,21 +72,21 @@ type GatewayStats struct {
 }
 
 type Gateway struct {
-	opts     Options
-	mu       sync.RWMutex
-	ln       net.Listener
-	port     int
-	closed   bool
-	byToken  map[string]ScopeBinding
-	byScope  map[string]string
-	lastBlk  atomic.Value // string
+	opts    Options
+	mu      sync.RWMutex
+	ln      net.Listener
+	port    int
+	closed  bool
+	byToken map[string]ScopeBinding
+	byScope map[string]string
+	lastBlk atomic.Value // string
 
-	allowedConns  atomic.Int64
-	blockedAuth   atomic.Int64
-	blockedScope  atomic.Int64
-	blockedWin    atomic.Int64
-	blockedIMDS   atomic.Int64
-	capturedHTTP  atomic.Int64
+	allowedConns atomic.Int64
+	blockedAuth  atomic.Int64
+	blockedScope atomic.Int64
+	blockedWin   atomic.Int64
+	blockedIMDS  atomic.Int64
+	capturedHTTP atomic.Int64
 }
 
 var defaultGateway atomic.Pointer[Gateway]
@@ -628,7 +628,7 @@ func (g *Gateway) handleHTTPProxy(clientConn net.Conn, br *bufio.Reader) {
 			Kind:       "http",
 			Source:     "sandbox_egress_gateway",
 			Method:     req.Method,
-			URL:         sanitizeURLUserinfo(fullURL),
+			URL:        sanitizeURLUserinfo(fullURL),
 			Status:     resp.StatusCode,
 			DurationMS: time.Since(start).Milliseconds(),
 			Truncated:  reqTrunc || respTrunc,

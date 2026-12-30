@@ -8,8 +8,8 @@ export default defineConfig({
     testMatch: '*.spec.mjs',
     outputDir: fileURLToPath(new URL('./test-results', import.meta.url)),
     fullyParallel: false,
-    workers: 1,
-    retries: 0,
+    workers: process.env.CI ? 2 : 1,
+    retries: process.env.CI ? 1 : 0,
     forbidOnly: Boolean(process.env.CI),
     timeout: 45_000,
     expect: { timeout: 10_000 },
@@ -29,7 +29,7 @@ export default defineConfig({
         serviceWorkers: 'block',
         actionTimeout: 10_000,
         navigationTimeout: 30_000,
-        screenshot: { mode: 'on', fullPage: true },
+        screenshot: process.env.CI ? 'only-on-failure' : { mode: 'on', fullPage: true },
         trace: 'retain-on-failure'
     },
     webServer: {

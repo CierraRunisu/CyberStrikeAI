@@ -63,14 +63,14 @@ type SessionSummary struct {
 
 // StepResult is returned to the Agent after open / send / poll / signal / close.
 type StepResult struct {
-	Session          SessionSummary `json:"session"`
-	Output           string         `json:"output"`
-	HandbackDelta    string         `json:"handback_delta,omitempty"`
-	HandbackReceipt  string         `json:"handback_receipt_id,omitempty"`
-	NextOffset       int64          `json:"next_offset"`
-	Truncated        bool           `json:"truncated,omitempty"`
-	OperatorLocked   bool           `json:"operator_locked,omitempty"`
-	Backgrounded     bool           `json:"backgrounded,omitempty"`
+	Session         SessionSummary `json:"session"`
+	Output          string         `json:"output"`
+	HandbackDelta   string         `json:"handback_delta,omitempty"`
+	HandbackReceipt string         `json:"handback_receipt_id,omitempty"`
+	NextOffset      int64          `json:"next_offset"`
+	Truncated       bool           `json:"truncated,omitempty"`
+	OperatorLocked  bool           `json:"operator_locked,omitempty"`
+	Backgrounded    bool           `json:"backgrounded,omitempty"`
 }
 
 // WSFrame represents an outgoing event to WebSocket observers/operators.

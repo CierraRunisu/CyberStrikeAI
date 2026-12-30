@@ -1479,14 +1479,17 @@ test('deep assessment: graph polls saved progress without moving the selection o
     const selected = graph.getByRole('button', { name: first.title, pressed: true });
     const root = graph.getByRole('button', { name: goal.title });
     await expect(selected).toBeVisible();
+    await expect(root).toBeVisible();
     await main.getByRole('button', { name: '放大图谱' }).click();
+    await page.clock.runFor(50);
     await graph.scrollIntoViewIfNeeded();
     const bounds = await graph.boundingBox();
     await page.mouse.move(bounds.x + bounds.width * 0.65, bounds.y + 100);
     await page.mouse.down();
     await page.mouse.move(bounds.x + bounds.width * 0.65 + 48, bounds.y + 132, { steps: 4 });
     await page.mouse.up();
-    await page.clock.runFor(50);
+    await page.clock.runFor(100);
+    await expect(root).toBeVisible();
     const canvas = graph.locator('canvas').first();
     await canvas.evaluate(element => { element.dataset.viewportCheck = 'kept'; });
     const coordinates = async () => {
